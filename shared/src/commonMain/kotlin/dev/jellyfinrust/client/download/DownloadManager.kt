@@ -341,35 +341,52 @@ class DownloadManager(
         wake.trySend(Unit)
     }
 
-    /** Cancels and removes a download: its files, its row, and series or season rows left empty. */
+    /**
+     * Cancels and removes a download: its files, then its row, and series or season rows left empty.
+     * If the files can't be removed, the row stays (failed) so the delete can be tried again.
+     */
     override suspend fun delete(itemId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         AppDirs.safeId(itemId)
         val key = ItemKey(o, itemId)
-        var row: DownloadEntity? = null
         val job = mutex.withLock {
-            row = dao.get(o.serverId, o.userId, itemId)
-            dao.delete(o.serverId, o.userId, itemId)
             deleting[key] = (deleting[key] ?: 0) + 1
             runningJob(o, itemId)?.also { it.cancel() }
         }
         try {
             job?.join() // the transfer has closed the part file before it goes
         } finally {
-            // The same item downloaded again meanwhile starts only after this, on a clean folder.
+            // The item is held back from the worker until this is done, so it never starts on old files.
             withContext(NonCancellable) {
-                mutex.withLock {
-                    try {
-                        deleteTree(dirs.downloadDir(o, itemId))
-                        dirs.imageFile(o, itemId).parent?.let(::deleteTree)
-                        row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
-                    } finally {
-                        val left = (deleting[key] ?: 1) - 1
-                        if (left > 0) deleting[key] = left else deleting.remove(key)
+                try {
+                    mutex.withLock {
+                        try {
+                            removeFiles(o, itemId)
+                            val row = dao.get(o.serverId, o.userId, itemId)
+                            dao.delete(o.serverId, o.userId, itemId)
+                            row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
+                        } finally {
+                            val left = (deleting[key] ?: 1) - 1
+                            if (left > 0) deleting[key] = left else deleting.remove(key)
+                        }
                     }
+                } finally {
+                    wake.trySend(Unit)
                 }
-                wake.trySend(Unit)
             }
+        }
+    }
+
+    /** Call under the lock. On failure the row is marked so the user sees why and can delete again. */
+    private suspend fun removeFiles(o: Owner, itemId: String) {
+        try {
+            deleteTree(dirs.downloadDir(o, itemId))
+            dirs.imageFile(o, itemId).parent?.let(::deleteTree)
+        } catch (e: Exception) {
+            if (dao.get(o.serverId, o.userId, itemId) != null) {
+                dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, CANT_DELETE)
+            }
+            throw e
         }
     }
 
@@ -654,6 +671,7 @@ class DownloadManager(
         private val EPISODE_FIELDS = listOf("Overview", "MediaSources")
         private const val ERROR_PAUSE_MS = 5_000L
         private const val MISSING_FILE = "File is missing"
+        private const val CANT_DELETE = "Couldn't delete the files. Close what uses them and try again."
         private val RETRYABLE_STATUS = setOf(502, 503, 504)
     }
 }

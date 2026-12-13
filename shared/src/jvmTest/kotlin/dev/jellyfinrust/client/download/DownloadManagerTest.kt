@@ -717,6 +717,32 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aDeleteThatCantRemoveTheFilesKeepsTheRow() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        val folder = java.io.File(dirs.downloadDir(owner, "m1").toString())
+
+        folder.setWritable(false) // like a file the player or a virus scanner holds open
+        val failure = try {
+            runCatching { h.manager.delete("m1") }.exceptionOrNull()
+        } finally {
+            folder.setWritable(true)
+        }
+
+        assertNotNull(failure)
+        val row = assertNotNull(h.row("m1"), "the row stays, so the files can still be deleted")
+        assertEquals(DownloadState.Failed, row.state)
+        assertEquals("Couldn't delete the files. Close what uses them and try again.", row.error)
+
+        h.manager.delete("m1")
+        assertNull(h.row("m1"))
+        assertFalse(exists(dirs.downloadDir(owner, "m1")))
+        assertFalse(exists(dirs.imageFile(owner, "m1")))
+    }
+
+    @Test
     fun deleteSeriesRemovesEverything() = runTest {
         val h = Harness(this)
         h.serveSeries()
