@@ -208,4 +208,34 @@ class LibraryRepositoryTest {
         runCurrent()
         assertEquals(before + 1, probes)
     }
+
+    private fun itemRequests(path: String) = server.requests.filter { it.url.encodedPath == path }
+
+    @Test
+    fun itemsByIdsFromAServerThatHonoursIdsTakesOneRequest() = runTest {
+        val (repo, _) = repo()
+        server.on("/Users/u1/Items") { request ->
+            val ids = request.url.parameters["Ids"].orEmpty().split(',')
+            respond(items(ids.map { movie(it) }), HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
+        }
+        assertEquals(setOf("m1", "m2"), repo.itemsByIds(listOf("m1", "m2")).map { it.id }.toSet())
+        val list = itemRequests("/Users/u1/Items").single()
+        assertEquals("m1,m2", list.url.parameters["Ids"])
+        assertEquals(emptyList(), server.requests.filter { it.url.encodedPath.startsWith("/Users/u1/Items/") })
+    }
+
+    @Test
+    fun itemsByIdsCopesWithAServerThatIgnoresIds() = runTest {
+        val (repo, _) = repo()
+        // Like rust-impl: Ids is dropped, so the request lists whatever comes first, up to Limit.
+        server.json("/Users/u1/Items", items(listOf(movie("x1"), movie("m2"), movie("x3"))))
+        server.json("/Users/u1/Items/m1", ApiJson.encodeToString(BaseItemDto.serializer(), movie("m1", positionTicks = 7)))
+        server.on("/Users/u1/Items/gone") { respond("", HttpStatusCode.NotFound) }
+        val result = repo.itemsByIds(listOf("m1", "m2", "gone"))
+        assertEquals(listOf("m2", "m1"), result.map { it.id }) // nothing unrelated, the missing one on its own, a deleted one left out
+        assertEquals(7L, result.single { it.id == "m1" }.userData?.playbackPositionTicks)
+        // A server that ignores Ids can still return at most that many items.
+        assertEquals("3", itemRequests("/Users/u1/Items").single().url.parameters["Limit"])
+        assertEquals(listOf("/Users/u1/Items/m1", "/Users/u1/Items/gone"), server.requests.map { it.url.encodedPath }.filter { it.startsWith("/Users/u1/Items/") })
+    }
 }

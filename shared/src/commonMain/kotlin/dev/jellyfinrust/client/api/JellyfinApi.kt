@@ -153,13 +153,18 @@ class JellyfinApi(
         }
     }
 
-    /** Just these items (in any order), with [fields], as a library page has them. */
+    /**
+     * These items (in any order), with [fields], as a library page has them. Not every server
+     * honours `Ids` (rust-impl ignores it and lists whatever comes first), so `Limit` caps the
+     * answer at that many items and callers must check what came back.
+     */
     suspend fun itemsByIds(ids: List<String>, fields: List<String>): ItemsResult {
         val c = creds()
         return call(serializer(), c) {
             http.get("${c.baseUrl}/Users/${c.userId.path()}/Items") {
                 auth(c.token)
                 parameter("Ids", ids.joinToString(","))
+                parameter("Limit", ids.size)
                 parameter("Fields", fields.joinToString(","))
                 parameter("ImageTypeLimit", 1)
                 parameter("EnableImageTypes", "Primary,Backdrop")

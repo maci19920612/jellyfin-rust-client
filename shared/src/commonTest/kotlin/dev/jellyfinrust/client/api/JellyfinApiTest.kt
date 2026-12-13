@@ -69,6 +69,7 @@ class JellyfinApiTest {
         val url = requests.single().url
         assertEquals("/Users/u1/Items", url.encodedPath)
         assertEquals("m1,s1", url.parameters["Ids"])
+        assertEquals("2", url.parameters["Limit"]) // so a server that ignores Ids can't send everything
         assertEquals("ProductionYear", url.parameters["Fields"])
         assertEquals(null, url.parameters["ParentId"])
     }

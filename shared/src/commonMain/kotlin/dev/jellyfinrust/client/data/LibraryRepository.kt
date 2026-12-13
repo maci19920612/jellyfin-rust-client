@@ -87,8 +87,23 @@ class LibraryRepository(
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
         }
 
-    override suspend fun itemsByIds(ids: List<String>): List<BaseItemDto> =
-        connectivity.guard { api.itemsByIds(ids, Fields.GRID).items }
+    /**
+     * One Ids request, kept to the items asked for: a server that ignores `Ids` lists others
+     * instead (capped by its `Limit`). Any still missing are fetched one at a time; one deleted
+     * since (404) is left out.
+     */
+    override suspend fun itemsByIds(ids: List<String>): List<BaseItemDto> = connectivity.guard {
+        val wanted = ids.toSet()
+        val listed = api.itemsByIds(ids, Fields.GRID).items.filter { it.id in wanted }.distinctBy { it.id }
+        val found = listed.mapTo(HashSet()) { it.id }
+        listed + ids.distinct().filter { it !in found }.mapNotNull { id ->
+            try {
+                api.item(id)
+            } catch (_: ApiException.NotFound) {
+                null
+            }
+        }
+    }
 
     override suspend fun item(id: String): BaseItemDto = connectivity.guard { api.item(id) }
 
