@@ -1,6 +1,9 @@
 package dev.jellyfinrust.client.ui.library
 
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -35,5 +38,19 @@ class LibraryScreenUiTest {
     fun showsTitle() = runComposeUiTest {
         setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(items = listOf(movie("m1")), endReached = true), LazyGridState(), { null }, {}, {}, {}) } }
         onNodeWithText("Movies").assertExists()
+    }
+
+    @Test
+    fun aPageThatKeepsTheLastVisibleIndexStillChecksForMore() = runComposeUiTest {
+        val calls = mutableListOf<Int>()
+        var state by mutableStateOf(LibraryState(items = (0 until 5).map { movie("m$it") }, loadingMore = true))
+        val grid = LazyGridState()
+        setContent { JellyfinTheme { LibraryContent("Movies", state, grid, { null }, {}, { calls += it }, {}) } }
+        waitForIdle()
+        val before = calls.size
+        // One more item lands where the spinner was: the last visible index doesn't change.
+        state = LibraryState(items = (0 until 6).map { movie("m$it") })
+        waitForIdle()
+        assertTrue(calls.size > before, "calls $calls")
     }
 }

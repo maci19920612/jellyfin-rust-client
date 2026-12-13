@@ -58,11 +58,13 @@ fun LibraryContent(
         state.items.isEmpty() -> return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
     val nearEnd by rememberUpdatedState(onNearEnd)
+    val itemCount by rememberUpdatedState(state.items.size)
     LaunchedEffect(gridState) {
-        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+        // Keyed on the item count too: a page can land without moving the last visible index.
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it to itemCount } }
             .filterNotNull()
             .distinctUntilChanged()
-            .collect { nearEnd(it) }
+            .collect { (lastVisible, _) -> nearEnd(lastVisible) }
     }
     Column(Modifier.fillMaxSize().testTag("screen.library")) {
         Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp))
