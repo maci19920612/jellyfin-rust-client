@@ -87,6 +87,8 @@ class JellyfinApiTest {
         val url = requests.single().url
         assertEquals("/Shows/s1/Episodes", url.encodedPath)
         assertEquals("false", url.parameters["IsMissing"])
+        // Announced episodes not out yet have no file either (Jellyfin's IsMissing leaves them in).
+        assertEquals("false", url.parameters["IsUnaired"])
         // Jellyfin reads Limit=0 as no limit: ask for one bare item and read the total.
         assertEquals("1", url.parameters["Limit"])
         assertEquals("", url.parameters["Fields"])
@@ -105,6 +107,7 @@ class JellyfinApiTest {
         assertEquals("/Shows/s1/Episodes", url.encodedPath)
         assertEquals("season-1", url.parameters["seasonId"])
         assertEquals("false", url.parameters["IsMissing"])
+        assertEquals("false", url.parameters["IsUnaired"])
     }
 
     @Test

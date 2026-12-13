@@ -207,7 +207,7 @@ class JellyfinApi(
         }.items
     }
 
-    /** How many episodes with a file a series has (missing ones left out), loading one bare item at most. */
+    /** How many episodes with a file a series has (missing and unaired ones left out), loading one bare item at most. */
     suspend fun episodeCount(seriesId: String): Int {
         val c = creds()
         return call(ItemsResult.serializer(), c) {
@@ -215,6 +215,7 @@ class JellyfinApi(
                 auth(c.token)
                 parameter("userId", c.userId)
                 parameter("IsMissing", false)
+                parameter("IsUnaired", false) // announced, not out yet: no file, never queued
                 parameter("Limit", 1) // Jellyfin reads Limit=0 as no limit
                 parameter("Fields", "")
                 parameter("EnableImages", false)
@@ -235,6 +236,7 @@ class JellyfinApi(
                 parameter("userId", c.userId)
                 parameter("seasonId", seasonId)
                 parameter("IsMissing", false)
+                parameter("IsUnaired", false) // announced, not out yet: no file, never queued
                 parameter("Fields", "")
                 parameter("EnableImages", false)
                 parameter("EnableUserData", false)
