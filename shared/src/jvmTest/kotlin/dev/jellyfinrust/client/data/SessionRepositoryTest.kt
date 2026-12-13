@@ -5,6 +5,7 @@ import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.SessionDao
+import dev.jellyfinrust.client.data.db.SessionEntity
 import dev.jellyfinrust.client.data.db.DownloadState
 import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.inMemoryDb
@@ -14,7 +15,9 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -359,4 +362,30 @@ class SessionRepositoryTest {
         title = "T", sortKey = 0, metadataJson = "{}", mediaSourceId = null, container = "mkv",
         expectedBytes = 10, downloadedBytes = 0, state = DownloadState.Queued, error = null, createdAt = 1,
     )
+
+    @Test
+    fun aRejectedTokenIsClearedFromDiskEvenIfTheCallerIsCancelled() = runTest {
+        val stored = SessionEntity(0, "http://h", "srv1", "u1", "admin", "tok")
+        val dao = object : SessionDao {
+            var row: SessionEntity? = stored
+            override fun observe() = kotlinx.coroutines.flow.flowOf(row)
+            override suspend fun get() = row
+            override suspend fun upsert(session: SessionEntity) { row = session }
+            override suspend fun clear() {
+                kotlinx.coroutines.delay(100) // a slow disk
+                row = null
+            }
+        }
+        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "dev1")) { null }
+        val sessions = SessionRepository(dao, api)
+        sessions.load()
+
+        // A download hits the 401 and signs out; the session going away cancels that download's job.
+        val job = launch { sessions.onUnauthorized("tok") }
+        launch { sessions.session.first { it == null }; job.cancel() }
+        advanceUntilIdle()
+
+        assertNull(sessions.session.value)
+        assertNull(dao.row, "the rejected session must not come back at the next launch")
+    }
 }
