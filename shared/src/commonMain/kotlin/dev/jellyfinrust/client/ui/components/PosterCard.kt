@@ -46,6 +46,9 @@ fun posterModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     val seriesPoster = item.seriesId?.let { id -> item.seriesPrimaryImageTag?.let { id to it } }
     val (id, tag) = when {
         item.type == "Episode" && seriesPoster != null -> seriesPoster
+        // A server may name the series without its poster's tag: ask for it untagged rather than
+        // crop the episode's 16:9 still into a blurry 2:3 close-up.
+        item.type == "Episode" && item.seriesId != null -> item.seriesId to null
         item.imageTags["Primary"] != null -> item.id to item.imageTags.getValue("Primary")
         seriesPoster != null -> seriesPoster
         else -> return null

@@ -80,6 +80,16 @@ class PosterCardUiTest {
     }
 
     @Test
+    fun anEpisodeWithoutTheSeriesPosterTagStillUsesTheSeriesPoster() {
+        // rust-impl sends SeriesId but no SeriesPrimaryImageTag: the episode's own 16:9 still,
+        // cropped to 2:3, would show a blurry close-up.
+        assertEquals(
+            "http://h/Items/s1/Images/Primary?fillWidth=300&fillHeight=450&quality=80",
+            posterModel(testSession, episode("e1").copy(seriesPrimaryImageTag = null, imageTags = mapOf("Primary" to "tag-e1")), widthPx = 300),
+        )
+    }
+
+    @Test
     fun noImageNoModel() {
         assertNull(posterModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 300))
     }
