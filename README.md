@@ -54,6 +54,12 @@ Everything the app stores, downloads included, stays in its private data folder:
 Downloads live in its `downloads` folder. Signing out keeps them; deleting them in the app
 removes the files.
 
+## App icon
+
+The icon is the server's logo, copied from `../rust-impl/assets/logo.svg` to `branding/logo.svg`.
+`python3 -I scripts/make-icons.py` renders it for the desktop packages and iOS (it needs
+`rsvg-convert`); the Android launcher icon draws the same paths as a vector.
+
 ## Licences
 
 The app itself has no licence chosen yet.

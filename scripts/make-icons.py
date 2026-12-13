@@ -1,85 +1,34 @@
 #!/usr/bin/env python3
-"""Draws the app icon (a play button) and writes desktopApp/icons/icon.{png,icns,ico}.
+"""Renders the app icon from branding/logo.svg (the server's logo, copied from
+../rust-impl/assets/logo.svg) for every platform:
 
-Pure Python plus macOS `sips` and `iconutil`, so it needs nothing installed. Run from the repo root:
-    python3 -I scripts/make-icons.py
+- desktopApp/icons/icon.png, icon.icns, icon.ico   (transparent, on the macOS icon grid)
+- iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png   (opaque, as iOS requires)
+
+The Android launcher icon is a vector drawn from the same paths (androidApp/src/main/res).
+Needs `rsvg-convert` (Homebrew librsvg) and macOS `sips`/`iconutil`; the outputs are committed,
+so building the app needs none of this. Run from the repo root: python3 -I scripts/make-icons.py
 """
-import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
-import zlib
 
-SIZE = 1024
-BACKGROUND = (0x10, 0x10, 0x10)  # the app's background
-ACCENT = (0x00, 0xA4, 0xDC)  # the app's primary colour
-WHITE = (0xFF, 0xFF, 0xFF)
+LOGO = os.path.join("branding", "logo.svg")
+BACKGROUND = "#101010"  # the app's background, behind the logo where a platform wants an opaque icon
 
 
-def coverage(distance):
-    """Anti-aliased coverage from a signed distance in pixels (negative inside)."""
-    return min(1.0, max(0.0, 0.5 - distance))
-
-
-def rounded_square(x, y, inset, radius):
-    """Signed distance to a square with rounded corners, inset from the image edge."""
-    half = SIZE / 2 - inset
-    qx = abs(x - SIZE / 2) - (half - radius)
-    qy = abs(y - SIZE / 2) - (half - radius)
-    outside = math.hypot(max(qx, 0), max(qy, 0))
-    return outside + min(max(qx, qy), 0) - radius
-
-
-def triangle(x, y, points):
-    """Signed distance to a triangle (negative inside)."""
-    best = float("inf")
-    inside = True
-    for i in range(3):
-        ax, ay = points[i]
-        bx, by = points[(i + 1) % 3]
-        ex, ey = bx - ax, by - ay
-        wx, wy = x - ax, y - ay
-        t = max(0.0, min(1.0, (wx * ex + wy * ey) / (ex * ex + ey * ey)))
-        best = min(best, math.hypot(wx - ex * t, wy - ey * t))
-        if ex * wy - ey * wx < 0:
-            inside = False
-    return -best if inside else best
-
-
-def draw():
-    centre = SIZE / 2
-    disc_radius = SIZE * 0.34
-    tri = [(centre - SIZE * 0.10, centre - SIZE * 0.17), (centre + SIZE * 0.18, centre), (centre - SIZE * 0.10, centre + SIZE * 0.17)]
-    rows = []
-    for py in range(SIZE):
-        row = bytearray([0])  # PNG filter: none
-        y = py + 0.5
-        for px in range(SIZE):
-            x = px + 0.5
-            base = coverage(rounded_square(x, y, SIZE * 0.06, SIZE * 0.18))
-            disc = coverage(math.hypot(x - centre, y - centre) - disc_radius)
-            play = coverage(triangle(x, y, tri))
-            r, g, b = BACKGROUND
-            r, g, b = (r + (ACCENT[0] - r) * disc, g + (ACCENT[1] - g) * disc, b + (ACCENT[2] - b) * disc)
-            r, g, b = (r + (WHITE[0] - r) * play, g + (WHITE[1] - g) * play, b + (WHITE[2] - b) * play)
-            row += bytes((round(r), round(g), round(b), round(255 * base)))
-        rows.append(bytes(row))
-    return b"".join(rows)
-
-
-def write_png(path, pixels):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-
-    header = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)  # 8-bit RGBA
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels, 9)) + chunk(b"IEND", b""))
-
-
-def resized(source, size, target):
-    subprocess.run(["sips", "-z", str(size), str(size), source, "--out", target], check=True, capture_output=True)
+def render(target, size, content, background=None):
+    """The logo, [content] px wide, centred on a transparent (or [background]) square of [size] px."""
+    margin = (size - content) // 2
+    cmd = ["rsvg-convert", "-w", str(content), "-h", str(content), "-a",
+           "--page-width", str(size), "--page-height", str(size), "--top", str(margin), "--left", str(margin),
+           "-o", target, LOGO]
+    if background:
+        cmd[1:1] = ["-b", background]
+    subprocess.run(cmd, check=True)
 
 
 def write_ico(path, pngs):
@@ -96,25 +45,30 @@ def write_ico(path, pngs):
 
 
 def main():
-    out = os.path.join("desktopApp", "icons")
-    os.makedirs(out, exist_ok=True)
-    png = os.path.join(out, "icon.png")
-    write_png(png, draw())
+    if not shutil.which("rsvg-convert"):
+        sys.exit("rsvg-convert not found: brew install librsvg")
+    desktop = os.path.join("desktopApp", "icons")
+    os.makedirs(desktop, exist_ok=True)
+    # The macOS icon grid leaves about 10% around the artwork; the other platforms are fine with it.
+    render(os.path.join(desktop, "icon.png"), 1024, 824)
     with tempfile.TemporaryDirectory() as tmp:
         iconset = os.path.join(tmp, "icon.iconset")
         os.makedirs(iconset)
         for size in (16, 32, 128, 256, 512):
-            resized(png, size, os.path.join(iconset, f"icon_{size}x{size}.png"))
-            resized(png, size * 2, os.path.join(iconset, f"icon_{size}x{size}@2x.png"))
-        subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(out, "icon.icns")], check=True)
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                px = size * scale
+                render(os.path.join(iconset, f"icon_{size}x{size}{suffix}.png"), px, round(px * 824 / 1024))
+        subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(desktop, "icon.icns")], check=True)
         pngs = []
         for size in (16, 24, 32, 48, 64, 128, 256):
             target = os.path.join(tmp, f"ico_{size}.png")
-            resized(png, size, target)
+            render(target, size, size if size <= 32 else round(size * 0.9))  # small sizes need every pixel
             with open(target, "rb") as f:
                 pngs.append((size, f.read()))
-        write_ico(os.path.join(out, "icon.ico"), pngs)
-    print("Wrote", png, "icon.icns and icon.ico")
+        write_ico(os.path.join(desktop, "icon.ico"), pngs)
+    ios = os.path.join("iosApp", "iosApp", "Assets.xcassets", "AppIcon.appiconset")
+    render(os.path.join(ios, "AppIcon.png"), 1024, 720, BACKGROUND)
+    print("Wrote desktopApp/icons/icon.{png,icns,ico} and the iOS AppIcon.png")
 
 
 if __name__ == "__main__":
