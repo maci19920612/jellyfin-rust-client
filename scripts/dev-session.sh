@@ -11,12 +11,16 @@ BASE="http://127.0.0.1:${JFR_PORT:-8150}"
 DB="$DATA/db/app.db"
 [ -f "$DB" ] || { echo "No database at $DB: start the app once with -Pjfr.dataDir=$DATA first." >&2; exit 1; }
 
-RESULT="$(curl -sf -X POST "$BASE/Users/AuthenticateByName" -H "Content-Type: application/json" \
-  -H 'Authorization: MediaBrowser Client="dev-session", Device="cli", DeviceId="dev-session", Version="1"' \
-  -d "$(python3 -c 'import json,sys; print(json.dumps({"Username": sys.argv[1], "Pw": sys.argv[2]}))' "$USER_NAME" "$PASSWORD")")"
-python3 - "$DB" "$BASE" "$RESULT" <<'PY'
+# Credentials and the token travel through the environment and stdin, never on a command line
+# (other local users could read those with ps).
+RESULT="$(JFR_USER="$USER_NAME" JFR_PASS="$PASSWORD" python3 -c 'import json, os; print(json.dumps({"Username": os.environ["JFR_USER"], "Pw": os.environ["JFR_PASS"]}))' |
+  curl -sf -X POST "$BASE/Users/AuthenticateByName" -H "Content-Type: application/json" \
+    -H 'Authorization: MediaBrowser Client="dev-session", Device="cli", DeviceId="dev-session", Version="1"' \
+    --data-binary @-)"
+printf '%s' "$RESULT" | python3 -c '
 import json, sqlite3, sys
-db, base, result = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+db, base = sys.argv[1], sys.argv[2]
+result = json.load(sys.stdin)
 con = sqlite3.connect(db)
 con.execute("DELETE FROM session")
 con.execute(
@@ -24,5 +28,5 @@ con.execute(
     (base, result["ServerId"], result["User"]["Id"], result["User"]["Name"], result["AccessToken"]),
 )
 con.commit()
-print(f"Stored session for {result['User']['Name']} on {base}")
-PY
+print("Stored session for", result["User"]["Name"], "on", base)
+' "$DB" "$BASE"
