@@ -370,6 +370,20 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun seasonAndSeriesOfAHiddenSeriesStillDownload() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.server.json("/Users/u1/Items/s1", "", HttpStatusCode.NotFound)
+
+        h.manager.requestSeason("s1", "season-1")
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+
+        assertEquals(listOf("e1", "e2", "e3"), h.manager.downloads().first().map { it.itemId })
+        assertEquals("Series s1", h.manager.containers().first().single { it.itemId == "s1" }.title)
+    }
+
+    @Test
     fun doneItemIsNotQueuedAgain() = runTest {
         val h = Harness(this)
         h.serveMovie()

@@ -190,7 +190,7 @@ class DownloadManager(
     /** Queues every episode the season has now. */
     override suspend fun requestSeason(seriesId: String, seasonId: String): Unit = withContext(ioContext) {
         val s = requireSession()
-        val series = api.item(seriesId)
+        val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
         val seasons = api.seasons(seriesId)
         val episodes = downloadable(api.episodes(seriesId, seasonId, EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
         queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
@@ -199,7 +199,7 @@ class DownloadManager(
     /** Queues every episode the series has now. */
     override suspend fun requestSeries(seriesId: String): Unit = withContext(ioContext) {
         val s = requireSession()
-        val series = api.item(seriesId)
+        val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
         val seasons = api.seasons(seriesId)
         val episodes = downloadable(api.episodes(seriesId, fields = EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
         queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
@@ -223,16 +223,17 @@ class DownloadManager(
     private class ContainerPlan(val seriesId: String, val fetched: List<BaseItemDto>, val fallback: List<BaseItemDto>)
 
     /** The series, and the seasons its episodes belong to: from the server's list, or else made up from an episode. */
-    private fun containerPlan(seriesId: String, series: BaseItemDto, seasons: List<BaseItemDto>, episodes: List<BaseItemDto>): ContainerPlan {
+    private fun containerPlan(seriesId: String, series: BaseItemDto?, seasons: List<BaseItemDto>, episodes: List<BaseItemDto>): ContainerPlan {
         val byId = seasons.associateBy { it.id }
         val used = episodes.mapNotNull { it.seasonId }.distinct()
         val known = used.mapNotNull { byId[it] }
         val madeUp = used.filter { it !in byId }.map { id -> syntheticSeason(episodes.first { it.seasonId == id }) }
-        return ContainerPlan(seriesId, listOf(series) + known, madeUp)
+        val madeUpSeries = if (series == null) listOf(syntheticSeries(episodes.first(), seriesId)) else emptyList()
+        return ContainerPlan(seriesId, listOfNotNull(series) + known, madeUpSeries + madeUp)
     }
 
-    private fun syntheticSeries(episode: BaseItemDto) =
-        BaseItemDto(id = episode.seriesId!!, name = episode.seriesName ?: "Unknown show", type = "Series")
+    private fun syntheticSeries(episode: BaseItemDto, seriesId: String = episode.seriesId!!) =
+        BaseItemDto(id = seriesId, name = episode.seriesName ?: "Unknown show", type = "Series")
 
     private fun syntheticSeason(episode: BaseItemDto) = BaseItemDto(
         id = episode.seasonId!!,
