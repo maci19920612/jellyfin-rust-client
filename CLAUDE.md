@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A Kotlin Multiplatform + Compose Multiplatform client for the Jellyfin-compatible server in
 `../rust-impl` (it speaks the Jellyfin API, so upstream Jellyfin should work too). Targets:
 Desktop (macOS, Windows, Linux), Android and iOS. **The current goal is the desktop client.**
-Android and iOS must keep compiling, but they cannot be run or tested on this machine yet.
+Android is tested on a connected device (see below); iOS must keep compiling but can't be run here yet.
 
 ## Working rules
 
@@ -33,7 +33,7 @@ Android and iOS must keep compiling, but they cannot be run or tested on this ma
 ./gradlew :shared:jvmTest                     # unit and Compose UI tests (desktop JVM)
 ./gradlew :shared:jvmTest --tests '*Login*'   # tests filtered by class name
 ./gradlew :desktopApp:run                     # run the desktop app
-./gradlew :androidApp:assembleDebug           # Android: compile only, not run or tested yet
+./gradlew :androidApp:assembleDebug           # Android debug APK
 xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
   -configuration Debug build CODE_SIGNING_ALLOWED=NO SYMROOT=$PWD/iosApp/build   # iOS: compile only
 ```
@@ -45,3 +45,6 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - iOS builds only for Apple Silicon simulators and devices (`iosSimulatorArm64`, `iosArm64`).
   `xcodebuild -scheme … -destination 'generic/platform=iOS Simulator'` doesn't work here, so
   build the target directly as above.
+- Android on a device: `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`, then
+  `adb reverse tcp:8150 tcp:8150` so the device reaches the dev server at `http://127.0.0.1:8150`.
+  Check screens with `adb exec-out screencap -p` and drive them with `adb shell input`.
