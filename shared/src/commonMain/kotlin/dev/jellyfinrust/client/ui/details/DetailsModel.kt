@@ -82,7 +82,7 @@ class SeriesDetailsModel(
         loadJob = scope.launch {
             try {
                 val series = source.item(seriesId)
-                val seasons = source.seasons(seriesId)
+                val seasons = source.seasons(seriesId).distinctBy { it.id } // the season chips key on ids
                 val pick = seasons.firstOrNull { it.id == preferredSeasonId }?.id ?: seasons.firstOrNull()?.id
                 current.value = Loadable.Ready(SeriesData(series, seasons, pick, Loadable.Loading))
                 if (pick != null) selectSeason(pick) else loadEpisodes(seasonId = null) // episodes straight in the series

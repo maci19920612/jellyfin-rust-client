@@ -148,6 +148,16 @@ class DetailsModelTest {
     }
 
     @Test
+    fun aSeasonListedTwiceIsShownOnce() = runTest {
+        val twice = object : SeriesSource by source {
+            override suspend fun seasons(seriesId: String) = seasons + seasons.first()
+        }
+        val m = SeriesDetailsModel(twice, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals(listOf("season-1", "season-2"), (m.state.value as Loadable.Ready).value.seasons.map { it.id })
+    }
+
+    @Test
     fun selectSeasonReloadsEpisodes() = runTest {
         val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
         runCurrent()
