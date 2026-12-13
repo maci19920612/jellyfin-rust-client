@@ -15,6 +15,8 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -50,6 +52,8 @@ class AppGraph private constructor(
     suspend fun start() {
         sessionRepository.load()
         connectivity.start()
+        // A new session means a server to check now, not at the next retry.
+        scope.launch { sessionRepository.session.drop(1).collect { connectivity.reportFailure() } }
     }
 
     companion object {
