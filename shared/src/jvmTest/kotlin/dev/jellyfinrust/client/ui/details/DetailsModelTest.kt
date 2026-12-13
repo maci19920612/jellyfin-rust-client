@@ -80,6 +80,47 @@ class DetailsModelTest {
     }
 
     @Test
+    fun aReloadWinsOverAnOlderQuietRefresh() = runTest {
+        var calls = 0
+        val slowRefresh = CompletableDeferred<Unit>()
+        val m = MovieDetailsModel(
+            ItemSource { calls++; val n = calls; if (n == 2) slowRefresh.await(); movie(it, "v$n") },
+            "m1", StandardTestDispatcher(testScheduler),
+        )
+        m.onShown()
+        runCurrent() // v1
+        m.onShown() // the quiet refresh (call 2) hangs on the network
+        runCurrent()
+        m.reload() // the user retries: call 3
+        runCurrent()
+        slowRefresh.complete(Unit)
+        runCurrent()
+        assertEquals("v3", (m.state.value as Loadable.Ready).value.name)
+    }
+
+    @Test
+    fun comingBackToAFailedPageAlsoWaitsForPendingReports() = runTest {
+        var fail = true
+        var fetches = 0
+        val stopReported = CompletableDeferred<Unit>()
+        val m = MovieDetailsModel(
+            ItemSource { fetches++; if (fail) throw ApiException.Network(IOException("x")) else movie(it, "Test Movie") },
+            "m1", StandardTestDispatcher(testScheduler),
+            beforeRefresh = { stopReported.await() },
+        )
+        m.onShown()
+        runCurrent()
+        assertIs<Loadable.Failed>(m.state.value)
+        fail = false
+        m.onShown()
+        runCurrent()
+        assertEquals(1, fetches)
+        stopReported.complete(Unit)
+        runCurrent()
+        assertEquals("Test Movie", (m.state.value as Loadable.Ready).value.name)
+    }
+
+    @Test
     fun failedRefreshKeepsTheItem() = runTest {
         var fail = false
         val m = MovieDetailsModel(

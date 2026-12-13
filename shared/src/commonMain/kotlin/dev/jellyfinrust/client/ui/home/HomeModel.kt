@@ -51,23 +51,26 @@ class HomeModel(
     private var shown = false
 
     /**
-     * The screen is showing (again). Coming back, for example from the player, reloads quietly, so
-     * "Continue watching" shows the new positions; the old rows stay if that fails.
+     * The screen is showing (again). Coming back, for example from the player, reloads after
+     * [beforeRefresh], so "Continue watching" shows the new positions. Loaded rows stay on screen
+     * meanwhile and if that fails; a [reload] replaces this refresh.
      */
     fun onShown() {
         if (!shown) {
             shown = true
             return
         }
-        if (current.value !is Loadable.Ready) return reload()
+        val quiet = current.value is Loadable.Ready
         loading?.cancel()
+        if (!quiet) current.value = Loadable.Loading
         loading = scope.launch {
             try {
                 beforeRefresh()
                 current.value = Loadable.Ready(source.home())
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (!quiet) current.value = Loadable.Failed(e.message ?: "Couldn't load the home screen")
             }
         }
     }

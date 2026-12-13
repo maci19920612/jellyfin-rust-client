@@ -73,6 +73,28 @@ class HomeModelTest {
     }
 
     @Test
+    fun comingBackToAFailedHomeAlsoWaitsForPendingReports() = runTest {
+        var fail = true
+        var fetches = 0
+        val data = HomeData(listOf(movie("m1")), emptyList())
+        val stopReported = CompletableDeferred<Unit>()
+        val model = HomeModel(
+            HomeSource { fetches++; if (fail) throw ApiException.Network(IOException("x")) else data },
+            StandardTestDispatcher(testScheduler),
+            beforeRefresh = { stopReported.await() },
+        )
+        model.onShown()
+        runCurrent()
+        fail = false
+        model.onShown()
+        runCurrent()
+        assertEquals(1, fetches)
+        stopReported.complete(Unit)
+        runCurrent()
+        assertEquals(Loadable.Ready(data), model.state.value)
+    }
+
+    @Test
     fun failedRefreshKeepsTheRows() = runTest {
         var fail = false
         val data = HomeData(listOf(movie("m1")), emptyList())

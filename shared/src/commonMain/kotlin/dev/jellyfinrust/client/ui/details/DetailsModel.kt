@@ -52,21 +52,25 @@ class MovieDetailsModel(
 
     /**
      * The screen is showing (again). Coming back, for example from the player, reloads the item
-     * quietly, so "Resume" shows the new position; the old content stays if that fails.
+     * after [beforeRefresh], so "Resume" shows the new position. Loaded content stays on screen
+     * meanwhile and if that fails; a [reload] replaces this refresh.
      */
     fun onShown() {
         if (!shown) {
             shown = true
             return
         }
-        if (current.value !is Loadable.Ready) return reload()
-        scope.launch {
+        val quiet = current.value is Loadable.Ready
+        loadJob?.cancel()
+        if (!quiet) current.value = Loadable.Loading
+        loadJob = scope.launch {
             try {
                 beforeRefresh()
                 current.value = Loadable.Ready(source.item(itemId))
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (!quiet) current.value = failure(e)
             }
         }
     }
