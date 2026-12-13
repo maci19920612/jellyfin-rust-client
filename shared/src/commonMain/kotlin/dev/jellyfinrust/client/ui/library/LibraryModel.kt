@@ -4,7 +4,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.PageSource
-import dev.jellyfinrust.client.data.appendPage
+import dev.jellyfinrust.client.data.fetchUntilNew
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,19 +61,11 @@ class LibraryModel(
         val start = nextStart
         scope.launch {
             try {
-                // A page of only repeats adds nothing for the grid to react to: fetch on until one adds items.
-                var items = current.value.items
-                var from = start
-                var end: Boolean
-                do {
-                    val before = items.size
-                    val paged = appendPage(items, source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE), from, LibraryRepository.PAGE_SIZE)
-                    items = paged.items
-                    from = paged.nextStart
-                    end = paged.endReached
-                } while (!end && items.size == before)
-                nextStart = from
-                current.update { it.copy(items = items, endReached = end, loadingMore = false) }
+                val paged = fetchUntilNew(current.value.items, start, LibraryRepository.PAGE_SIZE) { from ->
+                    source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE)
+                }
+                nextStart = paged.nextStart
+                current.update { it.copy(items = paged.items, endReached = paged.endReached, loadingMore = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

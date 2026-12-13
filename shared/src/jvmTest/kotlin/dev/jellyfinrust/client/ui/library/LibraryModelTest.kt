@@ -129,6 +129,17 @@ class LibraryModelTest {
     }
 
     @Test
+    fun serverThatIgnoresStartIndexDoesNotLoopForever() = runTest {
+        val m = model { _, _, start, limit -> starts += start; ItemsResult(all.take(limit), null, start) }
+        runCurrent()
+        m.loadMoreIfNeeded(49)
+        runCurrent()
+        assertTrue(starts.size <= 4, "starts $starts")
+        assertTrue(m.state.value.endReached)
+        assertEquals(50, m.state.value.items.size)
+    }
+
+    @Test
     fun errorKeepsItemsAndRetries() = runTest {
         var fail = false
         val m = model { l, c, start, limit -> if (fail) throw ApiException.Network(IOException("x")) else fake.page(l, c, start, limit) }

@@ -4,6 +4,7 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.data.appendPage
+import dev.jellyfinrust.client.data.fetchUntilNew
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
@@ -140,19 +141,11 @@ class SeriesDetailsModel(
         updateData { it.copy(moreEpisodesError = null) }
         episodesJob = scope.launch {
             try {
-                // A page of only repeats adds nothing for the list to react to: fetch on until one adds items.
-                var items = shown
-                var from = start
-                var end: Boolean
-                do {
-                    val before = items.size
-                    val paged = appendPage(items, source.episodePage(seriesId, seasonId, from, EPISODE_PAGE_SIZE), from, EPISODE_PAGE_SIZE)
-                    items = paged.items
-                    from = paged.nextStart
-                    end = paged.endReached
-                } while (!end && items.size == before)
-                nextEpisodeStart = from
-                updateData { it.copy(episodes = Loadable.Ready(items), moreEpisodes = !end) }
+                val paged = fetchUntilNew(shown, start, EPISODE_PAGE_SIZE) { from ->
+                    source.episodePage(seriesId, seasonId, from, EPISODE_PAGE_SIZE)
+                }
+                nextEpisodeStart = paged.nextStart
+                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

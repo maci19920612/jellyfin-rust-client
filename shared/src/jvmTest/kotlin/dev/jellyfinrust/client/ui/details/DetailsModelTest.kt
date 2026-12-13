@@ -18,6 +18,7 @@ import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DetailsModelTest {
@@ -124,6 +125,26 @@ class DetailsModelTest {
         runCurrent()
         assertEquals(listOf(0, 100, 200), starts)
         assertEquals(200, ((m.state.value as Loadable.Ready).value.episodes as Loadable.Ready).value.size)
+    }
+
+    @Test
+    fun episodeServerThatIgnoresStartIndexDoesNotLoopForever() = runTest {
+        val all = (1..300).map { episode("e$it", number = it) }
+        var requests = 0
+        val stuck = object : SeriesSource {
+            override suspend fun item(id: String) = series(id)
+            override suspend fun seasons(seriesId: String) = seasons.take(1)
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
+                requests++
+                return ItemsResult(all.take(limit), null, startIndex)
+            }
+        }
+        val m = SeriesDetailsModel(stuck, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.loadMoreEpisodes()
+        runCurrent()
+        assertTrue(requests <= 4, "requests $requests")
+        assertEquals(false, (m.state.value as Loadable.Ready).value.moreEpisodes)
     }
 
     @Test
