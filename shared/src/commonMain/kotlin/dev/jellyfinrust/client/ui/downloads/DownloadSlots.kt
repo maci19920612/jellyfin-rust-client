@@ -74,26 +74,22 @@ fun SeriesDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: Do
     )
 }
 
-private const val COUNT_LOADING = -1
-private const val COUNT_UNKNOWN = -2
-
-/** The episode total for a group button: the server's [count] once it answers, never "complete" before. */
+/**
+ * The episode total for a group button: the server's [count] once it answers. Until then, or if it
+ * fails, 0: the group never looks complete, so its download button stays.
+ */
 @Composable
 private fun rememberEpisodeTotal(key: String, entities: List<DownloadEntity>, count: suspend () -> Int): Int {
-    val answer by produceState(COUNT_LOADING, key) {
+    val answer by produceState<Int?>(null, key) {
         value = try {
             count()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            COUNT_UNKNOWN
+            null
         }
     }
-    return when (answer) {
-        COUNT_LOADING -> 0
-        COUNT_UNKNOWN -> entities.size // offline: count what has been requested
-        else -> maxOf(answer, entities.size)
-    }
+    return answer?.let { maxOf(it, entities.size) } ?: 0
 }
 
 /** Shows why a download action failed. */

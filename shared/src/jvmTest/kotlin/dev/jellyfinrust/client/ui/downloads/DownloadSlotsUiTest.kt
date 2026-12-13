@@ -104,6 +104,16 @@ class DownloadSlotsUiTest {
     }
 
     @Test
+    fun aFailedCountNeverLooksComplete() = runComposeUiTest {
+        val rows = listOf(ep("e1", "season-1")) // one episode downloaded from its row
+        setContent { JellyfinTheme { SeriesDownloadSlot(data, rows, actions) { error("server error") } } }
+        waitForIdle()
+        onNodeWithTag("download.series.start").assertExists()
+        onNodeWithTag("download.series.delete").assertDoesNotExist()
+        onNodeWithText("1/1 downloaded").assertExists()
+    }
+
+    @Test
     fun seriesSlotWithoutACountStillOffersDownload() = runComposeUiTest {
         setContent { JellyfinTheme { SeriesDownloadSlot(data, emptyList(), actions) { error("offline") } } }
         onNodeWithTag("download.series.start").performClick()
