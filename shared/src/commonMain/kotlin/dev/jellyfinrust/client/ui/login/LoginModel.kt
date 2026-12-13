@@ -32,6 +32,11 @@ data class LoginState(
     /** How many attempts have ended, failed checks included: each one is shown and announced afresh. */
     val attempt: Int = 0,
     val errorField: LoginField? = null,
+    /**
+     * The last attempt whose field has taken focus. The model outlives the screen, so a screen
+     * built again (Android recreates its Activity) must not move focus for an attempt already shown.
+     */
+    val focusedAttempt: Int = 0,
 )
 
 /** The sign-in form. On success the session changes and the app leaves this screen by itself. */
@@ -42,6 +47,11 @@ class LoginModel(
     val form = LoginForm()
     private val current = MutableStateFlow(LoginState())
     val state: StateFlow<LoginState> = current.asStateFlow()
+
+    /** The screen moved focus to the field [attempt] asks to fix. */
+    fun focusMoved(attempt: Int) {
+        current.update { it.copy(focusedAttempt = maxOf(it.focusedAttempt, attempt)) }
+    }
 
     fun submit() {
         if (current.value.busy) return

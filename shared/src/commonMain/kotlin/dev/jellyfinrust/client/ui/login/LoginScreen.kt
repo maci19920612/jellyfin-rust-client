@@ -81,7 +81,7 @@ import dev.jellyfinrust.client.data.sendsPasswordInClear
 @Composable
 fun LoginScreen(model: LoginModel) {
     val state by model.state.collectAsState()
-    LoginContent(model.form, state, model::submit)
+    LoginContent(model.form, state, model::submit, model::focusMoved)
 }
 
 @Composable
@@ -89,6 +89,7 @@ fun LoginContent(
     form: LoginForm,
     state: LoginState,
     onSubmit: () -> Unit,
+    onFocusMoved: (attempt: Int) -> Unit = {},
 ) {
     // Enter works like the keyboard's own action: next field, and sign in from the password.
     val focus = LocalFocusManager.current
@@ -114,10 +115,11 @@ fun LoginContent(
     var bannerFocused by remember { mutableStateOf(false) }
     LaunchedEffect(state.attempt) {
         val field = state.errorField
-        if (state.attempt == 0 || state.busy || field == null) return@LaunchedEffect
+        if (state.attempt <= state.focusedAttempt || state.busy || field == null) return@LaunchedEffect
         val target = requesters.getValue(field)
         if (!announceByRefocus || focusedField != field) {
             target.requestFocus()
+            onFocusMoved(state.attempt)
             return@LaunchedEffect
         }
         // Already there, so no focus change to hear: step to the message and back. A click or Tab
@@ -128,6 +130,7 @@ fun LoginContent(
             bannerRequester.requestFocus()
             repeat(REFOCUS_FRAMES) { withFrameNanos { } }
             if (bannerFocused) target.requestFocus()
+            onFocusMoved(state.attempt)
         } finally {
             stepping = false
         }

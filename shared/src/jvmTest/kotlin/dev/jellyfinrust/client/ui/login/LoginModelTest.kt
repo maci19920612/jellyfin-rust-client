@@ -137,4 +137,15 @@ class LoginModelTest {
         runCurrent()
         assertNull(ok.state.value.errorField)
     }
+
+    @Test
+    fun focusForALaterAttemptIsNotUndoneByAnEarlierOne() = runTest {
+        // Attempt 2 can end before the screen reports attempt 1's focus move: 2 must stay pending.
+        val m = model { _, _, _ -> error("not called") }
+        m.submit()
+        m.submit()
+        m.focusMoved(2)
+        m.focusMoved(1)
+        assertEquals(2, m.state.value.focusedAttempt)
+    }
 }

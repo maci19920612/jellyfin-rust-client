@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import dev.jellyfinrust.client.data.SignInError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -408,5 +409,23 @@ class LoginScreenUiTest {
         onNodeWithTag("login.banner").assertIsFocused().performKeyInput { pressKey(Key.Backspace) }
         mainClock.advanceTimeByFrame()
         assertEquals("http://host:8096", f.server.text.toString())
+    }
+
+    @Test
+    fun aScreenBuiltAgainLeavesFocusAloneForAnAttemptAlreadyShown() = runComposeUiTest {
+        // The model outlives the screen: Android rebuilds the Activity on a font-size change.
+        val model = LoginModel({ _, _, _ -> throw SignInError.ServerUnreachable() }, Dispatchers.Unconfined)
+        var shown by mutableStateOf(true)
+        setContent { JellyfinTheme { if (shown) LoginScreen(model) } }
+        onNodeWithTag("login.username").performTextInput("admin")
+        onNodeWithTag("login.submit").performClick()
+        waitForIdle()
+        onNodeWithTag("login.server").assertIsFocused()
+        shown = false
+        waitForIdle()
+        shown = true
+        waitForIdle()
+        onNodeWithTag("login.server").assertIsNotFocused()
+        onNodeWithTag("login.error").assertExists()
     }
 }
