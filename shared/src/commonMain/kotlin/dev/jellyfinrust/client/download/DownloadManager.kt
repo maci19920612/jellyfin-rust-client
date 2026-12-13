@@ -143,11 +143,11 @@ class DownloadManager(
                 session.collect { current ->
                     if (current != last) {
                         last = current
-                        onSessionChanged()
+                        keepGoing("Couldn't stop the download for the new session") { onSessionChanged() }
                     }
                 }
             }
-            work()
+            while (true) keepGoing("Download queue error", pauseAfterError = true) { workOnce() }
         }
     }
 
@@ -374,31 +374,42 @@ class DownloadManager(
 
     // --- Worker ---------------------------------------------------------------------------------
 
-    private suspend fun work() {
-        while (true) {
-            val s = session.value
-            val o = s?.owner()
-            val next = o?.let { dao.nextQueued(it.serverId, it.userId) }
-            if (s == null || o == null || next == null) {
-                wake.receive()
-                continue
+    /** Runs the next queued download of the current user to its end, or waits for work. */
+    private suspend fun workOnce() {
+        val s = session.value
+        val o = s?.owner()
+        val next = o?.let { dao.nextQueued(it.serverId, it.userId) }
+        if (s == null || o == null || next == null) {
+            wake.receive()
+            return
+        }
+        val job = mutex.withLock {
+            if (session.value != s) return@withLock null
+            val row = dao.get(o.serverId, o.userId, next.itemId)?.takeIf { it.state == DownloadState.Queued } ?: return@withLock null
+            dao.updateState(o.serverId, o.userId, row.itemId, DownloadState.Downloading, null)
+            scope.launch(ioContext, CoroutineStart.LAZY) { download(s, o, row.itemId) }
+                .also { running = Running(o, row.itemId, it) }
+        } ?: return
+        job.start()
+        job.join()
+        mutex.withLock {
+            if (running?.job === job) running = null
+            // Every path ends in a state; a row still downloading here is a bug, never left spinning.
+            if (!job.isCancelled && dao.get(o.serverId, o.userId, next.itemId)?.state == DownloadState.Downloading) {
+                dao.updateState(o.serverId, o.userId, next.itemId, DownloadState.Failed, "Download stopped unexpectedly")
             }
-            val job = mutex.withLock {
-                if (session.value != s) return@withLock null
-                val row = dao.get(o.serverId, o.userId, next.itemId)?.takeIf { it.state == DownloadState.Queued } ?: return@withLock null
-                dao.updateState(o.serverId, o.userId, row.itemId, DownloadState.Downloading, null)
-                scope.launch(ioContext, CoroutineStart.LAZY) { download(s, o, row.itemId) }
-                    .also { running = Running(o, row.itemId, it) }
-            } ?: continue
-            job.start()
-            job.join()
-            mutex.withLock {
-                if (running?.job === job) running = null
-                // Every path ends in a state; a row still downloading here is a bug, never left spinning.
-                if (!job.isCancelled && dao.get(o.serverId, o.userId, next.itemId)?.state == DownloadState.Downloading) {
-                    dao.updateState(o.serverId, o.userId, next.itemId, DownloadState.Failed, "Download stopped unexpectedly")
-                }
-            }
+        }
+    }
+
+    /** Runs [block]; an error is logged instead of ending the queue for the rest of the run. */
+    private suspend fun keepGoing(what: String, pauseAfterError: Boolean = false, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            println("$what: $e")
+            if (pauseAfterError) delay(ERROR_PAUSE_MS) // don't spin on a database that keeps failing
         }
     }
 
@@ -554,6 +565,7 @@ class DownloadManager(
 
     companion object {
         const val FREE_SPACE_MARGIN = 500L * 1024 * 1024
+        private const val ERROR_PAUSE_MS = 5_000L
         private val RETRYABLE_STATUS = setOf(502, 503, 504)
     }
 }

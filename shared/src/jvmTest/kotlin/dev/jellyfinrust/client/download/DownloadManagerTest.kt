@@ -79,9 +79,19 @@ class DownloadManagerTest {
     private fun read(path: Path): ByteArray = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
     private fun exists(path: Path) = SystemFileSystem.exists(path)
 
-    /** Counts progress writes, to check the throttle. */
+    /** Counts progress writes, to check the throttle, and can fail the queue lookup. */
     private class CountingDao(private val real: DownloadDao) : DownloadDao by real {
         var progressWrites = 0
+        var failNextQueued = 0
+
+        override suspend fun nextQueued(serverId: String, userId: String): DownloadEntity? {
+            if (failNextQueued > 0) {
+                failNextQueued--
+                throw IllegalStateException("database is locked")
+            }
+            return real.nextQueued(serverId, userId)
+        }
+
         override suspend fun updateProgress(serverId: String, userId: String, itemId: String, bytes: Long) {
             progressWrites++
             real.updateProgress(serverId, userId, itemId, bytes)
@@ -367,6 +377,19 @@ class DownloadManagerTest {
 
         assertEquals(listOf<String?>("bytes=50000-"), range.ranges)
         assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun queueSurvivesADatabaseError() = runTest {
+        val h = Harness(this, start = false)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.dao.failNextQueued = 1
+
+        h.manager.start()
+        h.await("m1", DownloadState.Done)
+
+        assertEquals(0, h.dao.failNextQueued)
     }
 
     @Test
