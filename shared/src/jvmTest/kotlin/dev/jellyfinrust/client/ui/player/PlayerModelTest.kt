@@ -1,0 +1,206 @@
+package dev.jellyfinrust.client.ui.player
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.movie
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerModelTest {
+    private val fake = FakeVideoPlayer()
+    private val resolved = ResolvedPlayback(
+        movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v", emptyMap()), emptyList(), 5_000, "ms1",
+    )
+
+    private fun TestScope.model(
+        resolver: PlaybackResolver = PlaybackResolver { resolved },
+        createPlayer: () -> VideoPlayer? = { fake },
+    ): PlayerModel {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        return PlayerModel("m1", resolver, createPlayer, dispatcher, dispatcher)
+    }
+
+    private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
+        fake.state.value = PlayerState(status = status, positionMs = positionMs, durationMs = durationMs, volume = volume)
+    }
+
+    @Test
+    fun opensTheResolvedSource() = runTest {
+        val m = model()
+        runCurrent()
+        assertEquals(Triple(resolved.source, resolved.subtitles, 5_000L), fake.opened)
+        assertEquals("Test Movie", m.ui.value.title)
+        assertEquals(fake, m.videoPlayer.value)
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        runCurrent()
+        assertEquals(1_000, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun episodeTitleNamesTheSeries() = runTest {
+        val m = model(resolver = { resolved.copy(item = episode("e1", number = 2, name = "Pilot")) })
+        runCurrent()
+        assertEquals("Series s1 · S1:E2 · Pilot", m.ui.value.title)
+        m.dispose()
+    }
+
+    @Test
+    fun controlsHideAfter3s() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun controlsStayWhilePaused() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Paused)
+        runCurrent()
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun activityShowsControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(3_500)
+        assertFalse(m.ui.value.controlsVisible)
+        m.onUserActivity()
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2_000)
+        m.onUserActivity() // more movement restarts the 3 s
+        advanceTimeBy(2_500)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(600)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun pausingShowsControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(3_500)
+        play(PlayerStatus.Paused)
+        runCurrent()
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun nullPlayerShowsUnsupported() = runTest {
+        val m = model(createPlayer = { null })
+        runCurrent()
+        assertEquals("Playback isn't supported on this device yet.", m.ui.value.error)
+        m.dispose()
+    }
+
+    @Test
+    fun playerThatFailsToStartShowsWhy() = runTest {
+        val m = model(createPlayer = { throw IllegalStateException("The video player library is missing.") })
+        runCurrent()
+        assertEquals("The video player library is missing.", m.ui.value.error)
+        m.dispose()
+    }
+
+    @Test
+    fun resolveFailureShowsTheError() = runTest {
+        val m = model(resolver = { throw ApiException.Network(IOException("down")) })
+        runCurrent()
+        assertEquals("Can't reach the server", m.ui.value.error)
+        assertNull(fake.opened)
+        m.dispose()
+        runCurrent()
+        assertTrue(fake.released)
+    }
+
+    @Test
+    fun playerErrorIsShown() = runTest {
+        val m = model()
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.")
+        runCurrent()
+        assertEquals("Couldn't play this file.", m.ui.value.error)
+        m.dispose()
+    }
+
+    @Test
+    fun togglePauseFollowsTheState() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.togglePause()
+        play(PlayerStatus.Paused)
+        runCurrent()
+        m.togglePause()
+        play(PlayerStatus.Ended)
+        runCurrent()
+        m.togglePause()
+        assertEquals(listOf("open", "pause=true", "pause=false", "seekTo=0", "pause=false"), fake.calls)
+        m.dispose()
+    }
+
+    @Test
+    fun seekAndVolume() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, volume = 98)
+        runCurrent()
+        m.seekBy(-10_000)
+        m.seekTo(30_000)
+        m.volumeBy(5)
+        m.volumeBy(-200)
+        assertEquals(listOf("open", "seekBy=-10000", "seekTo=30000", "volume=100", "volume=0"), fake.calls)
+        m.dispose()
+    }
+
+    @Test
+    fun disposeReleasesThePlayer() = runTest {
+        val m = model()
+        runCurrent()
+        m.dispose()
+        runCurrent()
+        assertTrue(fake.released)
+    }
+
+    @Test
+    fun disposeBeforeThePlayerExistsStillReleasesIt() = runTest {
+        val m = model()
+        m.dispose() // the player is still being created
+        runCurrent()
+        assertTrue(fake.released)
+        assertNull(fake.opened)
+    }
+}

@@ -28,6 +28,7 @@ object MpvConstants {
     // mpv_render_param_type
     const val RENDER_PARAM_INVALID = 0
     const val RENDER_PARAM_API_TYPE = 1
+    const val RENDER_PARAM_SKIP_RENDERING = 13
     const val RENDER_PARAM_SW_SIZE = 17
     const val RENDER_PARAM_SW_FORMAT = 18
     const val RENDER_PARAM_SW_STRIDE = 19

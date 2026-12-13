@@ -7,6 +7,10 @@ import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.player.mpv.MpvLibraryLoader
+import dev.jellyfinrust.client.player.mpv.MpvPlayer
+import dev.jellyfinrust.client.player.mpv.MpvUnavailableException
+import dev.jellyfinrust.client.player.mpv.MpvVideoSurface
 import dev.jellyfinrust.client.storage.AppDirs
 import dev.jellyfinrust.client.storage.desktopDataRoot
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -33,8 +37,16 @@ class DesktopPlatformServices(
         return Room.databaseBuilder<AppDatabase>(name = dirs.database.toString())
     }
 
-    override fun createVideoPlayer(): VideoPlayer? = null
+    init {
+        // JNA unpacks its native helper into the private data folder, not ~/Library/Caches or /tmp.
+        if (System.getProperty("jna.tmpdir") == null) System.setProperty("jna.tmpdir", Path(dirs.root, "cache", "jna").toString())
+    }
+
+    /** The bundled libmpv; throws [MpvUnavailableException] with a message for the user when it can't load. */
+    override fun createVideoPlayer(): VideoPlayer = MpvPlayer(MpvLibraryLoader.load())
 
     @Composable
-    override fun VideoSurface(player: VideoPlayer, modifier: Modifier) = Unit
+    override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {
+        if (player is MpvPlayer) MpvVideoSurface(player, modifier)
+    }
 }

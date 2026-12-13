@@ -84,6 +84,19 @@ class MpvEventEndFile(pointer: Pointer) : Structure(pointer) {
     }
 }
 
+/** `mpv_event_log_message`. */
+@Structure.FieldOrder("prefix", "level", "text", "log_level")
+class MpvEventLogMessage(pointer: Pointer) : Structure(pointer) {
+    @JvmField var prefix: String? = null
+    @JvmField var level: String? = null
+    @JvmField var text: String? = null
+    @JvmField var log_level: Int = 0
+
+    init {
+        read()
+    }
+}
+
 /** `mpv_render_param`. Build arrays with [renderParams]. */
 @Structure.FieldOrder("type", "data")
 class MpvRenderParam() : Structure() {

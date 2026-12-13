@@ -1,0 +1,30 @@
+package dev.jellyfinrust.client.testing
+
+import dev.jellyfinrust.client.playback.ExternalSubtitle
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.VideoPlayer
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** A player that records what it's asked to do; tests drive its [state]. */
+class FakeVideoPlayer : VideoPlayer {
+    override val state = MutableStateFlow(PlayerState())
+    val calls = mutableListOf<String>()
+    var opened: Triple<PlaybackSource, List<ExternalSubtitle>, Long>? = null
+    var released = false
+
+    override fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long) {
+        opened = Triple(source, subtitles, startPositionMs)
+        calls += "open"
+    }
+
+    override fun setPaused(paused: Boolean) { calls += "pause=$paused" }
+    override fun seekTo(ms: Long) { calls += "seekTo=$ms" }
+    override fun seekBy(deltaMs: Long) { calls += "seekBy=$deltaMs" }
+    override fun setVolume(percent: Int) { calls += "volume=$percent" }
+    override fun setMuted(muted: Boolean) { calls += "muted=$muted" }
+    override fun selectAudio(id: Int) { calls += "audio=$id" }
+    override fun selectSubtitle(id: Int?) { calls += "subtitle=$id" }
+    override fun stop() { calls += "stop" }
+    override fun release() { released = true }
+}

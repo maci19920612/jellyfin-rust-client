@@ -58,14 +58,15 @@ class AppUiTest {
     }
 
     @Test
-    fun playerCanBeLeftWithBack() = runComposeUiTest {
+    fun playerIsLeftWithItsOwnCloseButton() = runComposeUiTest {
         server.json("/UserViews", """{"Items":[],"TotalRecordCount":0}""")
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { App(graph) }
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
         runOnIdle { graph.navigator.push(Route.Player("e1")) }
         waitUntil { onAllNodes(hasTestTag("screen.player")).fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithTag("nav.back").performClick()
+        onNodeWithTag("nav.back").assertDoesNotExist() // the player has its own way out
+        onNodeWithTag("player.close").performClick()
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
     }
 

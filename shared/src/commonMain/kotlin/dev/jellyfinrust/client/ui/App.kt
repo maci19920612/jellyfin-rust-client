@@ -44,6 +44,8 @@ import dev.jellyfinrust.client.ui.login.LoginScreen
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
+import dev.jellyfinrust.client.ui.player.PlayerScreen
+import dev.jellyfinrust.client.ui.player.playerModel
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
 /** The root of the UI on every platform. */
@@ -99,8 +101,8 @@ fun App(graph: AppGraph) {
                 }
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     // A bar of its own, so nothing overlaps the button (accessibility hit-tests ignore z-order).
-                    // Also on the player placeholder, which has no other way out yet.
-                    if (navigator.canGoBack) {
+                    // Not on the player, which has its own way out.
+                    if (navigator.canGoBack && route !is Route.Player) {
                         BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp, top = 4.dp))
                     }
                     Box(Modifier.weight(1f).fillMaxSize()) {
@@ -122,7 +124,11 @@ fun App(graph: AppGraph) {
                                 navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
                             )
-                            is Route.Player -> Placeholder("Player", "screen.player")
+                            is Route.Player -> PlayerScreen(
+                                navigator.model(entry) { playerModel(graph, route.itemId) },
+                                surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
+                                onClose = { navigator.pop() },
+                            )
                         }
                     }
                 }
