@@ -37,7 +37,7 @@ class DownloadsScreenUiTest {
             DownloadsContent(
                 state, poster = { null }, expanded = expanded, onToggleSeries = { expanded = if (it in expanded) expanded - it else expanded + it },
                 onPlay = { calls += "play $it" }, onPause = { calls += "pause $it" }, onResume = { calls += "resume $it" },
-                onDelete = { calls += "delete $it" }, onDeleteSeries = { calls += "deleteSeries $it" },
+                onDelete = { calls += "delete $it" }, onDeleteAll = { calls += "deleteAll ${it.joinToString(",")}" },
             )
         }
     }
@@ -91,10 +91,11 @@ class DownloadsScreenUiTest {
     }
 
     @Test
-    fun deleteSeriesCallsBack() = runComposeUiTest {
-        show(showState)
+    fun deletingAShowDeletesOnlyTheEpisodesItLists() = runComposeUiTest {
+        // e4 of the same show is paused at 90% under In progress: the show's delete must leave it.
+        show(showState.copy(active = listOf(episodeRow("e4", "s1", 2, 2, DownloadState.Paused))))
         onNodeWithTag("downloads.series.s1.delete").performClick()
-        assertEquals(listOf("deleteSeries s1"), calls)
+        assertEquals(listOf("deleteAll e1,e2,e3"), calls)
     }
 
     @Test

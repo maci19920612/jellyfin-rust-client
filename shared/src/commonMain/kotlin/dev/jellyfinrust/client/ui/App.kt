@@ -141,7 +141,7 @@ fun App(graph: AppGraph) {
                                 onPause = downloadActions::pause,
                                 onResume = downloadActions::resume,
                                 onDelete = downloadActions::delete,
-                                onDeleteSeries = downloadActions::deleteSeries,
+                                onDeleteAll = downloadActions::deleteAll,
                             )
                             is Route.Library -> LibraryScreen(
                                 route.name,

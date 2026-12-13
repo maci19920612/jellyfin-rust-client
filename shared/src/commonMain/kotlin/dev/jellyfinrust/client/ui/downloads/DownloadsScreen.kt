@@ -56,7 +56,8 @@ fun DownloadsScreen(
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onDeleteSeries: (String) -> Unit,
+    /** Deletes these downloads: a show's row passes the finished episodes it lists, not its downloads in progress. */
+    onDeleteAll: (List<String>) -> Unit,
 ) {
     val state by model.state.collectAsState()
     val expanded by model.expanded.collectAsState()
@@ -67,7 +68,7 @@ fun DownloadsScreen(
             poster = { id -> downloads.posters[id]?.toPath() ?: remotePoster(id) },
             expanded = expanded,
             onToggleSeries = model::toggleSeries,
-            onPlay = onPlay, onPause = onPause, onResume = onResume, onDelete = onDelete, onDeleteSeries = onDeleteSeries,
+            onPlay = onPlay, onPause = onPause, onResume = onResume, onDelete = onDelete, onDeleteAll = onDeleteAll,
         )
     }
 }
@@ -83,7 +84,7 @@ fun DownloadsContent(
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onDeleteSeries: (String) -> Unit,
+    onDeleteAll: (List<String>) -> Unit,
 ) {
     if (state.isEmpty) {
         Box(Modifier.fillMaxSize().testTag("screen.downloads")) {
@@ -118,7 +119,7 @@ fun DownloadsContent(
             for (group in state.series) {
                 val id = group.container.itemId
                 val open = id in expanded
-                item(key = "series-$id") { SeriesRow(group, poster(id), open, { onToggleSeries(id) }, { onDeleteSeries(id) }) }
+                item(key = "series-$id") { SeriesRow(group, poster(id), open, { onToggleSeries(id) }, { onDeleteAll(group.episodes.map { it.itemId }) }) }
                 if (!open) continue
                 for (season in group.seasons) {
                     // Episodes group by season id, so it is unique within the show; only one group has none.
@@ -248,7 +249,7 @@ private fun SeriesRow(group: SeriesGroup, poster: Any?, open: Boolean, onToggle:
         }
         Icon(if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         IconButton(onClick = onDelete, modifier = Modifier.size(36.dp).testTag("downloads.series.$id.delete")) {
-            Icon(Icons.Filled.Delete, contentDescription = "Delete all downloads of ${group.container.title}", modifier = Modifier.size(20.dp))
+            Icon(Icons.Filled.Delete, contentDescription = "Delete the downloaded episodes of ${group.container.title}", modifier = Modifier.size(20.dp))
         }
     }
 }
