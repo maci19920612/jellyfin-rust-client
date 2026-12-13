@@ -68,12 +68,20 @@ class PlayerModel(
     private var playing: ResolvedPlayback? = null
     private var reporting = false
 
+    /** The player made the window fullscreen, so leaving the player leaves fullscreen; a choice made elsewhere stays. */
+    private var madeFullscreen = false
+
     /** The last position the player reported while the file was loaded; null until it has loaded. */
     private var lastLoadedPositionMs: Long? = null
 
     init {
         scope.launch { start() }
-        scope.launch { window.isFullscreen.collect { fs -> current.update { it.copy(fullscreen = fs) } } }
+        scope.launch {
+            window.isFullscreen.collect { fs ->
+                if (!fs) madeFullscreen = false
+                current.update { it.copy(fullscreen = fs) }
+            }
+        }
     }
 
     private suspend fun start() {
@@ -169,8 +177,8 @@ class PlayerModel(
                 created.value?.setMuted(!current.value.player.muted)
                 onUserActivity()
             }
-            PlayerAction.ToggleFullscreen -> window.setFullscreen(!window.isFullscreen.value)
-            PlayerAction.ExitFullscreen -> window.setFullscreen(false)
+            PlayerAction.ToggleFullscreen -> setFullscreen(!window.isFullscreen.value)
+            PlayerAction.ExitFullscreen -> setFullscreen(false)
             PlayerAction.Close -> close()
         }
     }
@@ -189,6 +197,15 @@ class PlayerModel(
         } else {
             onUserActivity()
         }
+    }
+
+    private fun setFullscreen(fullscreen: Boolean) {
+        madeFullscreen = fullscreen
+        window.setFullscreen(fullscreen)
+    }
+
+    private fun leaveFullscreenIfMine() {
+        if (madeFullscreen && window.isFullscreen.value) setFullscreen(false)
     }
 
     fun togglePause() {
@@ -229,16 +246,16 @@ class PlayerModel(
         created.value?.selectSubtitle(id)
     }
 
-    /** The user leaves the player: report the end, stop the sound at once, and leave fullscreen. */
+    /** The user leaves the player: report the end, stop the sound at once, and leave the fullscreen it entered. */
     fun close() {
         endReport(latestPlayerState(), ended = false)
         created.value?.stop()
-        if (window.isFullscreen.value) window.setFullscreen(false)
+        leaveFullscreenIfMine()
     }
 
     override fun dispose() {
         endReport(latestPlayerState(), ended = false)
-        if (window.isFullscreen.value) window.setFullscreen(false)
+        leaveFullscreenIfMine()
         super.dispose()
         CoroutineScope(io).launch {
             val player = try {

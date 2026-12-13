@@ -26,6 +26,19 @@ class BindFullscreenUiTest {
     }
 
     @Test
+    fun leavingFullscreenTheUserEnteredRestoresTheirPlacement() = runComposeUiTest {
+        val window = WindowState(placement = WindowPlacement.Maximized)
+        val controller = FullscreenState()
+        setContent { BindFullscreen(window, controller) }
+        waitForIdle()
+        window.placement = WindowPlacement.Fullscreen // the macOS green button
+        waitForIdle()
+        controller.setFullscreen(false) // Esc in the player
+        waitForIdle()
+        assertEquals(WindowPlacement.Maximized, window.placement)
+    }
+
+    @Test
     fun userChangesReachTheController() = runComposeUiTest {
         val window = WindowState()
         val controller = FullscreenState()

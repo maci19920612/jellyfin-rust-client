@@ -373,6 +373,16 @@ class PlayerModelTest {
     }
 
     @Test
+    fun fullscreenTheUserChoseBeforeStays() = runTest {
+        window.setFullscreen(true) // the user went fullscreen on the home screen
+        val m = model()
+        runCurrent()
+        m.close()
+        m.dispose()
+        assertTrue(window.isFullscreen.value)
+    }
+
+    @Test
     fun actionsReachThePlayer() = runTest {
         val m = model()
         runCurrent()
