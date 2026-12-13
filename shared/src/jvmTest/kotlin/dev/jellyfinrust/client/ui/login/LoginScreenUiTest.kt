@@ -39,6 +39,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.assertTextContains
+import kotlin.test.assertNotEquals
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 
 @OptIn(ExperimentalTestApi::class)
 class LoginScreenUiTest {
@@ -165,12 +170,19 @@ class LoginScreenUiTest {
     }
 
     @Test
-    fun fieldsAreNamedByTheLabelsAboveThem() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(form(), LoginState(), {}) } }
+    fun fieldsReadTheirLabelAndWhatWasTyped() = runComposeUiTest {
+        val f = form("http://h:8096").apply { username.setTextAndPlaceCursorAtEnd("admin") }
+        setContent { JellyfinTheme { LoginContent(f, LoginState(), {}) } }
+        val typed = mapOf("login.server" to "http://h:8096", "login.username" to "admin")
         for ((tag, label) in listOf("login.server" to "Server", "login.username" to "Username", "login.password" to "Password")) {
-            onNodeWithTag(tag).assertContentDescriptionContains(label)
-            val labelTop = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-            assertTrue(labelTop < onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top, "$label sits above its field")
+            // A content description on an edit box can be read instead of what was typed (TalkBack).
+            onNodeWithTag(tag).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+                .assertTextContains(label)
+            typed[tag]?.let { onNodeWithTag(tag).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(it))) }
+            // The label is drawn above the input box, which is the field's lower 41dp.
+            val labelBottom = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+            val field = onNodeWithTag(tag).fetchSemanticsNode()
+            assertTrue(field.boundsInRoot.bottom - labelBottom >= 40f * field.layoutInfo.density.density, "$label sits above its box")
         }
     }
 
@@ -217,15 +229,60 @@ class LoginScreenUiTest {
         onNodeWithTag("login.submit").performScrollTo()
         state = LoginState(busy = true, error = "Wrong username or password.")
         waitForIdle()
-        state = LoginState(error = "Wrong username or password.")
+        state = LoginState(error = "Wrong username or password.", attempt = 1)
         waitForIdle()
         onNodeWithTag("login.error").assertIsDisplayed()
     }
 
     @Test
     fun theErrorIsAnnouncedToScreenReaders() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(form(), LoginState(error = "Wrong username or password."), {}) } }
-        onNodeWithTag("login.error").assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        // The region is always there, so a message appearing inside it is a change of the region itself.
+        var state by mutableStateOf(LoginState())
+        setContent { JellyfinTheme { LoginContent(form(), state, {}) } }
+        val region = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        onNodeWithTag("login.errorRegion").assert(region)
+        state = LoginState(error = "Wrong username or password.", attempt = 1)
+        onNodeWithTag("login.errorRegion").assert(region).assert(hasAnyDescendant(hasText("Wrong username or password.")))
+    }
+
+    @Test
+    fun aRepeatedFailureIsANewMessage() = runComposeUiTest {
+        // The same words after another attempt replace the message, so the region changes and speaks again.
+        var state by mutableStateOf(LoginState(error = "Wrong username or password.", attempt = 1))
+        setContent { JellyfinTheme { LoginContent(form(), state, {}) } }
+        val first = onNodeWithTag("login.error").fetchSemanticsNode().id
+        state = LoginState(busy = true, error = "Wrong username or password.", attempt = 1)
+        waitForIdle()
+        assertEquals(first, onNodeWithTag("login.error").fetchSemanticsNode().id, "kept while the attempt runs")
+        state = LoginState(error = "Wrong username or password.", attempt = 2)
+        waitForIdle()
+        assertNotEquals(first, onNodeWithTag("login.error").fetchSemanticsNode().id)
+    }
+
+    @Test
+    fun pressingSignInAgainWithTheUsernameStillBlankBringsTheErrorBack() = runComposeUiTest {
+        val model = LoginModel({ _, _, _ -> error("not called") }, Dispatchers.Unconfined)
+        setContent { JellyfinTheme { Box(Modifier.height(220.dp)) { LoginScreen(model) } } }
+        onNodeWithTag("login.submit").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("login.error").assertIsDisplayed()
+        onNodeWithTag("login.submit").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("login.error").assertIsDisplayed()
+    }
+
+    @Test
+    fun signInKeepsItsWholeLabelWithLargeText() = runComposeUiTest {
+        setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                JellyfinTheme { LoginContent(form(), LoginState(), {}) }
+            }
+        }
+        val label = onNodeWithText("Sign In", useUnmergedTree = true).fetchSemanticsNode()
+        val labelDp = label.size.height / label.layoutInfo.density.density
+        // 14sp at twice the size needs about 33dp; the old fixed 40dp button left 20.
+        assertTrue(labelDp >= 30f, "label is $labelDp dp tall")
     }
 
     @Test

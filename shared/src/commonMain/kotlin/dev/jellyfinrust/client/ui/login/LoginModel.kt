@@ -26,6 +26,8 @@ class LoginForm {
 data class LoginState(
     val busy: Boolean = false,
     val error: String? = null,
+    /** How many attempts have ended, failed checks included: each one is shown and announced afresh. */
+    val attempt: Int = 0,
 )
 
 /** The sign-in form. On success the session changes and the app leaves this screen by itself. */
@@ -43,7 +45,7 @@ class LoginModel(
         val username = form.username.text.toString()
         val password = form.password.text.toString()
         if (username.isBlank()) {
-            current.update { it.copy(error = "Enter your username.") }
+            current.update { it.copy(error = "Enter your username.", attempt = it.attempt + 1) }
             return
         }
         // The last message stays until this attempt ends, as on the web, so the form doesn't jump.
@@ -59,7 +61,7 @@ class LoginModel(
             } catch (e: Exception) {
                 "Sign-in failed: ${e.message}"
             }
-            current.update { it.copy(busy = false, error = error) }
+            current.update { it.copy(busy = false, error = error, attempt = it.attempt + 1) }
         }
     }
 }

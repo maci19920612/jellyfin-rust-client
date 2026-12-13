@@ -96,4 +96,20 @@ class LoginModelTest {
         runCurrent()
         assertNull(m.state.value.error)
     }
+
+    @Test
+    fun everyAttemptThatEndsIsCounted() = runTest {
+        // Even a repeat of the same message is a new state, so the screen shows and announces it again.
+        val m = model { _, _, _ -> throw SignInError.InvalidCredentials() }
+        m.form.username.setTextAndPlaceCursorAtEnd("")
+        m.submit()
+        m.submit()
+        runCurrent()
+        assertEquals(2, m.state.value.attempt)
+        m.form.username.setTextAndPlaceCursorAtEnd("admin")
+        m.submit()
+        runCurrent()
+        assertEquals(3, m.state.value.attempt)
+        assertEquals("Wrong username or password.", m.state.value.error)
+    }
 }

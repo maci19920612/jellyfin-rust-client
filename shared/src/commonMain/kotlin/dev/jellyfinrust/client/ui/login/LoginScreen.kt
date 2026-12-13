@@ -17,8 +17,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +31,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.key
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -112,22 +112,26 @@ fun LoginContent(
                 Spacer(Modifier.height(10.dp))
                 Text("Please Sign In", fontSize = 13.sp, color = JfColors.TextMuted)
                 Spacer(Modifier.height(20.dp))
-                if (state.error != null) {
-                    ErrorBanner(state.error, busy = state.busy)
-                    Spacer(Modifier.height(14.dp))
+                // Always present, so a message appearing or being replaced inside it changes the live
+                // region itself, which is what screen readers announce.
+                Column(Modifier.testTag("login.errorRegion").semantics { liveRegion = LiveRegionMode.Polite }) {
+                    if (state.error != null) {
+                        // A new message for every attempt that ends, even with the same words.
+                        key(state.attempt) { ErrorBanner(state.error) }
+                        Spacer(Modifier.height(14.dp))
+                    }
                 }
-                LabeledField("Server") {
-                    BasicTextField(
-                        state = form.server,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                        textStyle = fieldText,
-                        cursorBrush = SolidColor(JfColors.Accent),
-                        decorator = fieldDecorator(it, placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
-                        interactionSource = it,
-                        modifier = fieldModifier("Server").testTag("login.server").then(nextOnEnter),
-                    )
-                }
+                val server = remember { MutableInteractionSource() }
+                BasicTextField(
+                    state = form.server,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                    textStyle = fieldText,
+                    cursorBrush = SolidColor(JfColors.Accent),
+                    decorator = fieldDecorator("Server", server, placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
+                    interactionSource = server,
+                    modifier = Modifier.fillMaxWidth().testTag("login.server").then(nextOnEnter),
+                )
                 if (sendsPasswordInClear(form.server.text.toString())) {
                     Text(
                         "This address uses plain http:// over the internet, so your password is sent unencrypted.",
@@ -137,30 +141,28 @@ fun LoginContent(
                     )
                 }
                 Spacer(Modifier.height(14.dp))
-                LabeledField("Username") {
-                    BasicTextField(
-                        state = form.username,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                        textStyle = fieldText,
-                        cursorBrush = SolidColor(JfColors.Accent),
-                        decorator = fieldDecorator(it),
-                        interactionSource = it,
-                        modifier = fieldModifier("Username").testTag("login.username").then(nextOnEnter),
-                    )
-                }
+                val username = remember { MutableInteractionSource() }
+                BasicTextField(
+                    state = form.username,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                    textStyle = fieldText,
+                    cursorBrush = SolidColor(JfColors.Accent),
+                    decorator = fieldDecorator("Username", username),
+                    interactionSource = username,
+                    modifier = Modifier.fillMaxWidth().testTag("login.username").then(nextOnEnter),
+                )
                 Spacer(Modifier.height(14.dp))
-                LabeledField("Password") {
-                    BasicSecureTextField(
-                        state = form.password,
-                        textStyle = fieldText,
-                        cursorBrush = SolidColor(JfColors.Accent),
-                        decorator = fieldDecorator(it),
-                        interactionSource = it,
-                        onKeyboardAction = { onSubmit() },
-                        modifier = fieldModifier("Password").testTag("login.password").then(submitOnEnter),
-                    )
-                }
+                val password = remember { MutableInteractionSource() }
+                BasicSecureTextField(
+                    state = form.password,
+                    textStyle = fieldText,
+                    cursorBrush = SolidColor(JfColors.Accent),
+                    decorator = fieldDecorator("Password", password),
+                    interactionSource = password,
+                    onKeyboardAction = { onSubmit() },
+                    modifier = Modifier.fillMaxWidth().testTag("login.password").then(submitOnEnter),
+                )
                 Spacer(Modifier.height(20.dp))
                 SignInButton(busy = state.busy, onClick = onSubmit)
             }
@@ -170,44 +172,37 @@ fun LoginContent(
 
 private val fieldText = TextStyle(color = Color.White, fontSize = 14.sp)
 
-/** The field's accessible name is its label, which is drawn above it (and not read a second time). */
-private fun fieldModifier(label: String) = Modifier.fillMaxWidth().semantics { contentDescription = label }
-
-@Composable
-private fun LabeledField(label: String, field: @Composable (MutableInteractionSource) -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    Column {
-        Text(label, fontSize = 12.sp, color = JfColors.TextMuted, modifier = Modifier.padding(bottom = 5.dp).semantics { hideFromAccessibility() })
-        field(interaction)
-    }
-}
-
-/** `#141414`, a 1dp border that turns accent on focus, radius 4, padding 10×12, as the web's inputs. */
-private fun fieldDecorator(interaction: MutableInteractionSource, placeholder: String? = null, empty: Boolean = false) =
+/**
+ * The label, then the box: `#141414`, a 1dp border that turns accent on focus, radius 4, padding
+ * 10×12, as the web's inputs. The label is part of the field, so it names it for screen readers
+ * the way a Material label does, and what was typed is still read out.
+ */
+private fun fieldDecorator(label: String, interaction: MutableInteractionSource, placeholder: String? = null, empty: Boolean = false) =
     TextFieldDecorator { inner ->
         val focused by interaction.collectIsFocusedAsState()
-        Box(
-            Modifier.fillMaxWidth()
-                .background(Color(0xFF141414), RoundedCornerShape(4.dp))
-                .border(1.dp, if (focused) JfColors.Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
-            if (placeholder != null && empty) {
-                // One line, like the text it stands for, so the field keeps the others' height.
-                Text(placeholder, style = fieldText.copy(color = JfColors.TextMuted.copy(alpha = 0.6f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column {
+            Text(label, fontSize = 12.sp, color = JfColors.TextMuted, modifier = Modifier.padding(bottom = 5.dp))
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xFF141414), RoundedCornerShape(4.dp))
+                    .border(1.dp, if (focused) JfColors.Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                if (placeholder != null && empty) {
+                    // One line, like the text it stands for, so the field keeps the others' height.
+                    Text(placeholder, style = fieldText.copy(color = JfColors.TextMuted.copy(alpha = 0.6f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                inner()
             }
-            inner()
         }
     }
 
-/**
- * Announced to screen readers, and scrolled into view whenever an attempt ends with it: on a
- * phone with the keyboard up the top of the card is often off screen.
- */
+
+/** Scrolled into view when it appears: on a phone with the keyboard up the top of the card is often off screen. */
 @Composable
-private fun ErrorBanner(message: String, busy: Boolean) {
+private fun ErrorBanner(message: String) {
     val requester = remember { BringIntoViewRequester() }
-    LaunchedEffect(message, busy) { if (!busy) requester.bringIntoView() }
+    LaunchedEffect(Unit) { requester.bringIntoView() }
     Box(
         Modifier.fillMaxWidth().bringIntoViewRequester(requester)
             .background(JfColors.Error.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
@@ -218,7 +213,7 @@ private fun ErrorBanner(message: String, busy: Boolean) {
             message,
             fontSize = 13.sp,
             color = JfColors.ErrorText,
-            modifier = Modifier.testTag("login.error").semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.testTag("login.error"),
         )
     }
 }
@@ -234,7 +229,8 @@ private fun SignInButton(busy: Boolean, onClick: () -> Unit) {
         colors = ButtonDefaults.buttonColors(containerColor = if (hovered) JfColors.AccentHover else JfColors.Accent, contentColor = Color.White),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         interactionSource = interaction,
-        modifier = Modifier.fillMaxWidth().height(40.dp).testTag("login.submit"),
+        // At least the web's 40dp, taller when large text needs it.
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag("login.submit"),
     ) {
         if (busy) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
