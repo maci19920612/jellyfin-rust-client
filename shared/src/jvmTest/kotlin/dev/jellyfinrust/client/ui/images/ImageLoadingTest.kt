@@ -47,4 +47,25 @@ class ImageLoadingTest {
         assertEquals(listOf("h", "cdn.example.com"), seen.map { it.url.host })
         assertNull(seen[1].headers[HttpHeaders.Authorization])
     }
+
+    @Test
+    fun tokenIsNotCarriedThroughARedirectOutOfTheServersPath() = runTest {
+        val seen = mutableListOf<HttpRequestData>()
+        val base = createHttpClient(
+            MockEngine { request ->
+                seen += request
+                if (request.url.encodedPath.startsWith("/jellyfin/")) {
+                    respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/other-app/x.jpg"))
+                } else {
+                    respond("")
+                }
+            },
+        )
+        val client = imageHttpClient(base) { url -> if (url.startsWith("https://host/jellyfin/")) "MediaBrowser Token=\"t\"" else null }
+
+        client.get("https://host/jellyfin/Items/i1/Images/Primary")
+
+        assertEquals(listOf("/jellyfin/Items/i1/Images/Primary", "/other-app/x.jpg"), seen.map { it.url.encodedPath })
+        assertNull(seen[1].headers[HttpHeaders.Authorization])
+    }
 }
