@@ -30,7 +30,6 @@ sealed class TransferException(message: String, cause: Throwable? = null) : Exce
     class NotFound : TransferException("Not found on the server")
     /** The server rejected the session's token. */
     class Unauthorized : TransferException("The server rejected the session")
-    class UnknownSize : TransferException("The server didn't say how big the file is")
     /** Even the whole file, asked for again from the start, came back as a part that doesn't fit it. */
     class BadRange : TransferException("The server didn't send the part of the file asked for")
     class DiskWrite(cause: Throwable) : TransferException("Couldn't write the file", cause)
@@ -148,8 +147,9 @@ class DownloadTransfer(
         if (append && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) throw StartOver()
         // From the start, the stream knows its size better than the item's metadata (a replaced file not yet rescanned).
         // A whole body without a length (chunked) is read to its end: a clean end means the server sent it all,
-        // and stale metadata must not cut it short. Only a resumed part needs a size to check against.
-        val total = serverTotal ?: if (append) expectedBytes ?: throw TransferException.UnknownSize() else null
+        // and stale metadata must not cut it short. Only a resumed part needs a size to check against: without
+        // one it is fetched again whole, so a retry can succeed instead of failing the same way.
+        val total = serverTotal ?: if (append && start > 0) expectedBytes ?: throw StartOver() else null
         if (total != null) caller { onTotal(total, start) }
 
         val written = writeBody(response, part, append, start, total, onProgress)

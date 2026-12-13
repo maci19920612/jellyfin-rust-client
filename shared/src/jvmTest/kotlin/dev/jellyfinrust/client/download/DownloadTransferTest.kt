@@ -187,10 +187,14 @@ class DownloadTransferTest {
     }
 
     @Test
-    fun resumeWithoutAnySizeFails() = runTest {
+    fun aResumeWithoutAnySizeStartsOverWhole() = runTest {
         prewrite(source.copyOf(1_000))
-        server.hideLength = true // a 206 with neither Content-Range nor Content-Length
-        assertFailsWith<TransferException.UnknownSize> { run(expected = null) }
+        server.hideLength = true // a 206 with neither Content-Range nor Content-Length: nothing to check the part against
+
+        assertEquals(source.size.toLong(), run(expected = null))
+
+        assertEquals(listOf<String?>("bytes=1000-", null), server.ranges, "then the whole file, read to its end")
+        assertContentEquals(source, readPart())
     }
 
     @Test
