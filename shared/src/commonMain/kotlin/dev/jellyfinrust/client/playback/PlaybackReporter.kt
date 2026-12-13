@@ -92,7 +92,7 @@ class PlaybackReporter(
         }
     }
 
-    /** True when the server took the report. */
+    /** True when the server took the report. Any failure is swallowed: it must not stop playback or the local copy. */
     private suspend fun send(call: suspend () -> Unit): Boolean {
         if (connectivity.state.value != ConnectionState.Online) return false
         return try {
@@ -100,7 +100,8 @@ class PlaybackReporter(
             true
         } catch (e: CancellationException) {
             throw e
-        } catch (_: ApiException) {
+        } catch (e: Exception) {
+            if (e !is ApiException) println("Playback report failed: $e")
             false
         }
     }

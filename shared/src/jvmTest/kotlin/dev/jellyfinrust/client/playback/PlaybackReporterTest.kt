@@ -38,8 +38,13 @@ class PlaybackReporterTest {
     private var now = 1_000L
     private val item = movie("m1", runtime = 6_000_000_000) // 10 minutes
 
+    private var credentialsFail = false
+
     private fun TestScope.reporter(online: Boolean = true): PlaybackReporter {
-        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) { testSession.credentials() }
+        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) {
+            check(!credentialsFail) { "unexpected failure" }
+            testSession.credentials()
+        }
         val connectivity = Connectivity(backgroundScope, probe = { online })
         connectivity.start()
         runCurrent()
@@ -127,6 +132,22 @@ class PlaybackReporterTest {
         assertFalse(stored()!!.synced)
         assertEquals(100_000_000, stored()!!.positionTicks)
         r.end(20_000, 600_000, ended = false) // the stop report works
+        r.flush()
+        assertTrue(stored()!!.synced)
+    }
+
+    @Test
+    fun unexpectedFailuresAreSwallowedAndTheLocalCopyStillStored() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true)
+        credentialsFail = true // throws an IllegalStateException, not an ApiException, inside the report
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        val row = assertNotNull(stored())
+        assertEquals(100_000_000, row.positionTicks)
+        assertFalse(row.synced)
+        credentialsFail = false
+        r.end(20_000, 600_000, ended = false) // later reports still go out
         r.flush()
         assertTrue(stored()!!.synced)
     }
