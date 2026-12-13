@@ -2,7 +2,12 @@ package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -115,6 +120,20 @@ class PlayerScreenUiTest {
         waitForIdle()
         onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Spacebar) }
         assertEquals(listOf<Int?>(1), subtitles)
+        assertEquals(listOf<PlayerAction>(PlayerAction.TogglePause), actions)
+    }
+
+    @Test
+    fun keysStillWorkAfterTheControlsHideWithFocusOnAControl() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        var ui by mutableStateOf(playing)
+        setContent { JellyfinTheme { PlayerContent(ui, surface = {}, onAction = { actions += it }, onSeek = {}) } }
+        onNodeWithTag("player.playPause").requestFocus() // as after Tab
+        onNodeWithTag("player.playPause").assertIsFocused()
+        ui = ui.copy(controlsVisible = false) // the controls hide while Play has focus
+        waitForIdle()
+        onNodeWithTag("screen.player").assertIsFocused()
+        onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Spacebar) }
         assertEquals(listOf<PlayerAction>(PlayerAction.TogglePause), actions)
     }
 

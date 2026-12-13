@@ -91,6 +91,10 @@ fun PlayerContent(
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnActivity by rememberUpdatedState(onActivity)
     LaunchedEffect(Unit) { focus.requestFocus() }
+    // A control that held focus (Tab, then Space) leaves with the controls, and focus would go
+    // with it, taking the keys along: give it back to the player. The controls are the only other
+    // focusable things here, so nothing else loses focus.
+    LaunchedEffect(ui.controlsVisible) { if (!ui.controlsVisible) focus.requestFocus() }
     Box(
         Modifier.fillMaxSize().background(Color.Black).testTag("screen.player")
             .pointerHoverIcon(playerPointerIcon(ui))
