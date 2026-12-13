@@ -15,6 +15,8 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import androidx.room.Room
+import dev.jellyfinrust.client.data.db.AppDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -74,6 +76,18 @@ class AppGraphTest {
     }
 
     @Test
+    fun corruptDatabaseClosesWhatCreateOpened(): Unit = runBlocking {
+        val file = java.io.File.createTempFile("jfr-corrupt", ".db").apply { writeText("this is not a database, just text that fills the header") }
+        val platform = FakePlatformServices(database = { Room.databaseBuilder<AppDatabase>(name = file.absolutePath) })
+        val http = createHttpClient(MockServer().engine)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        assertFails { AppGraph.create(platform, scope, http) }
+        assertFalse(http.coroutineContext[Job]!!.isActive)
+        scope.cancel()
+        file.delete()
+    }
+
+    @Test
     fun startupReturnsAStartedGraph() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         assertIs<Startup.Ready>(AppGraph.startOrFail({ FakePlatformServices() }, scope))
@@ -96,6 +110,7 @@ class AppGraphTest {
         pendingWorkShutdownHook(graph, timeoutMs = 2_000).run() // what the JVM runs on Cmd+Q or System.exit
 
         assertTrue(logoutDone)
+        assertFalse(graph.http.coroutineContext[Job]!!.isActive) // closed once the work is done
         scope.cancel()
     }
 

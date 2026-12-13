@@ -7,6 +7,7 @@ import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.SessionRepository
+import dev.jellyfinrust.client.data.changesFrom
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
@@ -20,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
@@ -98,7 +98,8 @@ class AppGraph private constructor(
         sessionRepository.load()
         connectivity.start()
         // A new session means a server to check now, not at the next retry.
-        scope.launch { sessionRepository.session.drop(1).collect { connectivity.reportFailure() } }
+        val loaded = sessionRepository.session.value
+        scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
     }
 
     companion object {
@@ -138,15 +139,27 @@ class AppGraph private constructor(
             scope: CoroutineScope,
             http: HttpClient = createHttpClient(platform.httpEngine),
         ): AppGraph {
-            val database = platform.databaseBuilder()
-                .setDriver(BundledSQLiteDriver())
-                .setQueryCoroutineContext(Dispatchers.IO)
-                .build()
-            val keyValues = database.keyValueDao()
-            val deviceId = keyValues.get(DEVICE_ID_KEY)
-                ?: Uuid.random().toString().also { keyValues.put(KeyValueEntity(DEVICE_ID_KEY, it)) }
-            val clientInfo = ClientInfo(deviceName = platform.deviceName, deviceId = deviceId)
-            return AppGraph(platform, scope, database, clientInfo, http)
+            var database: AppDatabase? = null
+            try {
+                val db = platform.databaseBuilder()
+                    .setDriver(BundledSQLiteDriver())
+                    .setQueryCoroutineContext(Dispatchers.IO)
+                    .build()
+                    .also { database = it }
+                // Room opens the file lazily: a corrupt or locked database fails here.
+                val keyValues = db.keyValueDao()
+                val deviceId = keyValues.get(DEVICE_ID_KEY)
+                    ?: Uuid.random().toString().also { keyValues.put(KeyValueEntity(DEVICE_ID_KEY, it)) }
+                val clientInfo = ClientInfo(deviceName = platform.deviceName, deviceId = deviceId)
+                return AppGraph(platform, scope, db, clientInfo, http)
+            } catch (e: Throwable) {
+                http.close()
+                try {
+                    database?.close()
+                } catch (_: Throwable) {
+                }
+                throw e
+            }
         }
 
         private const val DEVICE_ID_KEY = "device_id"
