@@ -20,6 +20,7 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
         ),
         window = graph.platform.windowController,
         cleanup = graph.pendingScope, // libmpv is shut down properly even when the app quits during playback
+        beforeResolve = graph::awaitPlaybackReports, // Play right after closing resumes from the new position
     )
 }
 

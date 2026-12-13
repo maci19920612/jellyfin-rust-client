@@ -13,6 +13,7 @@ import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -42,11 +43,12 @@ class PlayerModelTest {
     private fun TestScope.model(
         resolver: PlaybackResolver = PlaybackResolver { resolved },
         createPlayer: () -> VideoPlayer? = { fake },
+        beforeResolve: suspend () -> Unit = {},
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
-        return PlayerModel("m1", resolver, createPlayer, reporter, window, context, dispatcher)
+        return PlayerModel("m1", resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve)
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -63,6 +65,21 @@ class PlayerModelTest {
         play(PlayerStatus.Playing, positionMs = 1_000)
         runCurrent()
         assertEquals(1_000, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun resolvesOnlyAfterEarlierPlaybackReportsAreSent() = runTest {
+        var resolves = 0
+        val previousStopSent = CompletableDeferred<Unit>()
+        val m = model(resolver = { resolves++; resolved }, beforeResolve = { previousStopSent.await() })
+        runCurrent()
+        assertEquals(0, resolves) // the server doesn't have the position from the last playback yet
+        assertNull(fake.opened)
+        previousStopSent.complete(Unit)
+        runCurrent()
+        assertEquals(1, resolves)
+        assertEquals(5_000L, fake.opened?.third)
         m.dispose()
     }
 

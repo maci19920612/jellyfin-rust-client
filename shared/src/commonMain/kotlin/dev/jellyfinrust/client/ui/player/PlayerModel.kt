@@ -50,6 +50,8 @@ class PlayerModel(
     private val io: CoroutineContext = Dispatchers.IO,
     /** Where the player is released after the screen closes; the app passes work it waits for at exit. */
     private val cleanup: CoroutineScope = CoroutineScope(io),
+    /** Runs before the item is fetched: waits for an earlier playback's stop report, so it resumes where that one ended. */
+    private val beforeResolve: suspend () -> Unit = {},
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -87,7 +89,10 @@ class PlayerModel(
     }
 
     private suspend fun start() {
-        val resolving = scope.async { resolver.resolve(itemId) }
+        val resolving = scope.async {
+            beforeResolve()
+            resolver.resolve(itemId)
+        }
         val player = try {
             creation.await()
         } catch (e: CancellationException) {
