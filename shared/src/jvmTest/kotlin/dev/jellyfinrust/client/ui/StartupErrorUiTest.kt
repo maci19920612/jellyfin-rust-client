@@ -14,4 +14,11 @@ class StartupErrorUiTest {
         onNodeWithText("attempt to write a readonly database", substring = true).assertExists()
         onNodeWithText("/data/jfr", substring = true).assertExists()
     }
+
+    @Test
+    fun unknownFolderIsLeftOut() = runComposeUiTest {
+        setContent { StartupErrorScreen(dataFolder = null, reason = "no Application Support folder") }
+        onNodeWithText("It couldn't find a place to keep its data.").assertExists()
+        onNodeWithText("no Application Support folder").assertExists()
+    }
 }

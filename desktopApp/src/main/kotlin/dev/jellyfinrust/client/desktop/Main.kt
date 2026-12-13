@@ -18,7 +18,7 @@ import kotlinx.coroutines.runBlocking
 
 fun main() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    when (val startup = runBlocking { AppGraph.startOrFail(DesktopPlatformServices(), appScope) }) {
+    when (val startup = runBlocking { AppGraph.startOrFail({ DesktopPlatformServices() }, appScope) }) {
         is Startup.Failed -> application {
             Window(onCloseRequest = ::exitApplication, title = AppInfo.NAME) {
                 StartupErrorScreen(startup.dataFolder, startup.reason)

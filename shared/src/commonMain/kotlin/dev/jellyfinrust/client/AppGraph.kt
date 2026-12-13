@@ -29,7 +29,8 @@ import kotlin.uuid.Uuid
 /** The outcome of starting the app. */
 sealed interface Startup {
     data class Ready(val graph: AppGraph) : Startup
-    data class Failed(val dataFolder: String, val reason: String) : Startup
+    /** [dataFolder] is null when the platform couldn't even say where its data lives. */
+    data class Failed(val dataFolder: String?, val reason: String) : Startup
 }
 
 /** Builds and holds the app's long-lived objects. Create it with [AppGraph.create]. */
@@ -96,13 +97,22 @@ class AppGraph private constructor(
 
     companion object {
         /** Builds and starts the graph, reporting any failure (including native library errors) instead of throwing. */
-        suspend fun startOrFail(platform: PlatformServices, scope: CoroutineScope): Startup = try {
-            Startup.Ready(create(platform, scope).also { it.start() })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            e.printStackTrace()
-            Startup.Failed(platform.dirs.root.toString(), e.message ?: e.toString())
+        suspend fun startOrFail(createPlatform: () -> PlatformServices, scope: CoroutineScope): Startup {
+            var platform: PlatformServices? = null
+            return try {
+                val created = createPlatform().also { platform = it }
+                Startup.Ready(create(created, scope).also { it.start() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                val folder = try {
+                    platform?.dirs?.root?.toString()
+                } catch (_: Throwable) {
+                    null
+                }
+                Startup.Failed(folder, e.message ?: e.toString())
+            }
         }
 
         @OptIn(ExperimentalUuidApi::class)

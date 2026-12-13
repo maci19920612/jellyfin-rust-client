@@ -18,7 +18,7 @@ private val appScope = MainScope()
 
 /** The one AppGraph of the process, shared by every scene and view controller. */
 private val startup = appScope.async(start = CoroutineStart.LAZY) {
-    AppGraph.startOrFail(IosPlatformServices(), appScope)
+    AppGraph.startOrFail({ IosPlatformServices() }, appScope)
 }
 
 @Suppress("FunctionName", "unused") // Called from Swift.

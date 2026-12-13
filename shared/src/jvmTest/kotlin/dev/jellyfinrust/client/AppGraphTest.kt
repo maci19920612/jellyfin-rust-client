@@ -39,7 +39,7 @@ class AppGraphTest {
     fun startupErrorIsReportedNotThrown() = runBlocking {
         val platform = FakePlatformServices(database = { throw UnsatisfiedLinkError("no sqlite for this CPU") })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val result = AppGraph.startOrFail(platform, scope)
+        val result = AppGraph.startOrFail({ platform }, scope)
         val failed = assertIs<Startup.Failed>(result)
         assertEquals("no sqlite for this CPU", failed.reason)
         assertEquals(platform.dirs.root.toString(), failed.dataFolder)
@@ -47,9 +47,18 @@ class AppGraphTest {
     }
 
     @Test
+    fun platformThatFailsToBuildIsReported() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val failed = assertIs<Startup.Failed>(AppGraph.startOrFail({ throw IllegalStateException("no Application Support folder") }, scope))
+        assertEquals(null, failed.dataFolder)
+        assertEquals("no Application Support folder", failed.reason)
+        scope.cancel()
+    }
+
+    @Test
     fun startupReturnsAStartedGraph() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        assertIs<Startup.Ready>(AppGraph.startOrFail(FakePlatformServices(), scope))
+        assertIs<Startup.Ready>(AppGraph.startOrFail({ FakePlatformServices() }, scope))
         scope.cancel()
     }
 

@@ -15,6 +15,6 @@ class JellyfinApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val startup: Deferred<Startup> by lazy {
-        appScope.async { AppGraph.startOrFail(AndroidPlatformServices(this@JellyfinApplication), appScope) }
+        appScope.async { AppGraph.startOrFail({ AndroidPlatformServices(this@JellyfinApplication) }, appScope) }
     }
 }
