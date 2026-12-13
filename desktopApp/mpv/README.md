@@ -18,6 +18,14 @@ Archive URLs and SHA-256 sums are in `mpv-sources.properties`. The script needs 
 The bundled versions differ (0.36 on macOS, 0.40 on Linux, 0.42 on Windows), so the player avoids
 commands whose arguments changed between them (for example `loadfile`'s options argument).
 
+## Linux: glibc floor (open)
+
+The bundle comes from Debian trixie (glibc 2.41) but uses the user's own glibc, libstdc++ and
+libgcc_s, so it probably needs glibc 2.41 or newer: Debian 13, Ubuntu 25.04, Fedora 42 and later.
+Older systems (Ubuntu 22.04/24.04, Debian 12) would fail to load it with "version GLIBC_2.xx not
+found". To support them, build on an older baseline (for example a manylinux-style image) and
+consider bundling libstdc++; that is for the packaging task to decide, after the check below.
+
 ## Linux check (plan Task 9, step 5)
 
 Not run yet: Docker wasn't available on the development Mac when the player was built. The check:
