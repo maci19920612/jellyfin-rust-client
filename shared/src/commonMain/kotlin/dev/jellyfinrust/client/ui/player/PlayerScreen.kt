@@ -34,6 +34,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +93,7 @@ fun PlayerContent(
     LaunchedEffect(Unit) { focus.requestFocus() }
     Box(
         Modifier.fillMaxSize().background(Color.Black).testTag("screen.player")
+            .pointerHoverIcon(playerPointerIcon(ui))
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
