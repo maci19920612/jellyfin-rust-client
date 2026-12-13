@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.PlaybackReport
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
@@ -75,6 +76,19 @@ class PlayerWiringTest {
         val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))
         graph.pendingScope.launch { awaitCancellation() } // a player release that takes long
         withTimeout(1_000) { graph.awaitPlaybackReports() }
+        scope.cancel()
+    }
+
+    @Test
+    fun comingBackWaitsForAStopReportBehindOneInFlight() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))
+        val stopSent = AtomicBoolean(false)
+        // A progress report in flight, then the stop report, each close to a report's own timeout.
+        graph.playbackReports.enqueue { delay(JellyfinApi.REPORT_TIMEOUT_MS - 200) }
+        graph.playbackReports.enqueue { delay(JellyfinApi.REPORT_TIMEOUT_MS - 200); stopSent.set(true) }
+        graph.awaitPlaybackReports() // as Play pressed right after closing does
+        assertTrue(stopSent.get(), "the position is read only after the stop report")
         scope.cancel()
     }
 

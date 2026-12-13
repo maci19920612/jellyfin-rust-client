@@ -110,7 +110,7 @@ class AppGraph private constructor(
     fun signOut() {
         val ended = sessionRepository.session.value // the one on screen now, not whatever is current later
         pendingScope.launch {
-            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(REPORTS_BEFORE_LOGOUT_MS) { playbackReports.flush() } })
+            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(REPORTS_WAIT_MS) { playbackReports.flush() } })
         }
     }
 
@@ -139,13 +139,14 @@ class AppGraph private constructor(
 
     companion object {
         /**
-         * How long a sign-out lets playback reports made with the session go out before revoking it:
-         * the stop report may wait behind one still in flight, each up to its own timeout.
+         * How long to wait for playback reports still on their way: the stop report may wait behind
+         * one in flight, each up to its own timeout. A sign-out waits this long before revoking the
+         * session, and Play or a screen shown after the player before reading the position.
          */
-        const val REPORTS_BEFORE_LOGOUT_MS = 2 * JellyfinApi.REPORT_TIMEOUT_MS + 1_000L
+        const val REPORTS_WAIT_MS = 2 * JellyfinApi.REPORT_TIMEOUT_MS + 1_000L
 
         /** How long the app waits at exit for pending work: a sign-out's report wait and logout, with a margin. */
-        const val EXIT_WAIT_MS = REPORTS_BEFORE_LOGOUT_MS + JellyfinApi.LOGOUT_TIMEOUT_MS + 1_000L
+        const val EXIT_WAIT_MS = REPORTS_WAIT_MS + JellyfinApi.LOGOUT_TIMEOUT_MS + 1_000L
 
         /** Builds and starts the graph, reporting any failure (including native library errors) instead of throwing. */
         suspend fun startOrFail(

@@ -25,9 +25,10 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
 }
 
 /**
- * Waits, at most 5 s, for playback reports still on their way to the server, so a screen shown
- * after the player reads the new position. Other pending work (a player shutting down) isn't waited for.
+ * Waits, at most [AppGraph.REPORTS_WAIT_MS], for playback reports still on their way to the server,
+ * so a screen shown after the player reads the new position. Other pending work (a player shutting
+ * down) isn't waited for.
  */
 suspend fun AppGraph.awaitPlaybackReports() {
-    withTimeoutOrNull(5_000) { playbackReports.flush() }
+    withTimeoutOrNull(AppGraph.REPORTS_WAIT_MS) { playbackReports.flush() }
 }
