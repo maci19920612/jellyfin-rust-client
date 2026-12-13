@@ -49,6 +49,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -166,8 +167,8 @@ class DownloadManagerTest {
             return serve(movie("m1", "Test Movie"), movieBytes, listOf(embeddedSub, externalSub))
         }
 
-        /** Episodes the server lists without a file (missing or virtual ones), on top of e1 to e3. */
-        val virtualEpisodes = mutableListOf<BaseItemDto>()
+        /** More episodes the server lists, after e1 to e3 (for example missing ones, without a file). */
+        val extraEpisodes = mutableListOf<BaseItemDto>()
 
         fun serveSeries() {
             server.json("/Users/u1/Items/s1", ApiJson.encodeToString(BaseItemDto.serializer(), series("s1", "Test Show")))
@@ -186,7 +187,7 @@ class DownloadManagerTest {
             episodes.forEach { serve(it, episodeBytes.getValue(it.id), container = "mp4") }
             server.on("/Shows/s1/Episodes") { request ->
                 val season = request.url.parameters["seasonId"]
-                val list = (episodes + virtualEpisodes).filter { season == null || it.seasonId == season }
+                val list = (episodes + extraEpisodes).filter { season == null || it.seasonId == season }
                 respond(
                     ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(list, list.size)),
                     HttpStatusCode.OK,
@@ -278,8 +279,8 @@ class DownloadManagerTest {
     fun episodesWithoutAFileAreNotQueued() = runTest {
         val h = Harness(this)
         h.serveSeries()
-        h.virtualEpisodes += episode("e4", number = 3) // listed, but no media source
-        h.virtualEpisodes += episode("e9", season = 9, number = 1)
+        h.extraEpisodes += episode("e4", number = 3) // listed, but no media source
+        h.extraEpisodes += episode("e9", season = 9, number = 1)
 
         h.manager.requestSeries("s1")
         h.await("e3", DownloadState.Done)
@@ -288,6 +289,20 @@ class DownloadManagerTest {
         assertTrue(h.manager.containers().first().none { it.itemId == "season-9" }, "no season row for a season with nothing to download")
         val episodesRequest = h.server.requests.first { it.url.encodedPath == "/Shows/s1/Episodes" }
         assertTrue("MediaSources" in episodesRequest.url.parameters["Fields"].orEmpty())
+    }
+
+    @Test
+    fun anUnsafeIdQueuesNothingOfTheRequest() = runTest {
+        val h = Harness(this, start = false)
+        h.serveSeries()
+        val bad = episode("e/6", season = 2, number = 2)
+        h.extraEpisodes += bad.copy(mediaSources = listOf(MediaSourceInfo("e6", "mp4", 10)))
+
+        val failure = runCatching { h.manager.requestSeries("s1") }.exceptionOrNull()
+
+        assertIs<IllegalArgumentException>(failure)
+        assertTrue(h.manager.downloads().first().isEmpty(), "nothing half-queued")
+        assertTrue(h.manager.containers().first().isEmpty())
     }
 
     @Test

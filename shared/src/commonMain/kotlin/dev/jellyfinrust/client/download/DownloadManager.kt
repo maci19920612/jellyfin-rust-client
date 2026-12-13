@@ -263,11 +263,14 @@ class DownloadManager(
 
     /** Adds rows for [items]; done, queued and running ones are left alone, paused and failed ones re-queued. */
     private suspend fun queue(o: Owner, items: List<BaseItemDto>, seriesId: String?, plan: ContainerPlan?) {
+        // Every id names a folder later: check them all first, so a bad one leaves nothing half-queued.
+        val ids = items.flatMap { listOfNotNull(it.id, it.seriesId, it.seasonId) } + listOfNotNull(seriesId) +
+            plan?.let { p -> listOf(p.seriesId) + (p.fetched + p.fallback).map { it.id } }.orEmpty()
+        ids.forEach { AppDirs.safeId(it) }
         val now = clock()
         mutex.withLock {
             plan?.let { writeContainers(o, it, now) }
             for (item in items) {
-                AppDirs.safeId(item.id)
                 val existing = dao.get(o.serverId, o.userId, item.id)
                 when (existing?.state) {
                     DownloadState.Queued, DownloadState.Downloading -> Unit
