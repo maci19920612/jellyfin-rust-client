@@ -273,7 +273,10 @@ class DownloadManager(
         for (item in plan.fallback) if (containers.get(o.serverId, o.userId, item.id) == null) put(item, null)
     }
 
-    /** Adds rows for [items]; done, queued and running ones are left alone, paused and failed ones re-queued. */
+    /**
+     * Adds rows for [items]; done, queued and running ones are left alone, paused and failed ones re-queued,
+     * except one whose delete couldn't remove its files: the user wants that gone, not downloaded again.
+     */
     private suspend fun queue(s: Session, items: List<BaseItemDto>, seriesId: String?, plan: ContainerPlan?) {
         val o = s.owner()
         // Every id names a folder later: check them all first, so a bad one leaves nothing half-queued.
@@ -290,7 +293,10 @@ class DownloadManager(
                 val existing = dao.get(o.serverId, o.userId, item.id)
                 when (existing?.state) {
                     DownloadState.Queued, DownloadState.Downloading -> Unit
-                    DownloadState.Paused, DownloadState.Failed -> dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
+                    DownloadState.Failed -> if (existing.error != CANT_DELETE) {
+                        dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
+                    }
+                    DownloadState.Paused -> dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
                     // A done row whose file has gone downloads again.
                     DownloadState.Done -> if (!onDisk(dirs.mediaFile(o, item.id, existing.container))) dao.upsert(newRow(o, item, seriesId, now))
                     null -> dao.upsert(newRow(o, item, seriesId, now))

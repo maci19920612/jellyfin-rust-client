@@ -870,6 +870,24 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun downloadingTheSeasonAgainLeavesAnEpisodeThatCouldntBeDeletedAlone() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeason("s1", "season-1")
+        h.await("e2", DownloadState.Done)
+        // The user deleted e1 but its files were held open: it is on its way out, not to be downloaded again.
+        h.dao.updateState(owner.serverId, owner.userId, "e1", DownloadState.Failed, DownloadManager.CANT_DELETE)
+
+        h.manager.requestSeason("s1", "season-1")
+        runCurrent()
+
+        val row = h.row("e1")!!
+        assertEquals(DownloadState.Failed, row.state)
+        assertEquals(DownloadManager.CANT_DELETE, row.error)
+        assertEquals(1, h.ranges.getValue("e1").requestCount)
+    }
+
+    @Test
     fun deleteSeriesKeepsGoingPastAFileItCantRemove() = runTest {
         val h = Harness(this)
         h.serveSeries()
