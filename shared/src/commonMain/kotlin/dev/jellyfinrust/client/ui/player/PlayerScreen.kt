@@ -103,10 +103,12 @@ fun PlayerContent(
                 true
             }
             .pointerInput(Unit) {
+                val pointer = PointerActivity()
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        currentOnActivity()
+                        val position = event.changes.firstOrNull()?.position
+                        if (position != null && pointer.isActivity(event.type, position)) currentOnActivity()
                         // Clicking anywhere keeps the keys working after a menu took focus.
                         if (event.type == PointerEventType.Press) focus.requestFocus()
                     }

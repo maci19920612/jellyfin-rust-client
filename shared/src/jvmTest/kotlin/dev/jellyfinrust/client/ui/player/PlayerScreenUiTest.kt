@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.input.key.Key
@@ -123,6 +125,22 @@ class PlayerScreenUiTest {
         waitForIdle()
         onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Escape) }
         assertEquals(listOf<PlayerAction>(PlayerAction.ExitFullscreen), actions)
+    }
+
+    @Test
+    fun movingTheMouseCountsAsActivityButHoveringStillDoesNot() = runComposeUiTest {
+        var activity = 0
+        setContent {
+            JellyfinTheme {
+                PlayerContent(playing.copy(controlsVisible = false), surface = {}, onAction = {}, onSeek = {}, onActivity = { activity++ })
+            }
+        }
+        onNodeWithTag("screen.player").performMouseInput { moveTo(Offset(100f, 100f)) }
+        val resting = activity
+        onNodeWithTag("screen.player").performMouseInput { moveTo(Offset(140f, 120f)) }
+        assertEquals(resting + 1, activity)
+        onNodeWithTag("screen.player").performMouseInput { press(); release() }
+        assertEquals(resting + 2, activity)
     }
 
     @Test
