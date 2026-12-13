@@ -93,6 +93,23 @@ dependencies {
     }
 }
 
+// The libmpv tests load the copy :desktopApp:prepareMpv stages for this machine (mpv-dist/<os>-<arch>).
+val mpvPlatform: String = run {
+    val os = System.getProperty("os.name").lowercase()
+    val osPart = if (os.startsWith("mac")) "macos" else if (os.startsWith("windows")) "windows" else "linux"
+    val archPart = if (System.getProperty("os.arch").lowercase() in setOf("aarch64", "arm64")) "arm64" else "x64"
+    "$osPart-$archPart"
+}
+// -Pjfr.mpvDir=<folder> uses an already staged copy instead (for example a Linux bundle in a container).
+tasks.named<Test>("jvmTest") {
+    val stagedElsewhere = providers.gradleProperty("jfr.mpvDir").orNull
+    if (stagedElsewhere == null) dependsOn(":desktopApp:prepareMpv")
+    systemProperty(
+        "jfr.mpv.dir",
+        stagedElsewhere ?: rootProject.layout.projectDirectory.dir("desktopApp/mpv-dist/$mpvPlatform").asFile.absolutePath,
+    )
+}
+
 // Live-server tests run only with -Pjfr.liveServer=http://127.0.0.1:8150 (see scripts/dev-server.sh).
 tasks.withType<Test>().configureEach {
     providers.gradleProperty("jfr.liveServer").orNull?.let { systemProperty("jfr.liveServer", it) }

@@ -18,6 +18,39 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
 }
 
+/** `<os>-<arch>` of this machine, the folder name Compose uses for platform-specific app resources. */
+val mpvPlatform: String = run {
+    val os = System.getProperty("os.name").lowercase()
+    val osPart = when {
+        os.startsWith("mac") -> "macos"
+        os.startsWith("windows") -> "windows"
+        else -> "linux"
+    }
+    val archPart = when (val arch = System.getProperty("os.arch").lowercase()) {
+        "aarch64", "arm64" -> "arm64"
+        "x86_64", "amd64" -> "x64"
+        else -> error("Unsupported architecture for the bundled libmpv: $arch")
+    }
+    "$osPart-$archPart"
+}
+val mpvDist = layout.projectDirectory.dir("mpv-dist")
+
+// Downloads the pinned libmpv (SHA-256 checked) and stages it into mpv-dist/<os>-<arch>/ (git-ignored).
+// Needs bash (on Windows: Git Bash); Linux builds it in Docker. See mpv/prepare-mpv.sh.
+val prepareMpv = tasks.register<Exec>("prepareMpv") {
+    group = "build"
+    description = "Stages the bundled libmpv for this OS and architecture into mpv-dist/."
+    val script = layout.projectDirectory.file("mpv/prepare-mpv.sh")
+    inputs.file(script)
+    inputs.file(layout.projectDirectory.file("mpv/mpv-sources.properties"))
+    inputs.dir(layout.projectDirectory.dir("mpv/linux"))
+    outputs.dir(mpvDist.dir(mpvPlatform))
+    commandLine(
+        "bash", script.asFile.absolutePath, mpvPlatform, mpvDist.asFile.absolutePath,
+        layout.buildDirectory.dir("mpv-downloads").get().asFile.absolutePath,
+    )
+}
+
 compose.desktop {
     application {
         mainClass = "dev.jellyfinrust.client.desktop.MainKt"
@@ -27,6 +60,8 @@ compose.desktop {
         }.get().metadata.installationPath.asFile.absolutePath
 
         nativeDistributions {
+            // mpv-dist/<os>-<arch>/ lands in compose.application.resources.dir, for `run` and packages alike.
+            appResourcesRootDir.set(mpvDist)
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Jellyfin Rust"
             packageVersion = providers.gradleProperty("app.version").get()
@@ -40,6 +75,8 @@ compose.desktop {
         }
     }
 }
+
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(prepareMpv) }
 
 // Development runs can use a scratch data folder: ./gradlew :desktopApp:run -Pjfr.dataDir=/tmp/x
 tasks.withType<JavaExec>().configureEach {
