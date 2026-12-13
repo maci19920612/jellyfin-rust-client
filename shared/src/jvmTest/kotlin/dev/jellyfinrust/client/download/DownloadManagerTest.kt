@@ -671,6 +671,42 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun a503FromTheStreamWhileTheServerAnswersRetriesThenFails() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        range.status = HttpStatusCode.ServiceUnavailable
+        var serverChecks = 0
+        h.serverWait = { serverChecks++; false } // the probe got an answer: the server is up
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("The server answered 503", failed.error)
+        assertEquals(4, range.requestCount, "the first try and three retries")
+        assertEquals(1, serverChecks)
+    }
+
+    @Test
+    fun a503FromAProxyInFrontOfADownServerHoldsTheQueueUntilItIsBack() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        h.server.on("/Videos/m1/stream") {
+            if (h.serverDown.value) respond("", HttpStatusCode.ServiceUnavailable) else range.handle(this, it)
+        }
+        h.serverDown.value = true
+
+        h.manager.requestItem("m1")
+        advanceTimeBy(60_000)
+        runCurrent()
+        val waiting = h.row("m1")!!
+        assertEquals(DownloadState.Queued, waiting.state)
+        assertEquals("Waiting for the server", waiting.error)
+
+        h.serverDown.value = false
+        h.await("m1", DownloadState.Done)
+    }
+
+    @Test
     fun retriesStartOverAfterProgress() = runTest {
         val h = Harness(this)
         val range = h.serveMovie()
