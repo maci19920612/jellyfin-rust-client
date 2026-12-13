@@ -44,11 +44,23 @@ fun sendsPasswordInClear(input: String): Boolean {
 private fun isLocalHost(host: String): Boolean {
     if (host.isEmpty() || host == "localhost" || host.endsWith(".local")) return true
     if (':' in host) return isLocalIpv6(host)
-    if ('.' !in host) return true // a single-label name only resolves on the local network
+    if ('.' !in host) {
+        // A plain number is an IPv4 address in one piece (http://134744072 is 8.8.8.8).
+        val number = when {
+            host.startsWith("0x") -> host.drop(2).toLongOrNull(16)
+            host.all { it.isDigit() } -> host.toLongOrNull()
+            else -> return true // a single-label name only resolves on the local network
+        }
+        if (number == null || number !in 0..0xFFFFFFFFL) return false // can't tell: warn
+        return isLocalIpv4((number shr 24).toInt() and 0xFF, (number shr 16).toInt() and 0xFF)
+    }
     val octets = host.split('.').map { it.toIntOrNull() }
     if (octets.size != 4 || octets.any { it == null || it !in 0..255 }) return false // a domain name
-    val a = octets[0]!!
-    val b = octets[1]!!
+    return isLocalIpv4(octets[0]!!, octets[1]!!)
+}
+
+/** Private, loopback, link-local and VPN (100.64/10) ranges, by the first two octets. */
+private fun isLocalIpv4(a: Int, b: Int): Boolean {
     return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
         (a == 169 && b == 254) || (a == 100 && b in 64..127)
 }

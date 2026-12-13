@@ -62,4 +62,13 @@ class ServerUrlTest {
             assertFalse(sendsPasswordInClear(ok), ok)
         }
     }
+
+    @Test
+    fun dotlessNumericAddressesAreJudgedAsIpv4() {
+        assertTrue(sendsPasswordInClear("http://134744072:8096")) // 8.8.8.8
+        assertTrue(sendsPasswordInClear("http://0x08080808")) // 8.8.8.8 in hex
+        assertFalse(sendsPasswordInClear("http://3232235777")) // 192.168.1.1
+        assertTrue(sendsPasswordInClear("http://99999999999")) // not an address at all: warn
+        assertFalse(sendsPasswordInClear("http://nas:8096"))
+    }
 }
