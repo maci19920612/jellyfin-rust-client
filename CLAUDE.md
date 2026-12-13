@@ -18,6 +18,8 @@ Android is tested on a connected device (see below); iOS must keep compiling but
   component you add or change gets Compose UI tests.
 - **Review loop for every feature.** When a feature is implemented, review it, fix every
   finding, and review again until a review comes back clean. Only then is the feature done.
+  Every review runs in a fresh agent with fresh context (not a fork of the implementer's
+  conversation); whoever wrote the code never reviews it.
 - **Commit every change.** Make a commit after each small, coherent change, on the exact tree
   that passed the gates below.
 - **Performance matters: the app must run on low-end devices.** Request images at the size
