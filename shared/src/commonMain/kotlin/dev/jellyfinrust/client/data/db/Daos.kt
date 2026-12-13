@@ -84,6 +84,13 @@ interface OfflineContainerDao {
 
     @Query("DELETE FROM offline_container WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
     suspend fun delete(serverId: String, userId: String, itemId: String)
+
+    /** The series row and its season rows. */
+    @Query(
+        "SELECT * FROM offline_container WHERE serverId = :serverId AND userId = :userId " +
+            "AND (itemId = :seriesId OR seriesId = :seriesId)",
+    )
+    suspend fun forSeries(serverId: String, userId: String, seriesId: String): List<OfflineContainerEntity>
 }
 
 @Dao

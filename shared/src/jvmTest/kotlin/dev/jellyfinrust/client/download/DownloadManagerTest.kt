@@ -1,0 +1,646 @@
+package dev.jellyfinrust.client.download
+
+import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.ClientInfo
+import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.MediaSourceInfo
+import dev.jellyfinrust.client.api.MediaStream
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.credentials
+import dev.jellyfinrust.client.data.db.DownloadDao
+import dev.jellyfinrust.client.data.db.DownloadEntity
+import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.storage.AppDirs
+import dev.jellyfinrust.client.storage.Owner
+import dev.jellyfinrust.client.testing.MockServer
+import dev.jellyfinrust.client.testing.RangeServer
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.inMemoryDb
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.series
+import dev.jellyfinrust.client.testing.testSession
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.io.readByteArray
+import kotlinx.io.readString
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DownloadManagerTest {
+    private val root = Path(SystemTemporaryDirectory, "jfr-dm-${System.nanoTime()}")
+    private val dirs = AppDirs(root)
+    private val owner = Owner("srv1", "u1")
+    private val clientInfo = ClientInfo("Test", "dev1")
+    private val movieBytes = Random(1).nextBytes(200_000)
+    private val episodeBytes = mapOf(
+        "e1" to Random(11).nextBytes(40_000),
+        "e2" to Random(12).nextBytes(40_000),
+        "e3" to Random(13).nextBytes(40_000),
+    )
+    private val externalSub = MediaStream(index = 2, type = "Subtitle", codec = "srt", language = "eng", isExternal = true)
+    private val embeddedSub = MediaStream(index = 1, type = "Subtitle", codec = "subrip", isExternal = false)
+
+    @AfterTest
+    fun cleanUp() = deleteTree(root)
+
+    private fun deleteTree(path: Path) {
+        val meta = SystemFileSystem.metadataOrNull(path) ?: return
+        if (meta.isDirectory) SystemFileSystem.list(path).forEach(::deleteTree)
+        SystemFileSystem.delete(path)
+    }
+
+    private fun read(path: Path): ByteArray = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
+    private fun exists(path: Path) = SystemFileSystem.exists(path)
+
+    /** Counts progress writes, to check the throttle. */
+    private class CountingDao(private val real: DownloadDao) : DownloadDao by real {
+        var progressWrites = 0
+        override suspend fun updateProgress(serverId: String, userId: String, itemId: String, bytes: Long) {
+            progressWrites++
+            real.updateProgress(serverId, userId, itemId, bytes)
+        }
+    }
+
+    private inner class Harness(val test: TestScope, start: Boolean = true) {
+        val dispatcher = StandardTestDispatcher(test.testScheduler)
+        val server = MockServer(dispatcher)
+        val db = inMemoryDb(dispatcher)
+        val dao = CountingDao(db.downloadDao())
+        val containers = db.offlineContainerDao()
+        val session = MutableStateFlow<Session?>(testSession)
+        var free = 1L shl 50
+        val http = createHttpClient(server.engine)
+        val api = JellyfinApi(http, clientInfo) { session.value?.credentials() }
+        val ranges = mutableMapOf<String, RangeServer>()
+        val manager = DownloadManager(
+            scope = test.backgroundScope,
+            dao = dao,
+            containers = containers,
+            api = api,
+            transfer = DownloadTransfer(http),
+            assets = DownloadAssets(http, dirs, clientInfo),
+            dirs = dirs,
+            fs = SystemFileSystem,
+            freeBytes = { free },
+            session = session,
+            clientInfo = clientInfo,
+            clock = { test.testScheduler.currentTime },
+            ioContext = dispatcher,
+        )
+
+        init {
+            if (start) manager.start()
+        }
+
+        fun serve(item: BaseItemDto, bytes: ByteArray, streams: List<MediaStream> = emptyList(), container: String = "mkv"): RangeServer {
+            val dto = item.copy(mediaSources = listOf(MediaSourceInfo(item.id, container, bytes.size.toLong(), mediaStreams = streams)))
+            server.json("/Users/u1/Items/${item.id}", ApiJson.encodeToString(BaseItemDto.serializer(), dto))
+            server.json("/Users/u2/Items/${item.id}", ApiJson.encodeToString(BaseItemDto.serializer(), dto))
+            serveImage(item.id)
+            return RangeServer(bytes).also { range ->
+                ranges[item.id] = range
+                server.on("/Videos/${item.id}/stream") { range.handle(this, it) }
+            }
+        }
+
+        fun serveImage(id: String) = server.on("/Items/$id/Images/Primary") {
+            respond(byteArrayOf(1, 2, 3, id.length.toByte()), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+        }
+
+        fun serveMovie(): RangeServer {
+            server.on("/Videos/m1/m1/Subtitles/2/Stream.srt") {
+                respond("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/vtt; charset=utf-8"))
+            }
+            return serve(movie("m1", "Test Movie"), movieBytes, listOf(embeddedSub, externalSub))
+        }
+
+        fun serveSeries() {
+            server.json("/Users/u1/Items/s1", ApiJson.encodeToString(BaseItemDto.serializer(), series("s1", "Test Show")))
+            serveImage("s1")
+            val seasons = listOf(
+                BaseItemDto(id = "season-1", name = "Season 1", type = "Season", indexNumber = 1, seriesId = "s1"),
+                BaseItemDto(id = "season-2", name = "Season 2", type = "Season", indexNumber = 2, seriesId = "s1"),
+            )
+            seasons.forEach { serveImage(it.id) }
+            server.json("/Shows/s1/Seasons", ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(seasons, seasons.size)))
+            server.json("/Users/u1/Items/season-1", ApiJson.encodeToString(BaseItemDto.serializer(), seasons[0]))
+            server.json("/Users/u1/Items/season-2", ApiJson.encodeToString(BaseItemDto.serializer(), seasons[1]))
+            // Out of order on purpose: the queue must follow season and episode numbers.
+            val episodes = listOf(episode("e3", season = 2, number = 1), episode("e2", number = 2), episode("e1", number = 1))
+                .map { it.copy(mediaSources = listOf(MediaSourceInfo(it.id, "mp4", episodeBytes.getValue(it.id).size.toLong()))) }
+            episodes.forEach { serve(it, episodeBytes.getValue(it.id), container = "mp4") }
+            server.on("/Shows/s1/Episodes") { request ->
+                val season = request.url.parameters["seasonId"]
+                val list = episodes.filter { season == null || it.seasonId == season }
+                respond(
+                    ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(list, list.size)),
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+
+        suspend fun await(itemId: String, state: DownloadState): DownloadEntity =
+            withTimeout(600_000) { manager.observe(itemId).first { it?.state == state } }!!
+
+        suspend fun row(itemId: String) = dao.get(owner.serverId, owner.userId, itemId)
+
+        fun streamRequests() = server.requests.filter { it.url.encodedPath.startsWith("/Videos/") && it.url.encodedPath.endsWith("/stream") }
+            .map { it.url.encodedPath.removePrefix("/Videos/").removeSuffix("/stream") }
+    }
+
+    @Test
+    fun movieDownloadsToFinalPathAndDone() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+
+        h.manager.requestItem("m1")
+        val done = h.await("m1", DownloadState.Done)
+
+        val media = dirs.mediaFile(owner, "m1", "mkv")
+        assertContentEquals(movieBytes, read(media))
+        assertFalse(exists(dirs.partFile(owner, "m1", "mkv")))
+        assertEquals(movieBytes.size.toLong(), done.downloadedBytes)
+        assertEquals(movieBytes.size.toLong(), done.expectedBytes)
+        assertEquals("Movie", done.kind)
+        assertEquals("Test Movie", done.title)
+        assertEquals("m1", done.mediaSourceId)
+        assertTrue(exists(dirs.imageFile(owner, "m1")))
+        // The server sent WebVTT for the .srt request, so the file is stored as what it is.
+        val sub = dirs.subtitleFile(owner, "m1", 2, "vtt")
+        assertTrue(SystemFileSystem.source(sub).buffered().use { it.readString() }.startsWith("WEBVTT"))
+        val stream = h.server.requests.first { it.url.encodedPath == "/Videos/m1/stream" }
+        assertTrue(stream.headers[HttpHeaders.Authorization]!!.contains("Token=\"tok\""))
+        assertEquals("true", stream.url.parameters["static"])
+
+        val local = assertNotNull(h.manager.localMedia("m1"))
+        assertEquals(media.toString(), local.path)
+        assertEquals("Test Movie", local.item.name)
+        assertNull(local.item.mediaSources)
+        assertEquals(listOf(ExternalSubtitle(2, sub.toString(), "eng", null)), local.subtitles)
+    }
+
+    @Test
+    fun storedMetadataKeepsOnlyExternalSubtitles() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        val row = h.await("m1", DownloadState.Done)
+
+        val stored = ApiJson.decodeFromString(StoredItem.serializer(), row.metadataJson)
+        assertEquals("m1", stored.mediaSourceId)
+        assertEquals(listOf(externalSub), stored.subtitles)
+        assertNull(stored.item.mediaSources)
+    }
+
+    @Test
+    fun seriesQueuesAllEpisodesOnceInOrder() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+
+        h.manager.requestSeries("s1")
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+        h.await("e1", DownloadState.Done)
+        h.await("e2", DownloadState.Done)
+
+        val rows = h.manager.downloads().first()
+        assertEquals(listOf("e1", "e2", "e3"), rows.map { it.itemId })
+        assertEquals(listOf(10_001L, 10_002L, 20_001L), rows.map { it.sortKey })
+        assertTrue(rows.all { it.seriesId == "s1" && it.kind == "Episode" })
+        assertEquals(listOf("e1", "e2", "e3"), h.streamRequests())
+        val containers = h.manager.containers().first()
+        assertEquals(setOf("s1" to "Series", "season-1" to "Season", "season-2" to "Season"), containers.map { it.itemId to it.kind }.toSet())
+        for (id in listOf("e1", "e2", "e3")) {
+            assertContentEquals(episodeBytes.getValue(id), read(dirs.mediaFile(owner, id, "mp4")))
+        }
+        assertTrue(exists(dirs.imageFile(owner, "s1")))
+        assertTrue(exists(dirs.imageFile(owner, "season-1")))
+        assertTrue(exists(dirs.imageFile(owner, "season-2")))
+    }
+
+    @Test
+    fun seasonQueuesOnlyItsEpisodes() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+
+        h.manager.requestSeason("s1", "season-1")
+        h.await("e2", DownloadState.Done)
+
+        assertEquals(listOf("e1", "e2"), h.manager.downloads().first().map { it.itemId })
+        assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet())
+    }
+
+    @Test
+    fun singleEpisodeWritesItsSeriesAndSeason() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+
+        h.manager.requestItem("e2")
+        h.await("e2", DownloadState.Done)
+
+        assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet())
+    }
+
+    @Test
+    fun doneItemIsNotQueuedAgain() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+
+        h.manager.requestItem("m1")
+        runCurrent()
+
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+        assertEquals(1, h.ranges.getValue("m1").requestCount)
+    }
+
+    @Test
+    fun oneAtATime() = runTest {
+        val h = Harness(this)
+        val first = h.serve(movie("m1"), movieBytes).apply { chunkDelayMs = 100 }
+        val second = h.serve(movie("m2"), movieBytes).apply { chunkDelayMs = 100 }
+        var firstStateWhenSecondStarted: DownloadState? = null
+        h.server.on("/Videos/m2/stream") {
+            firstStateWhenSecondStarted = h.row("m1")?.state
+            second.handle(this, it)
+        }
+
+        h.manager.requestItem("m1")
+        h.manager.requestItem("m2")
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(DownloadState.Downloading, h.row("m1")!!.state)
+        assertEquals(DownloadState.Queued, h.row("m2")!!.state)
+
+        h.await("m2", DownloadState.Done)
+        assertEquals(DownloadState.Done, firstStateWhenSecondStarted)
+        assertEquals(1, first.requestCount)
+    }
+
+    @Test
+    fun pauseKeepsPartAndResumeContinues() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        val part = dirs.partFile(owner, "m1", "mkv")
+
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+        h.manager.pause("m1")
+
+        val paused = h.row("m1")!!
+        assertEquals(DownloadState.Paused, paused.state)
+        val kept = SystemFileSystem.metadataOrNull(part)!!.size
+        assertTrue(kept in 1 until movieBytes.size, "kept $kept")
+        assertEquals(kept, paused.downloadedBytes)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, range.requestCount)
+        assertNull(h.manager.localMedia("m1"))
+
+        h.manager.resume("m1")
+        h.await("m1", DownloadState.Done)
+
+        assertEquals(listOf(null, "bytes=$kept-"), range.ranges)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun pausingAQueuedItemSkipsIt() = runTest {
+        val h = Harness(this)
+        h.serve(movie("m1"), movieBytes).chunkDelayMs = 100
+        val second = h.serve(movie("m2"), movieBytes)
+        h.manager.requestItem("m1")
+        h.manager.requestItem("m2")
+        runCurrent()
+
+        h.manager.pause("m2")
+        h.await("m1", DownloadState.Done)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(DownloadState.Paused, h.row("m2")!!.state)
+        assertEquals(0, second.requestCount)
+    }
+
+    @Test
+    fun restartRecoversDownloading() = runTest {
+        val h = Harness(this, start = false)
+        val range = h.serveMovie()
+        h.manager.requestItem("m1") // queued, but no worker yet
+        h.dao.updateState("srv1", "u1", "m1", DownloadState.Downloading, null) // as if the app quit mid-download
+        val part = dirs.partFile(owner, "m1", "mkv")
+        SystemFileSystem.createDirectories(part.parent!!)
+        SystemFileSystem.sink(part).buffered().use { it.write(movieBytes, 0, 50_000) }
+
+        h.manager.start()
+        h.await("m1", DownloadState.Done)
+
+        assertEquals(listOf<String?>("bytes=50000-"), range.ranges)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun networkErrorRetriesThenFails() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        val attempts = mutableListOf<Long>()
+        h.server.on("/Videos/m1/stream") {
+            attempts += testScheduler.currentTime
+            throw IOException("connection refused")
+        }
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Network error", failed.error)
+        assertEquals(listOf(2_000L, 10_000L, 30_000L), attempts.zipWithNext { a, b -> b - a })
+    }
+
+    @Test
+    fun retriesStartOverAfterProgress() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        var drops = 0
+        h.server.on("/Videos/m1/stream") {
+            // Every attempt delivers more bytes and then drops: four drops in a row still finish.
+            range.dropAt = if (drops < 4) (drops + 1) * 40_000L else null
+            drops++
+            range.handle(this, it)
+        }
+        range.beforeDrop = { kotlinx.coroutines.delay(1_000) }
+
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+
+        assertEquals(5, range.requestCount)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun notFoundFailsImmediately() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { status = HttpStatusCode.NotFound }
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Removed from the server", failed.error)
+        assertEquals(1, range.requestCount)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun itemGoneFromServerFailsImmediately() = runTest {
+        val h = Harness(this, start = false)
+        val range = h.serveMovie()
+        h.manager.requestItem("m1")
+        h.server.json("/Users/u1/Items/m1", "", HttpStatusCode.NotFound)
+
+        h.manager.start()
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Removed from the server", failed.error)
+        assertEquals(0, range.requestCount)
+    }
+
+    @Test
+    fun notEnoughSpace() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        h.free = movieBytes.size + 400L * 1024 * 1024 // under the 500 MB margin
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Not enough space", failed.error)
+        assertEquals(0, range.requestCount)
+    }
+
+    @Test
+    fun incompleteBodyDeletesThePart() = runTest {
+        val h = Harness(this)
+        h.serveMovie().shortBy = 10
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Download was incomplete", failed.error)
+        assertFalse(exists(dirs.partFile(owner, "m1", "mkv")))
+        assertFalse(exists(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun failedResumesOnRetry() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { status = HttpStatusCode.NotFound }
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Failed)
+
+        range.status = null
+        h.manager.resume("m1")
+        val done = h.await("m1", DownloadState.Done)
+
+        assertNull(done.error)
+    }
+
+    @Test
+    fun deleteRemovesFilesAndEmptyContainers() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeason("s1", "season-1")
+        h.await("e1", DownloadState.Done)
+        h.await("e2", DownloadState.Done)
+
+        h.manager.delete("e1")
+
+        assertFalse(exists(dirs.downloadDir(owner, "e1")))
+        assertFalse(exists(dirs.imageFile(owner, "e1")))
+        assertNull(h.row("e1"))
+        assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet())
+        assertTrue(exists(dirs.imageFile(owner, "s1")))
+
+        h.manager.delete("e2")
+
+        assertTrue(h.manager.containers().first().isEmpty())
+        assertFalse(exists(dirs.imageFile(owner, "s1")))
+        assertFalse(exists(dirs.imageFile(owner, "season-1")))
+        assertFalse(exists(dirs.downloadDir(owner, "e2")))
+    }
+
+    @Test
+    fun deleteSeriesRemovesEverything() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+
+        h.manager.deleteSeries("s1")
+
+        assertTrue(h.manager.downloads().first().isEmpty())
+        assertTrue(h.manager.containers().first().isEmpty())
+        for (id in listOf("e1", "e2", "e3")) assertFalse(exists(dirs.downloadDir(owner, id)))
+        assertFalse(exists(dirs.imageFile(owner, "s1")))
+    }
+
+    @Test
+    fun deleteWhileDownloadingStopsAndRemoves() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+
+        h.manager.delete("m1")
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertNull(h.row("m1"))
+        assertFalse(exists(dirs.downloadDir(owner, "m1")))
+        assertEquals(1, range.requestCount)
+    }
+
+    @Test
+    fun missingFileIsNotLocal() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+
+        SystemFileSystem.delete(dirs.mediaFile(owner, "m1", "mkv"))
+
+        assertNull(h.manager.localMedia("m1"))
+        val row = h.row("m1")!!
+        assertEquals(DownloadState.Failed, row.state)
+        assertEquals("File is missing", row.error)
+    }
+
+    @Test
+    fun progressThrottled() = runTest {
+        val h = Harness(this)
+        h.serve(movie("m1"), ByteArray(200_000)).apply {
+            chunkSize = 10_000
+            chunkDelayMs = 50 // 20 chunks over 1 s
+        }
+
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+
+        assertTrue(testScheduler.currentTime >= 1_000)
+        assertTrue(h.dao.progressWrites in 1..3, "progress writes: ${h.dao.progressWrites}")
+    }
+
+    @Test
+    fun signOutStopsTransfer() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+
+        h.session.value = null
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(DownloadState.Queued, h.row("m1")!!.state)
+        assertEquals(1, range.requestCount)
+        val kept = SystemFileSystem.metadataOrNull(dirs.partFile(owner, "m1", "mkv"))!!.size
+        assertTrue(kept > 0)
+
+        h.session.value = testSession
+        h.await("m1", DownloadState.Done)
+        assertEquals("bytes=$kept-", range.ranges.last())
+    }
+
+    @Test
+    fun otherUserDoesNotSeeDownloads() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+
+        h.session.value = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        runCurrent()
+
+        assertTrue(h.manager.downloads().first().isEmpty())
+        assertNull(h.manager.observe("m1").first())
+        assertNull(h.manager.localMedia("m1"))
+        h.manager.delete("m1") // bob deleting "his" m1 must not touch alice's
+        assertTrue(exists(dirs.mediaFile(owner, "m1", "mkv")))
+
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        assertTrue(exists(dirs.mediaFile(Owner("srv1", "u2"), "m1", "mkv")))
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+    }
+
+    @Test
+    fun partialFileNeverLocal() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(DownloadState.Downloading, h.row("m1")!!.state)
+        assertNull(h.manager.localMedia("m1"))
+        h.manager.pause("m1")
+        assertNull(h.manager.localMedia("m1"))
+        assertFalse(exists(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun changedFileOnServerStartsOver() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+        h.manager.pause("m1")
+
+        val replaced = Random(99).nextBytes(150_000)
+        range.content = replaced
+        range.chunkDelayMs = 0
+        h.server.json(
+            "/Users/u1/Items/m1",
+            ApiJson.encodeToString(
+                BaseItemDto.serializer(),
+                movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", replaced.size.toLong()))),
+            ),
+        )
+        h.manager.resume("m1")
+        h.await("m1", DownloadState.Done)
+
+        assertNull(range.ranges.last())
+        assertContentEquals(replaced, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+}
