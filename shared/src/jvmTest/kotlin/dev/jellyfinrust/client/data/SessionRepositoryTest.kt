@@ -71,6 +71,26 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun aPastedWebUiRouteFallsBackToTheServerAboveIt() = runTest {
+        server.publicInfo(); server.auth()
+        val session = repo().signIn("http://h/web/configurationpage?name=X", "admin", "admin")
+        assertEquals("http://h", session.serverUrl)
+    }
+
+    @Test
+    fun aServerUnderAFolderNamedWebKeepsItsPath() = runTest {
+        server.json("/web/jellyfin/System/Info/Public", """{"Id":"srv1","ServerName":"Test","Version":"10.11.0"}""")
+        server.json("/web/jellyfin/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok","ServerId":"srv1"}""")
+        val session = repo().signIn("http://h/web/jellyfin", "admin", "admin")
+        assertEquals("http://h/web/jellyfin", session.serverUrl)
+    }
+
+    @Test
+    fun noServerAtEitherAddressIsNotAServer() = runTest {
+        assertFailsWith<SignInError.NotAServer> { repo().signIn("http://h/web/home", "admin", "admin") }
+    }
+
+    @Test
     fun blankServerIsOther() = runTest {
         val e = assertFailsWith<SignInError.Other> { repo().signIn(" ", "admin", "admin") }
         assertEquals("Enter a server address", e.message)

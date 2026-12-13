@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.data
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.Credentials
 import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.ResolvedServer
 import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.SessionEntity
 import kotlinx.coroutines.CancellationException
@@ -53,7 +54,7 @@ class SessionRepository(
             throw SignInError.Other(e.message ?: "Enter a server address")
         }
         val resolved = try {
-            api.resolveServer(base)
+            resolveTyped(base)
         } catch (e: ApiException) {
             throw when {
                 e is ApiException.Network -> SignInError.ServerUnreachable()
@@ -86,6 +87,24 @@ class SessionRepository(
         dao.upsert(session.toEntity())
         current.value = session
         return session
+    }
+
+    /**
+     * Resolves the address as typed; if it answers but isn't a server, and it looks like a pasted
+     * web UI page (`…/web/<route>`), tries the address above that `/web` folder instead.
+     */
+    private suspend fun resolveTyped(base: String): ResolvedServer = try {
+        api.resolveServer(base)
+    } catch (e: ApiException) {
+        val fallback = webUiFallback(base)
+        val notAServer = e is ApiException.NotFound || e is ApiException.InvalidResponse ||
+            (e is ApiException.Http && e.status !in 300..399)
+        if (fallback == null || !notAServer) throw e
+        try {
+            api.resolveServer(fallback)
+        } catch (_: ApiException) {
+            throw e
+        }
     }
 
     /** Signs out at once; telling the server happens afterwards and never holds up the UI. */

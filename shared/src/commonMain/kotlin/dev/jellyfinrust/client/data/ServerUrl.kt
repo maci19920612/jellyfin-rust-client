@@ -22,12 +22,27 @@ private fun normalize(input: String, rejectCredentials: Boolean): String {
     val host = authority.substring(hostStart)
     require(host.isNotEmpty() && !host.startsWith(':')) { "Enter a server address" }
     val origin = url.substring(0, schemeEnd).lowercase() + host.lowercase()
-    var path = url.substring(pathStart)
-    // Only the web UI's own page at the very end: /web, /web/ or /web/<page>.html. A server that
-    // merely lives under a folder named web keeps its path.
-    val web = Regex("(?i)/web(/|/[^/]*\\.html?)?$").find(path)
+    var path = url.substring(pathStart).trimEnd('/')
+    // Only the web UI's own page at the very end: /web or /web/<page>.html. A server that merely
+    // lives under a folder named web keeps its path; sign-in falls back with [webUiFallback].
+    val web = WEB_UI_PAGE.find(path)
     if (web != null) path = path.substring(0, web.range.first)
     return origin + path.trimEnd('/')
+}
+
+private val WEB_UI_PAGE = Regex("(?i)/web(/[^/]*\\.html?)?$")
+
+/**
+ * [base] cut at its last `/web` folder, for a pasted web UI address such as
+ * `http://host/web/configurationpage`; null when it has no `/web` folder with something after it.
+ * Sign-in tries this only when [base] itself turns out not to be a server.
+ */
+fun webUiFallback(base: String): String? {
+    val schemeEnd = base.indexOf("://").takeIf { it >= 0 }?.plus(3) ?: return null
+    val pathStart = base.indexOf('/', schemeEnd).takeIf { it >= 0 } ?: return null
+    val path = base.substring(pathStart)
+    val cut = Regex("(?i)/web/").findAll(path).lastOrNull() ?: return null
+    return base.substring(0, pathStart) + path.substring(0, cut.range.first)
 }
 
 /**

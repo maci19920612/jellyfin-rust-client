@@ -21,6 +21,22 @@ class ServerUrlTest {
     }
 
     @Test
+    fun dropsTheWebUiPageEvenWithExtraTrailingSlashes() {
+        assertEquals("http://h:8096", normalizeServerUrl("http://h:8096/web//"))
+        assertEquals("http://h:8096", normalizeServerUrl("http://h:8096/web/index.html/"))
+    }
+
+    @Test
+    fun webUiFallbackCutsAtTheLastWebFolder() {
+        assertEquals("http://h", webUiFallback("http://h/web/configurationpage"))
+        assertEquals("http://h/jf", webUiFallback("http://h/jf/web/a/b"))
+        assertEquals("http://h/web/x", webUiFallback("http://h/web/x/web/home"))
+        assertEquals(null, webUiFallback("http://h/jf"))
+        assertEquals(null, webUiFallback("http://h/website/x"))
+        assertEquals(null, webUiFallback("http://h"))
+    }
+
+    @Test
     fun dropsTheWebUiPageAtTheEnd() {
         assertEquals("http://h/jf", normalizeServerUrl("http://h/jf/web/"))
         assertEquals("http://h/jf", normalizeServerUrl("http://h/jf/WEB/home.html"))
