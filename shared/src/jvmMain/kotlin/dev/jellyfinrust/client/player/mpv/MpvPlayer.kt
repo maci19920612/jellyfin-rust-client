@@ -119,7 +119,7 @@ class MpvPlayer(
                 }
                 MpvConstants.EVENT_PROPERTY_CHANGE -> event.data?.let { onPropertyChange(MpvEventProperty(it)) }
             }
-            publishPosition(force = false)
+            publishPosition()
         }
     }
 
@@ -139,10 +139,10 @@ class MpvPlayer(
     }
 
     /** Position changes reach [state] at most every 250 ms; the latest one is never lost. */
-    private fun publishPosition(force: Boolean) {
+    private fun publishPosition() {
         if (!positionDirty) return
         val now = System.nanoTime()
-        if (!force && now - lastPositionPublishNs < POSITION_INTERVAL_NS) return
+        if (now - lastPositionPublishNs < POSITION_INTERVAL_NS) return
         positionDirty = false
         lastPositionPublishNs = now
         val position = latestPosition

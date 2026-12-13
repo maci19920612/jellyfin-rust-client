@@ -11,7 +11,6 @@ import com.sun.jna.ptr.PointerByReference
 @Suppress("FunctionName")
 interface MpvApi : Library {
     // Core
-    fun mpv_client_api_version(): Long
     fun mpv_create(): Pointer?
     fun mpv_initialize(handle: Pointer): Int
     fun mpv_terminate_destroy(handle: Pointer)
