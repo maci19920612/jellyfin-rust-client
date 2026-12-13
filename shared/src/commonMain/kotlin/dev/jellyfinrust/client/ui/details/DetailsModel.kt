@@ -24,14 +24,16 @@ class MovieDetailsModel(
 ) : ScreenModel(context) {
     private val current = MutableStateFlow<Loadable<BaseItemDto>>(Loadable.Loading)
     val state: StateFlow<Loadable<BaseItemDto>> = current.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         reload()
     }
 
     fun reload() {
+        loadJob?.cancel()
         current.value = Loadable.Loading
-        scope.launch {
+        loadJob = scope.launch {
             current.value = try {
                 Loadable.Ready(source.item(itemId))
             } catch (e: CancellationException) {
@@ -58,14 +60,17 @@ class SeriesDetailsModel(
     private val current = MutableStateFlow<Loadable<SeriesData>>(Loadable.Loading)
     val state: StateFlow<Loadable<SeriesData>> = current.asStateFlow()
     private var episodesJob: Job? = null
+    private var loadJob: Job? = null
 
     init {
         reload()
     }
 
     fun reload() {
+        loadJob?.cancel()
+        episodesJob?.cancel()
         current.value = Loadable.Loading
-        scope.launch {
+        loadJob = scope.launch {
             try {
                 val series = source.item(seriesId)
                 val seasons = source.seasons(seriesId)

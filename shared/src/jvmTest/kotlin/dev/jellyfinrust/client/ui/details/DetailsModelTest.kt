@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.series
 import dev.jellyfinrust.client.ui.components.Loadable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -58,6 +59,41 @@ class DetailsModelTest {
         val data = (m.state.value as Loadable.Ready).value
         assertEquals("season-2", data.selectedSeasonId)
         assertEquals(listOf("e3"), (data.episodes as Loadable.Ready).value.map { it.id })
+    }
+
+    @Test
+    fun seriesReloadCancelsTheEarlierLoad() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val slowFirst = object : SeriesSource by source {
+            override suspend fun item(id: String): BaseItemDto {
+                calls++
+                return if (calls == 1) { gate.await(); series(id, "Old") } else series(id, "New")
+            }
+        }
+        val m = SeriesDetailsModel(slowFirst, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.reload()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("New", (m.state.value as Loadable.Ready).value.series.name)
+    }
+
+    @Test
+    fun movieReloadCancelsTheEarlierLoad() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val m = MovieDetailsModel(
+            ItemSource { id -> calls++; if (calls == 1) { gate.await(); movie(id, "Old") } else movie(id, "New") },
+            "m1", StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        m.reload()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("New", (m.state.value as Loadable.Ready).value.name)
     }
 
     @Test
