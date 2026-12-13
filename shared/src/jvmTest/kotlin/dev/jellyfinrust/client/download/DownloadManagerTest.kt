@@ -473,6 +473,23 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aHiddenSeriesWhoseSeasonListIsHiddenTooStillDownloads() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        // Upstream hides a series' season list under the same rule as the series itself.
+        h.server.json("/Users/u1/Items/s1", "", HttpStatusCode.NotFound)
+        h.server.json("/Shows/s1/Seasons", "", HttpStatusCode.NotFound)
+
+        h.manager.requestSeason("s1", "season-1")
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+
+        assertEquals(listOf("e1", "e2", "e3"), h.manager.downloads().first().map { it.itemId })
+        val containers = h.manager.containers().first().associate { it.itemId to it.title }
+        assertEquals(mapOf("s1" to "Series s1", "season-1" to "Season 1", "season-2" to "Season 2"), containers)
+    }
+
+    @Test
     fun doneItemIsNotQueuedAgain() = runTest {
         val h = Harness(this)
         h.serveMovie()

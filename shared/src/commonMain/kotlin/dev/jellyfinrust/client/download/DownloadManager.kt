@@ -217,16 +217,25 @@ class DownloadManager(
     /** For the account of [s]: what the request started as, even if the session changes meanwhile. */
     private suspend fun queueSeason(s: Session, seriesId: String, seasonId: String) {
         val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
-        val seasons = api.seasons(seriesId)
         val episodes = api.downloadableEpisodes(seriesId, seasonId, EPISODE_FIELDS).ifEmpty { throw NothingToDownload() }
+        // The seasons themselves (this one, and Specials if it lists some), not the series' season list:
+        // the server hides that along with the series. One it won't show either gets a made-up row.
+        val seasons = (listOf(seasonId) + episodes.mapNotNull { it.seasonId }).distinct().mapNotNull { itemOrNull(it) }
         queue(s, episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
     private suspend fun queueSeries(s: Session, seriesId: String) {
         val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
-        val seasons = api.seasons(seriesId)
+        val seasons = seasonsOrEmpty(seriesId) // and so do its seasons
         val episodes = api.downloadableEpisodes(seriesId, fields = EPISODE_FIELDS).ifEmpty { throw NothingToDownload() }
         queue(s, episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
+    }
+
+    /** The server hides a series' season list along with the series (404): its seasons are then made up from the episodes. */
+    private suspend fun seasonsOrEmpty(seriesId: String): List<BaseItemDto> = try {
+        api.seasons(seriesId)
+    } catch (_: ApiException.NotFound) {
+        emptyList()
     }
 
     private fun requireSession(): Session = session.value ?: throw ApiException.Unauthorized()
