@@ -57,12 +57,13 @@ class PlaybackReporter(
             (item.runTimeTicks ?: 0) / TICKS_PER_MS, s.credentials(),
         )
         current = playback
-        enqueue { send { api.reportStart(playback.report(0, paused = false), playback.credentials) } }
+        queue.enqueue(playback) { send { api.reportStart(playback.report(0, paused = false), playback.credentials) } }
     }
 
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
         val playback = current ?: return
-        enqueue {
+        // A newer progress report replaces one still waiting for a stalled server.
+        queue.enqueue(playback, replaceable = true) {
             val synced = send { api.reportProgress(playback.report(positionMs, paused), playback.credentials) }
             store(playback, positionMs, durationMs, ended = false, synced = synced)
         }
@@ -71,7 +72,8 @@ class PlaybackReporter(
     override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
         val playback = current ?: return
         current = null
-        enqueue {
+        // Takes the place of a progress report still waiting; it carries the newer position.
+        queue.enqueue(playback) {
             val synced = send { api.reportStopped(playback.report(positionMs, paused = false), playback.credentials) }
             store(playback, positionMs, durationMs, ended = ended, synced = synced)
         }
@@ -80,7 +82,6 @@ class PlaybackReporter(
     /** Waits until every report so far has been handled. */
     suspend fun flush() = queue.flush()
 
-    private fun enqueue(work: suspend () -> Unit) = queue.enqueue(work)
 
     /**
      * True when the server took the report. Every report is tried, whatever [connectivity] says:

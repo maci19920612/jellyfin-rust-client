@@ -17,6 +17,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -63,6 +68,11 @@ class PlaybackReporterTest {
         .filter { it.url.encodedPath == path }
         .map { ApiJson.decodeFromString(PlaybackReport.serializer(), (it.body as TextContent).text) }
 
+    /** Waits (in real time) until a request to [path] has reached the server. */
+    private suspend fun awaitRequest(path: String) = withContext(Dispatchers.Default) {
+        withTimeout(5_000) { while (server.requests.none { it.url.encodedPath == path }) delay(5) }
+    }
+
     private suspend fun stored() = positions.get(testSession.serverId, testSession.userId, "m1")
 
     @Test
@@ -70,7 +80,9 @@ class PlaybackReporterTest {
         val r = reporter()
         r.begin(item, "ms1", storeLocally = false)
         r.progress(10_000, 600_000, paused = false)
+        r.flush() // reports come 10 s apart
         r.progress(20_000, 600_000, paused = true)
+        r.flush()
         r.end(30_000, 600_000, ended = false)
         r.flush()
         assertEquals(
@@ -110,6 +122,39 @@ class PlaybackReporterTest {
         stopMayFinish.complete(Unit)
         second.flush()
         assertEquals(listOf("start", "stop", "start"), completed)
+    }
+
+    @Test
+    fun progressReportsDontPileUpBehindAStalledServer() = runTest {
+        val firstProgressMayFinish = CompletableDeferred<Unit>()
+        var progressCalls = 0
+        server.on("/Sessions/Playing/Progress") {
+            if (++progressCalls == 1) firstProgressMayFinish.await() // the server accepts, then stalls
+            respond("", HttpStatusCode.NoContent)
+        }
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false)
+        r.progress(0, 600_000, paused = false)
+        awaitRequest("/Sessions/Playing/Progress") // the first progress report is stuck in flight
+        repeat(39) { r.progress((it + 1) * 10_000L, 600_000, paused = false) } // ten minutes of reports
+        r.end(400_000, 600_000, ended = false)
+        firstProgressMayFinish.complete(Unit)
+        r.flush()
+        assertEquals(listOf("/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"), server.requests.map { it.url.encodedPath })
+        assertEquals(4_000_000_000, reports("/Sessions/Playing/Stopped").single().positionTicks)
+    }
+
+    @Test
+    fun aServerThatNeverAnswersCantHoldUpTheStopReport() = runTest {
+        server.on("/Sessions/Playing/Progress") { awaitCancellation() }
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false)
+        r.progress(10_000, 600_000, paused = false)
+        awaitRequest("/Sessions/Playing/Progress") // in flight, and the server will never answer
+        r.end(20_000, 600_000, ended = false)
+        // Real time: the report's own timeout must end the stalled request.
+        withContext(Dispatchers.Default) { withTimeout(10_000) { r.flush() } }
+        assertEquals(1, server.requests.count { it.url.encodedPath == "/Sessions/Playing/Stopped" })
     }
 
     @Test

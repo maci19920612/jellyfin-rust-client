@@ -259,6 +259,8 @@ class JellyfinApi(
         send(c) {
             http.post("${c.baseUrl}$path") {
                 auth(c.token)
+                // Reports wait in line; a server that accepts and then stalls mustn't hold up the rest.
+                timeout { requestTimeoutMillis = REPORT_TIMEOUT_MS }
                 jsonBody(ApiJson.encodeToString(PlaybackReport.serializer(), report))
             }
         }
@@ -333,6 +335,9 @@ class JellyfinApi(
     companion object {
         /** The longest a sign-out's server call may take; the exit wait is sized from it. */
         const val LOGOUT_TIMEOUT_MS = 5_000L
+
+        /** The longest one playback report may take. */
+        const val REPORT_TIMEOUT_MS = 3_000L
         private const val MAX_POST_REDIRECTS = 5
         private const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
         private const val RESOLVE_TIMEOUT_MS = 20_000L
