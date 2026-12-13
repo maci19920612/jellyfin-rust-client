@@ -3,6 +3,8 @@ package dev.jellyfinrust.client.testing
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.db.DownloadEntity
+import dev.jellyfinrust.client.data.db.DownloadState
 
 val testSession = Session("http://h", "srv1", "u1", "admin", "tok")
 
@@ -24,3 +26,22 @@ fun episode(id: String, seriesId: String = "s1", season: Int = 1, number: Int = 
 
 fun library(id: String, name: String, collectionType: String?) =
     BaseItemDto(id = id, name = name, type = "CollectionFolder", collectionType = collectionType)
+
+/** A download row for UI and model tests. */
+fun downloadRow(
+    id: String,
+    state: DownloadState,
+    done: Long = 0,
+    total: Long = 1_000,
+    error: String? = null,
+    kind: String = "Movie",
+    seriesId: String? = null,
+    seasonId: String? = null,
+    title: String = "Item $id",
+    sortKey: Long = 0,
+    createdAt: Long = 0,
+) = DownloadEntity(
+    itemId = id, serverId = "srv1", userId = "u1", kind = kind, seriesId = seriesId, seasonId = seasonId, title = title,
+    sortKey = sortKey, metadataJson = "{}", mediaSourceId = id, container = "mkv", expectedBytes = total,
+    downloadedBytes = done, state = state, error = error, createdAt = createdAt,
+)
