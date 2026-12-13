@@ -19,12 +19,6 @@ ours() {
   ps -p "$1" -o command= 2>/dev/null | grep -F -- "--data-dir $SCRATCH/data" | grep -q "start.sh"
 }
 
-# Prints a process and all its descendants, children first.
-tree() {
-  local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do tree "$child"; done
-  echo "$1"
-}
 
 if [ "$MODE" = stop ]; then
   if [ ! -f "$PIDFILE" ]; then
@@ -37,19 +31,15 @@ if [ "$MODE" = stop ]; then
     rm -f "$PIDFILE"
     exit 0
   fi
-  # start.sh handles TERM only between its steps, so signal its whole process tree (trunk,
-  # cargo, rustc or jf-server) directly.
-  pids="$(tree "$pid")"
-  kill $pids 2>/dev/null || true
-  alive=""
+  # start.sh runs in its own process group (see below), so signal the whole group: trunk, cargo,
+  # rustc and jf-server go with it, however far start.sh got.
+  kill -TERM -- "-$pid" 2>/dev/null || true
   for _ in $(seq 1 30); do
-    alive=""
-    for p in $pids; do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
-    [ -z "$alive" ] && break
+    pgrep -g "$pid" >/dev/null 2>&1 || break
     sleep 0.5
   done
-  if [ -n "$alive" ]; then
-    kill -KILL $alive 2>/dev/null || true
+  if pgrep -g "$pid" >/dev/null 2>&1; then
+    kill -KILL -- "-$pid" 2>/dev/null || true
     sleep 1
   fi
   if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
@@ -60,6 +50,18 @@ if [ "$MODE" = stop ]; then
   echo "Stopped."
   exit 0
 fi
+
+# One start at a time per scratch folder, from media generation until the server answers.
+LOCK="$SCRATCH/start.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if kill -0 "$(cat "$LOCK/pid" 2>/dev/null)" 2>/dev/null; then
+    echo "Another dev-server.sh is starting this folder (pid $(cat "$LOCK/pid")); wait for it." >&2
+    exit 1
+  fi
+  rm -rf "$LOCK" && mkdir "$LOCK"
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 
 if [ -f "$PIDFILE" ] && ours "$(cat "$PIDFILE")"; then
   echo "A server started by this script is still running (pid $(cat "$PIDFILE")); stop it first." >&2
@@ -86,11 +88,15 @@ if [ ! -f "$SCRATCH/media/.complete" ]; then
 fi
 
 cd "$SERVER_DIR"
+set -m  # start.sh gets its own process group, which `stop` signals as a whole
 nohup ./start.sh --host 127.0.0.1 --port "$PORT" \
   --data-dir "$SCRATCH/data" --media "$SCRATCH/media" > "$SCRATCH/server.log" 2>&1 &
 echo $! > "$PIDFILE"
+set +m
 
-for _ in $(seq 1 600); do
+# No time limit: a first release build can take a long while. Give up only if start.sh exits.
+waited=0
+while true; do
   if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
     echo "Server up on http://127.0.0.1:$PORT (pid $(cat "$PIDFILE"), log $SCRATCH/server.log)"
     exit 0
@@ -100,6 +106,6 @@ for _ in $(seq 1 600); do
     exit 1
   fi
   sleep 1
+  waited=$((waited + 1))
+  [ $((waited % 60)) -eq 0 ] && echo "Still building or starting ($waited s); log: $SCRATCH/server.log"
 done
-echo "Server did not come up; see $SCRATCH/server.log" >&2
-exit 1
