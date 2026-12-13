@@ -69,3 +69,14 @@ data class PlaybackPositionEntity(
     val updatedAt: Long,
     val synced: Boolean,
 )
+
+/** A server answer kept so the library can be browsed offline (see LibraryCache), as JSON. */
+@Entity(tableName = "cached_response", primaryKeys = ["serverId", "userId", "key"])
+data class CachedResponseEntity(
+    val serverId: String,
+    val userId: String,
+    val key: String,
+    val json: String,
+    /** Epoch milliseconds of when it was fetched. */
+    val updatedAt: Long,
+)

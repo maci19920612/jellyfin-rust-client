@@ -9,6 +9,7 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.SidebarLibraries
 import dev.jellyfinrust.client.data.isUnderServer
+import dev.jellyfinrust.client.data.LibraryCache
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.SessionRepository
 import dev.jellyfinrust.client.data.changesFrom
@@ -87,7 +88,8 @@ class AppGraph private constructor(
             }
         }
         connectivity = Connectivity(scope, probe)
-        libraryRepository = LibraryRepository(api, connectivity)
+        val libraryCache = LibraryCache(database.cachedResponseDao(), owner = { sessions.session.value?.let { it.serverId to it.userId } })
+        libraryRepository = LibraryRepository(api, connectivity, libraryCache)
         sidebarLibraries = SidebarLibraries(
             source = { libraryRepository.libraries() },
             token = sessions.session.map { it?.token },

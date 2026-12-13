@@ -115,3 +115,12 @@ interface PlaybackPositionDao {
     )
     suspend fun markSynced(serverId: String, userId: String, itemId: String, updatedAt: Long)
 }
+
+@Dao
+interface CachedResponseDao {
+    @Query("SELECT json FROM cached_response WHERE serverId = :serverId AND userId = :userId AND `key` = :key")
+    suspend fun get(serverId: String, userId: String, key: String): String?
+
+    @Upsert
+    suspend fun upsertAll(entries: List<CachedResponseEntity>)
+}

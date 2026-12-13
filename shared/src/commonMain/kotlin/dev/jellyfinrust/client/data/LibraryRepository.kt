@@ -8,6 +8,8 @@ import dev.jellyfinrust.client.api.JellyfinApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 
 data class LatestRow(val library: BaseItemDto, val items: List<BaseItemDto>)
 
@@ -48,24 +50,46 @@ interface SeriesSource : ItemSource {
 
 /**
  * Browsing calls. Every call goes through [Connectivity.guard], so a network failure re-checks
- * the server; a rejected token signs out through the API's unauthorized hook.
+ * the server; a rejected token signs out through the API's unauthorized hook. With a [cache], what
+ * the server answers is kept on the device and shown when the server can't be reached.
  */
 class LibraryRepository(
     private val api: JellyfinApi,
     private val connectivity: Connectivity,
+    private val cache: LibraryCache? = null,
 ) : HomeSource, PageSource, ItemsByIdSource, SeriesSource {
     /** The libraries this client can browse: movies and shows. */
-    suspend fun libraries(): List<BaseItemDto> = connectivity.guard {
+    suspend fun libraries(): List<BaseItemDto> = saved("views", ITEM_LIST, { it }) {
         api.userViews().filter { it.collectionType in BROWSABLE }.distinctBy { it.id }
     }
 
+    /**
+     * Fetches through [Connectivity.guard] and keeps the answer under [key]. Known to be offline, the
+     * kept answer is used without trying the server; when the server can't be reached or fails
+     * (5xx), the kept answer stands in. Anything else (signed out, not found) is passed on.
+     */
+    private suspend fun <T> saved(key: String, serializer: KSerializer<T>, items: (T) -> List<BaseItemDto>, load: suspend () -> T): T {
+        val cache = cache ?: return connectivity.guard { load() }
+        if (connectivity.state.value == ConnectionState.Offline) cache.read(key, serializer)?.let { return it }
+        val fresh = try {
+            connectivity.guard { load() }
+        } catch (e: ApiException.Network) {
+            return cache.read(key, serializer) ?: throw e
+        } catch (e: ApiException.Http) {
+            if (e.status < 500) throw e
+            return cache.read(key, serializer) ?: throw e
+        }
+        cache.write(key, serializer, fresh, items(fresh))
+        return fresh
+    }
+
     override suspend fun home(): HomeData = coroutineScope {
-        val resume = async { attempt { connectivity.guard { api.resume() } } }
-        val nextUp = async { attempt { connectivity.guard { api.nextUp() } } }
+        val resume = async { attempt { saved("resume", ITEM_LIST, { it }) { api.resume() } } }
+        val nextUp = async { attempt { saved("nextUp", ITEM_LIST, { it }) { api.nextUp() } } }
         // A broken library list leaves out the rows; offline or signed out still fails the screen.
         val libraries = attempt { libraries() }
         val latest = libraries.getOrDefault(emptyList()).map { library ->
-            async { library to attempt { connectivity.guard { api.latest(library.id) } } }
+            async { library to attempt { saved("latest:${library.id}", ITEM_LIST, { it }) { api.latest(library.id) } } }
         }.awaitAll()
         val resumeResult = resume.await()
         // Only what the app can open, and once each: rows key on item ids.
@@ -93,7 +117,7 @@ class LibraryRepository(
     }
 
     override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =
-        connectivity.guard {
+        saved("page:$libraryId:$collectionType:$startIndex:$limit", ItemsResult.serializer(), { it.items }) {
             val type = if (collectionType == "tvshows") "Series" else "Movie"
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
         }
@@ -116,12 +140,17 @@ class LibraryRepository(
         }
     }
 
-    override suspend fun item(id: String): BaseItemDto = connectivity.guard { api.item(id) }
+    /** Offline, an item comes from the last list that held it when it was never opened itself. */
+    override suspend fun item(id: String): BaseItemDto =
+        saved(LibraryCache.itemKey(id), BaseItemDto.serializer(), { emptyList() }) { api.item(id) }
 
-    override suspend fun seasons(seriesId: String): List<BaseItemDto> = connectivity.guard { api.seasons(seriesId) }
+    override suspend fun seasons(seriesId: String): List<BaseItemDto> =
+        saved("seasons:$seriesId", ITEM_LIST, { it }) { api.seasons(seriesId) }
 
     override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult =
-        connectivity.guard { api.episodePage(seriesId, seasonId, startIndex, limit) }
+        saved("episodes:$seriesId:$seasonId:$startIndex:$limit", ItemsResult.serializer(), { it.items }) {
+            api.episodePage(seriesId, seasonId, startIndex, limit)
+        }
 
     /** How many episodes of a series can be downloaded, by the rule the download queue uses. */
     suspend fun episodeCount(seriesId: String): Int = connectivity.guard { api.downloadableEpisodeIds(seriesId).size }
@@ -133,5 +162,6 @@ class LibraryRepository(
     companion object {
         const val PAGE_SIZE = 50
         private val BROWSABLE = setOf("movies", "tvshows")
+        private val ITEM_LIST = ListSerializer(BaseItemDto.serializer())
     }
 }
