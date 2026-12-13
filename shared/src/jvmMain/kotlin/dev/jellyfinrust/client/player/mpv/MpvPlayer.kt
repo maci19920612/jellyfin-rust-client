@@ -91,14 +91,20 @@ class MpvPlayer(
 
     override fun stop() = submit { command("stop") }
 
-    /** Stops rendering, ends the event thread and destroys the handle. Blocks briefly; call it off the UI thread. */
+    /**
+     * Stops rendering, ends the command and event threads and destroys the handle. The handle is
+     * destroyed only once no thread can use it any more, however long that takes; call it off the
+     * UI thread.
+     */
     override fun release() {
         if (!released.compareAndSet(false, true)) return
         commands.shutdownNow()
-        commands.awaitTermination(5, TimeUnit.SECONDS)
+        while (!commands.awaitTermination(WAIT_STEP_MS, TimeUnit.MILLISECONDS)) log("waiting for a command to finish")
         renderer.release()
-        api.mpv_wakeup(handle)
-        eventThread.join(5_000)
+        while (eventThread.isAlive) {
+            api.mpv_wakeup(handle)
+            eventThread.join(WAIT_STEP_MS)
+        }
         api.mpv_terminate_destroy(handle)
     }
 
@@ -226,6 +232,7 @@ class MpvPlayer(
     private companion object {
         const val POSITION_INTERVAL_S = 0.25
         const val POSITION_INTERVAL_NS = 250_000_000L
+        const val WAIT_STEP_MS = 500L
 
         val OBSERVED = listOf(
             "time-pos" to MpvConstants.FORMAT_DOUBLE,
