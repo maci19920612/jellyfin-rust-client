@@ -19,6 +19,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+import kotlin.test.assertFails
+import kotlinx.coroutines.Job
 
 class AppGraphTest {
     @Test
@@ -27,7 +30,8 @@ class AppGraphTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(server.engine))
         graph.start()
-        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Offline } } // no session yet
+        delay(200)
+        assertEquals(ConnectionState.Unknown, graph.connectivity.state.value) // no session: nothing to check yet
 
         graph.sessionRepository.signIn("http://h", "admin", "admin")
 
@@ -52,6 +56,20 @@ class AppGraphTest {
         val failed = assertIs<Startup.Failed>(AppGraph.startOrFail({ throw IllegalStateException("no Application Support folder") }, scope))
         assertEquals(null, failed.dataFolder)
         assertEquals("no Application Support folder", failed.reason)
+        scope.cancel()
+    }
+
+    @Test
+    fun failedStartClosesWhatItOpened() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var opened: AppGraph? = null
+        val result = AppGraph.startOrFail({ FakePlatformServices() }, scope) { graph ->
+            opened = graph
+            error("bad schema")
+        }
+        assertIs<Startup.Failed>(result)
+        assertFalse(opened!!.http.coroutineContext[Job]!!.isActive)
+        assertFails { opened.database.keyValueDao().get("device_id") }
         scope.cancel()
     }
 

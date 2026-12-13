@@ -52,9 +52,9 @@ class AppGraph private constructor(
         }
         sessions = SessionRepository(database.sessionDao(), api)
         sessionRepository = sessions
-        connectivity = Connectivity(scope, probe = {
-            val session = sessions.session.value
-            session != null && try {
+        connectivity = Connectivity(scope, probe = probe@{
+            val session = sessions.session.value ?: return@probe null // signed out: nothing to check
+            try {
                 api.publicInfo(session.serverUrl)
                 true
             } catch (_: ApiException) {
@@ -87,6 +87,12 @@ class AppGraph private constructor(
 
     fun pendingWorkDone(): Boolean = pendingWork.children.none { it.isActive }
 
+    /** Closes the database and HTTP connections. */
+    fun close() {
+        http.close()
+        database.close()
+    }
+
     /** Loads the stored session and starts watching the server. */
     suspend fun start() {
         sessionRepository.load()
@@ -97,15 +103,26 @@ class AppGraph private constructor(
 
     companion object {
         /** Builds and starts the graph, reporting any failure (including native library errors) instead of throwing. */
-        suspend fun startOrFail(createPlatform: () -> PlatformServices, scope: CoroutineScope): Startup {
+        suspend fun startOrFail(
+            createPlatform: () -> PlatformServices,
+            scope: CoroutineScope,
+            start: suspend (AppGraph) -> Unit = { it.start() },
+        ): Startup {
             var platform: PlatformServices? = null
+            var graph: AppGraph? = null
             return try {
                 val created = createPlatform().also { platform = it }
-                Startup.Ready(create(created, scope).also { it.start() })
+                Startup.Ready(create(created, scope).also { graph = it; start(it) })
             } catch (e: CancellationException) {
+                graph?.close()
                 throw e
             } catch (e: Throwable) {
                 e.printStackTrace()
+                // The error screen stays up a while: release the database file and connections now.
+                try {
+                    graph?.close()
+                } catch (_: Throwable) {
+                }
                 val folder = try {
                     platform?.dirs?.root?.toString()
                 } catch (_: Throwable) {

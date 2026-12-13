@@ -15,11 +15,12 @@ enum class ConnectionState { Unknown, Online, Offline }
 
 /**
  * Whether the server can be reached. Probes at start, after any failed request, and every
- * [retryIntervalMs] while offline. Nothing polls while online.
+ * [retryIntervalMs] while offline. Nothing polls while online, or while [probe] returns null
+ * (nothing to check, such as no session): the state is then Unknown.
  */
 class Connectivity(
     private val scope: CoroutineScope,
-    private val probe: suspend () -> Boolean,
+    private val probe: suspend () -> Boolean?,
     private val retryIntervalMs: Long = 30_000,
 ) {
     private val current = MutableStateFlow(ConnectionState.Unknown)
@@ -36,11 +37,15 @@ class Connectivity(
                 } catch (_: Exception) {
                     false
                 }
-                current.value = if (reachable) ConnectionState.Online else ConnectionState.Offline
-                if (reachable) {
-                    probeRequests.receive()
-                } else {
+                current.value = when (reachable) {
+                    null -> ConnectionState.Unknown
+                    true -> ConnectionState.Online
+                    false -> ConnectionState.Offline
+                }
+                if (reachable == false) {
                     withTimeoutOrNull(retryIntervalMs) { probeRequests.receive() }
+                } else {
+                    probeRequests.receive()
                 }
             }
         }

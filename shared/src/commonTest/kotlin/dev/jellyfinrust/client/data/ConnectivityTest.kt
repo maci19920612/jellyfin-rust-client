@@ -22,6 +22,17 @@ class ConnectivityTest {
     }
 
     @Test
+    fun nothingToProbeStaysUnknownAndDoesNotPoll() = runTest {
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { calls++; null })
+        c.start()
+        runCurrent()
+        advanceTimeBy(90_000)
+        assertEquals(ConnectionState.Unknown, c.state.value)
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun offlineProbesEvery30s() = runTest {
         var calls = 0
         val c = Connectivity(backgroundScope, probe = { calls++; false })
