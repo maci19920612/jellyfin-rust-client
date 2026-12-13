@@ -55,3 +55,15 @@ private fun isLocalIpv6(host: String): Boolean {
     return first and 0xFE00 == 0xFC00 || // unique local, fc00::/7
         first and 0xFFC0 == 0xFE80 // link-local, fe80::/10
 }
+
+/** Whether two absolute URLs share scheme, host and port (default ports filled in). */
+fun sameOrigin(a: String, b: String): Boolean {
+    fun origin(url: String): Triple<String, String, Int>? = try {
+        val u = io.ktor.http.Url(url)
+        Triple(u.protocol.name.lowercase(), u.host.lowercase(), u.port)
+    } catch (e: Exception) {
+        null
+    }
+    val x = origin(a) ?: return false
+    return x == origin(b)
+}

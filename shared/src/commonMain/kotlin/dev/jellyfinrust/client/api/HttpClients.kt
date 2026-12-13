@@ -19,9 +19,8 @@ fun createHttpClient(engine: HttpClientEngine): HttpClient = HttpClient(engine) 
 
 private fun io.ktor.client.HttpClientConfig<*>.configure() {
     expectSuccess = false
-    // Follow redirects for POST too (a proxy may move /Users/AuthenticateByName); never from https to http.
+    // GET and HEAD only (JellyfinApi.authenticate follows its own POST redirects); never https to http.
     install(HttpRedirect) {
-        checkHttpMethod = false
         allowHttpsDowngrade = false
     }
     install(HttpTimeout) {

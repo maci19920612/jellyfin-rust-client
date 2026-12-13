@@ -145,16 +145,40 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun redirectToAPrivateNameIsAllowed() = runTest {
+    fun plainHttpRedirectToAnotherAddressAsksToTypeIt() = runTest {
         server.on("/System/Info/Public") { request ->
             if (request.url.host == "192.168.1.5") {
-                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://jellyfin.home.lan/System/Info/Public"))
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://media.example.com/System/Info/Public"))
             } else {
                 respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
         server.auth()
-        assertEquals("http://jellyfin.home.lan", repo().signIn("http://192.168.1.5", "admin", "admin").serverUrl)
+        val error = assertFailsWith<SignInError.Other> { repo().signIn("http://192.168.1.5", "admin", "admin") }
+        assertEquals("The server moved to http://media.example.com. Type that address to sign in there.", error.message)
+        assertTrue(server.requests.none { it.url.encodedPath == "/Users/AuthenticateByName" })
+
+        // Typed directly, the login screen's own warning applies and sign-in goes ahead.
+        assertEquals("http://media.example.com", repo().signIn("http://media.example.com", "admin", "admin").serverUrl)
+    }
+
+    @Test
+    fun samePlaceRedirectToASubPathIsFollowed() = runTest {
+        server.on("/System/Info/Public") { respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://h/jf/System/Info/Public")) }
+        server.json("/jf/System/Info/Public", """{"Id":"srv1"}""")
+        server.json("/jf/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok","ServerId":"srv1"}""")
+        assertEquals("http://h/jf", repo().signIn("http://h", "admin", "admin").serverUrl)
+    }
+
+    @Test
+    fun signInIsNotPostedToAnotherAddress() = runTest {
+        server.publicInfo()
+        server.on("/Users/AuthenticateByName") {
+            respond("", HttpStatusCode.TemporaryRedirect, headersOf(HttpHeaders.Location, "http://other/Users/AuthenticateByName"))
+        }
+        val error = assertFailsWith<SignInError.Other> { repo().signIn("http://h", "admin", "admin") }
+        assertEquals("The server sent sign-in to another address. Sign-in stopped.", error.message)
+        assertTrue(server.requests.none { it.url.host == "other" })
     }
 
     @Test

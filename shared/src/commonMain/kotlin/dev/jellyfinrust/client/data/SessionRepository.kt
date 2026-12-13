@@ -64,12 +64,17 @@ class SessionRepository(
         }
         val server = resolved.baseUrl
         if (base.startsWith("https://") && !server.startsWith("https://")) throw insecureRedirect()
+        // Over plain http the password would go, unencrypted, to an address the user never saw.
+        if (!server.startsWith("https://") && !sameOrigin(server, base)) {
+            throw SignInError.Other("The server moved to $server. Type that address to sign in there.")
+        }
         val result = try {
             api.authenticate(server, username, password)
         } catch (e: ApiException) {
             throw when (e) {
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
                 is ApiException.Network -> SignInError.ServerUnreachable()
+                is ApiException.RedirectedElsewhere -> SignInError.Other("The server sent sign-in to another address. Sign-in stopped.")
                 else -> SignInError.Other(e.message ?: "Sign-in failed.")
             }
         }

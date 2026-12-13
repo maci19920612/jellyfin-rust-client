@@ -13,7 +13,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import dev.jellyfinrust.client.data.sameOrigin
+import io.ktor.http.URLBuilder
 import io.ktor.http.Url
+import io.ktor.http.takeFrom
 import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
@@ -69,13 +72,33 @@ class JellyfinApi(
         }
     }
 
-    suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult =
-        call(serializer(), rejected = null) {
-            http.post("$baseUrl/Users/AuthenticateByName") {
-                auth(null)
-                jsonBody(ApiJson.encodeToString(AuthenticateRequest(username, password)))
+    /**
+     * Posts the credentials. A redirect is followed only within the same scheme, host and port,
+     * so the password never goes to an address the user didn't type.
+     */
+    suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult {
+        val body = ApiJson.encodeToString(AuthenticateRequest(username, password))
+        var url = "$baseUrl/Users/AuthenticateByName"
+        var lastStatus = 0
+        repeat(MAX_POST_REDIRECTS + 1) {
+            val target = url
+            var location: String? = null
+            try {
+                return call(AuthenticationResult.serializer(), rejected = null) {
+                    http.post(target) {
+                        auth(null)
+                        jsonBody(body)
+                    }.also { if (it.status.value in 300..399) location = it.headers[HttpHeaders.Location] }
+                }
+            } catch (e: ApiException.Http) {
+                val next = location?.takeIf { e.status in 300..399 }?.let { URLBuilder(target).takeFrom(it).buildString() } ?: throw e
+                if (!sameOrigin(next, target)) throw ApiException.RedirectedElsewhere(next)
+                url = next
+                lastStatus = e.status
             }
         }
+        throw ApiException.Http(lastStatus)
+    }
 
     suspend fun userViews(): List<BaseItemDto> {
         val c = creds()
@@ -256,5 +279,9 @@ class JellyfinApi(
         } catch (e: IOException) {
             throw ApiException.Network(e)
         }
+    }
+
+    private companion object {
+        const val MAX_POST_REDIRECTS = 5
     }
 }
