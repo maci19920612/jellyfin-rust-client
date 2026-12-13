@@ -576,27 +576,35 @@ class DownloadManager(
         val expected = source.size?.takeIf { it > 0 }
         val container = source.container ?: dao.get(o.serverId, o.userId, itemId)?.container.orEmpty()
         val stored = stored(item, source.id, source.mediaStreams)
+        val part = dirs.partFile(o, itemId, container)
+        var resumeSize: Long? = null
         finish(o, itemId) {
             val row = dao.get(o.serverId, o.userId, itemId) ?: throw CancellationException("Deleted")
-            val changed = container != row.container || (expected != null && row.expectedBytes > 0 && expected != row.expectedBytes)
-            if (changed) fs.delete(dirs.partFile(o, itemId, row.container), mustExist = false) // the server's file changed
+            // Another container is another file name: the old part is of a file that has changed.
+            if (container != row.container) fs.delete(dirs.partFile(o, itemId, row.container), mustExist = false)
+            // A part is checked against the size the stream gave when it started (saved below), not the
+            // metadata, which can be stale; a changed file then starts over in the transfer.
+            if (sizeOf(part) > 0 && row.expectedBytes > 0) resumeSize = row.expectedBytes
             dao.upsert(
                 row.copy(
                     title = item.name, metadataJson = storedJson(stored), mediaSourceId = source.id, container = container,
-                    expectedBytes = expected ?: 0, downloadedBytes = sizeOf(dirs.partFile(o, itemId, container)),
+                    expectedBytes = resumeSize ?: expected ?: 0, downloadedBytes = sizeOf(part),
                 ),
             )
         }
-        val part = dirs.partFile(o, itemId, container)
+        val size = resumeSize ?: expected
         val existing = sizeOf(part)
-        if (freeBytes(dirs.root) < (expected ?: 0) - existing + FREE_SPACE_MARGIN) throw NotEnoughSpace()
+        if (freeBytes(dirs.root) < (size ?: 0) - existing + FREE_SPACE_MARGIN) throw NotEnoughSpace()
 
         var lastWrite = clock()
         val total = transfer.run(
             ApiUrls.stream(s.serverUrl, itemId, source.id),
             mapOf(HttpHeaders.Authorization to authorizationHeader(clientInfo, s.token)),
             part,
-            expected,
+            size,
+            onTotal = { total ->
+                finish(o, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { dao.upsert(it.copy(expectedBytes = total)) } }
+            },
         ) { bytes ->
             onBytes()
             val now = clock()

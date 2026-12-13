@@ -131,12 +131,20 @@ class DownloadTransferTest {
     }
 
     @Test
-    fun resumingAPartOfADifferentSizeIsAMismatchBeforeWriting() = runTest {
-        prewrite(source.copyOf(1_000))
+    fun resumingAPartOfAChangedFileStartsOver() = runTest {
+        prewrite(source.copyOf(1_000)) // written when the file was 10 bytes longer
 
-        assertFailsWith<TransferException.SizeMismatch> { run(expected = source.size + 10L) }
+        assertEquals(source.size.toLong(), run(expected = source.size + 10L))
 
-        assertEquals(1_000, readPart().size)
+        assertEquals(listOf<String?>("bytes=1000-", null), server.ranges)
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun reportsTheSizeItSettledOn() = runTest {
+        var total: Long? = null
+        DownloadTransfer(http).run(URL, headers, part, source.size + 10L, onTotal = { total = it }) {}
+        assertEquals(source.size.toLong(), total)
     }
 
     @Test

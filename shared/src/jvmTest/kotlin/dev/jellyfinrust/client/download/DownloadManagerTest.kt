@@ -910,6 +910,30 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun staleSizeSurvivesADroppedConnection() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        // The library wasn't rescanned: the item says 5 000 bytes more than the stream has.
+        h.server.json(
+            "/Users/u1/Items/m1",
+            ApiJson.encodeToString(
+                BaseItemDto.serializer(),
+                movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", movieBytes.size + 5_000L))),
+            ),
+        )
+        range.dropAt = 100_000
+        range.beforeDrop = { kotlinx.coroutines.delay(1_000) } // let the client read what was sent
+        h.server.on("/Videos/m1/stream") { request -> range.handle(this, request).also { range.dropAt = null } }
+
+        h.manager.requestItem("m1")
+        val done = h.await("m1", DownloadState.Done)
+
+        assertEquals(listOf(null, "bytes=100000-"), range.ranges)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+        assertEquals(movieBytes.size.toLong(), done.expectedBytes)
+    }
+
+    @Test
     fun changedFileOnServerStartsOver() = runTest {
         val h = Harness(this)
         val range = h.serveMovie().apply { chunkDelayMs = 100 }

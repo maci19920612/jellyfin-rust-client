@@ -22,7 +22,7 @@ import kotlinx.io.files.SystemFileSystem
 
 /** Why a transfer stopped. */
 sealed class TransferException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    /** More bytes than the file has, or a different size than expected: the part file can't be trusted. */
+    /** More bytes than the file has: the part file can't be trusted. */
     class SizeMismatch(val expected: Long, val actual: Long) : TransferException("Expected $expected bytes, got $actual")
     class Http(val status: Int) : TransferException("The server answered $status")
     class NotFound : TransferException("Not found on the server")
@@ -47,19 +47,22 @@ class DownloadTransfer(
     private val openSink: (Path, append: Boolean) -> RawSink = { path, append -> fs.sink(path, append) },
 ) {
     /**
-     * Downloads [url] into [part] and returns the file's total size. [onProgress] gets the bytes
-     * on disk after every buffer. Throws [TransferException] on every failure.
+     * Downloads [url] into [part] and returns the file's total size. [onTotal] gets that size once the
+     * server has answered, before any byte is written (keep it: a resume must be checked against it,
+     * not against item metadata that can be stale). [onProgress] gets the bytes on disk after every
+     * buffer. Throws [TransferException] on every failure.
      */
     suspend fun run(
         url: String,
         headers: Map<String, String>,
         part: Path,
         expectedBytes: Long?,
+        onTotal: suspend (Long) -> Unit = {},
         onProgress: suspend (Long) -> Unit,
     ): Long {
         val existing = fs.metadataOrNull(part)?.takeIf { it.isRegularFile }?.size ?: 0L
         return try {
-            attempt(url, headers, part, existing, expectedBytes, onProgress)
+            attempt(url, headers, part, existing, expectedBytes, onTotal, onProgress)
         } catch (_: StartOver) {
             // The part can't be resumed (larger than the file, or no way to tell it is complete): fetch it whole.
             try {
@@ -67,7 +70,7 @@ class DownloadTransfer(
             } catch (e: IOException) {
                 throw TransferException.DiskWrite(e)
             }
-            attempt(url, headers, part, 0L, expectedBytes, onProgress)
+            attempt(url, headers, part, 0L, expectedBytes, onTotal, onProgress)
         }
     }
 
@@ -77,6 +80,7 @@ class DownloadTransfer(
         part: Path,
         existing: Long,
         expectedBytes: Long?,
+        onTotal: suspend (Long) -> Unit,
         onProgress: suspend (Long) -> Unit,
     ): Long {
         try {
@@ -85,7 +89,7 @@ class DownloadTransfer(
                 // The size check needs the bytes as stored, not a transparently decompressed body.
                 header(HttpHeaders.AcceptEncoding, "identity")
                 if (existing > 0) header(HttpHeaders.Range, "bytes=$existing-")
-            }.execute { response -> receive(response, part, existing, expectedBytes, onProgress) }
+            }.execute { response -> receive(response, part, existing, expectedBytes, onTotal, onProgress) }
         } catch (e: TransferException) {
             throw e
         } catch (e: StartOver) {
@@ -103,6 +107,7 @@ class DownloadTransfer(
         part: Path,
         existing: Long,
         expectedBytes: Long?,
+        onTotal: suspend (Long) -> Unit,
         onProgress: suspend (Long) -> Unit,
     ): Long {
         val range = parseContentRange(response.headers[HttpHeaders.ContentRange])
@@ -113,20 +118,20 @@ class DownloadTransfer(
             HttpStatusCode.Unauthorized -> throw TransferException.Unauthorized()
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
                 val total = range?.total ?: expectedBytes // the server's own size first: metadata can be stale
-                if (existing > 0 && existing == total) return existing
+                if (existing > 0 && existing == total) return existing.also { onTotal(it) }
                 throw StartOver()
             }
             else -> throw TransferException.Http(response.status.value)
         }
         val start = if (append) existing else 0L
-        if (append && range != null && range.start != existing) throw TransferException.SizeMismatch(existing, range.start)
+        if (append && range != null && range.start != existing) throw StartOver() // not the range asked for
         val length = response.contentLength()
         val serverTotal = if (append) range?.total ?: length?.plus(existing) else length
-        if (append && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) {
-            throw TransferException.SizeMismatch(expectedBytes, serverTotal) // the part is of a file that has changed
-        }
+        // A part of a file that has changed since (its size with it) is no use: fetch the file whole.
+        if (append && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) throw StartOver()
         // From the start, the stream knows its size better than the item's metadata (a replaced file not yet rescanned).
         val total = serverTotal ?: expectedBytes ?: throw TransferException.UnknownSize()
+        onTotal(total)
 
         val written = writeBody(response, part, append, start, total, onProgress)
         // Ended early without an error (a restarting server, a proxy): what arrived is good, so resume later.
@@ -180,7 +185,7 @@ class DownloadTransfer(
         return written
     }
 
-    /** A `416` for a part that isn't the complete file: [run] deletes it and asks for the whole file once. */
+    /** A part that can't be resumed (a `416` short of complete, a changed file): [run] deletes it and asks for the whole file once. */
     private class StartOver : Exception()
 
     private class ContentRange(val start: Long, val total: Long?)
