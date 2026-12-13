@@ -1,5 +1,10 @@
 package dev.jellyfinrust.client.desktop
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -35,14 +40,19 @@ fun main() {
             }
             application {
                 val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
-                val close = {
-                    // Ends playback, whose stop report is pending work the shutdown hook waits for.
-                    startup.graph.navigator.disposeAll()
-                    exitApplication()
-                }
-                Window(onCloseRequest = close, title = AppInfo.NAME, state = windowState) {
-                    BindFullscreen(windowState, startup.graph.platform.windowController)
-                    App(startup.graph)
+                var windowOpen by remember { mutableStateOf(true) }
+                if (windowOpen) {
+                    Window(onCloseRequest = { windowOpen = false }, title = AppInfo.NAME, state = windowState) {
+                        BindFullscreen(windowState, startup.graph.platform.windowController)
+                        App(startup.graph)
+                    }
+                } else {
+                    // The window and its screens have left the composition, so nothing can create a screen
+                    // model again. End playback (its stop report is pending work the shutdown hook waits for).
+                    LaunchedEffect(Unit) {
+                        startup.graph.navigator.disposeAll()
+                        exitApplication()
+                    }
                 }
             }
         }
