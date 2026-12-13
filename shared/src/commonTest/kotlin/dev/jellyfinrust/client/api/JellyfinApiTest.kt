@@ -1,0 +1,145 @@
+package dev.jellyfinrust.client.api
+
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class JellyfinApiTest {
+    private val requests = mutableListOf<HttpRequestData>()
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+
+    private fun api(
+        credentials: Credentials? = Credentials("http://s:8096", "u1", "tok"),
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+    ): JellyfinApi {
+        val engine = MockEngine { request ->
+            requests += request
+            handler(request)
+        }
+        return JellyfinApi(createHttpClient(engine), ClientInfo("Mac", "dev1")) { credentials }
+    }
+
+    private fun body(request: HttpRequestData): String = (request.body as TextContent).text
+
+    @Test
+    fun authenticateSendsCredentialsAndHeader() = runTest {
+        val api = api(credentials = null) {
+            respond(
+                """{"User":{"Id":"u1","Name":"admin","Extra":1},"AccessToken":"tok","ServerId":"srv"}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+        val result = api.authenticate("http://s:8096", "admin", "pw")
+
+        assertEquals("tok", result.accessToken)
+        assertEquals("u1", result.user.id)
+        val request = requests.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("http://s:8096/Users/AuthenticateByName", request.url.toString())
+        assertEquals("""{"Username":"admin","Pw":"pw"}""", body(request))
+        val auth = request.headers[HttpHeaders.Authorization]!!
+        assertTrue(auth.startsWith("MediaBrowser Client="), auth)
+        assertFalse("Token=" in auth, auth)
+    }
+
+    @Test
+    fun itemsSendsPagingAndFields() = runTest {
+        val api = api { respond("""{"Items":[],"TotalRecordCount":0}""", HttpStatusCode.OK, json) }
+        api.items(parentId = "lib1", includeItemTypes = listOf("Movie"), startIndex = 50, limit = 50, fields = Fields.GRID)
+
+        val url = requests.single().url
+        assertEquals("/Users/u1/Items", url.encodedPath)
+        assertEquals("50", url.parameters["StartIndex"])
+        assertEquals("50", url.parameters["Limit"])
+        assertEquals("ProductionYear", url.parameters["Fields"])
+        assertEquals("lib1", url.parameters["ParentId"])
+        assertEquals("Movie", url.parameters["IncludeItemTypes"])
+        assertEquals("true", url.parameters["Recursive"])
+        assertTrue(requests.single().headers[HttpHeaders.Authorization]!!.endsWith("Token=\"tok\""))
+    }
+
+    @Test
+    fun parsesItemWithUnknownFields() = runTest {
+        val api = api {
+            respond(
+                """{"Name":"Test Movie","ServerId":"srv","Id":"i1","Type":"Movie","Unknown":{"a":1},
+                   "RunTimeTicks":600000000,"ImageTags":{"Primary":"p1"},"BackdropImageTags":[],
+                   "UserData":{"PlaybackPositionTicks":10,"PlayCount":0,"IsFavorite":false,"Played":false,
+                     "Key":"i1","LastPlayedDate":"2026-12-01T10:00:00+00:00"},
+                   "MediaSources":[{"Protocol":"File","Id":"m1","Type":"Default","Container":"mkv","Size":1234,
+                     "Name":"x","SupportsTranscoding":true,"MediaStreams":[
+                       {"Codec":"subrip","Type":"Subtitle","Index":2,"Language":"eng","IsExternal":true,
+                        "IsDefault":false,"IsForced":false}]}]}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+        val item = api.item("i1")
+
+        assertEquals("Test Movie", item.name)
+        assertEquals("Movie", item.type)
+        assertEquals(600_000_000L, item.runTimeTicks)
+        assertEquals("p1", item.imageTags["Primary"])
+        assertEquals(10L, item.userData?.playbackPositionTicks)
+        assertEquals(1234L, item.mediaSources?.single()?.size)
+        assertTrue(item.mediaSources!!.single().mediaStreams.single().isExternal)
+        assertEquals("/Users/u1/Items/i1", requests.single().url.encodedPath)
+    }
+
+    @Test
+    fun mapsStatusCodes() = runTest {
+        for ((status, expected) in listOf(
+            HttpStatusCode.Unauthorized to ApiException.Unauthorized::class,
+            HttpStatusCode.NotFound to ApiException.NotFound::class,
+            HttpStatusCode.InternalServerError to ApiException.Http::class,
+        )) {
+            val api = api { respond("", status) }
+            val error = assertFailsWith<ApiException> { api.item("i1") }
+            assertEquals(expected, error::class)
+        }
+    }
+
+    @Test
+    fun mapsNetworkFailure() = runTest {
+        val api = api { throw IOException("connection refused") }
+        assertFailsWith<ApiException.Network> { api.userViews() }
+    }
+
+    @Test
+    fun badJsonIsInvalidResponse() = runTest {
+        val api = api { respond("<html>nope</html>", HttpStatusCode.OK, json) }
+        assertFailsWith<ApiException.InvalidResponse> { api.publicInfo("http://s:8096") }
+    }
+
+    @Test
+    fun callWithoutCredentialsFails() = runTest {
+        val api = api(credentials = null) { respond("{}", HttpStatusCode.OK, json) }
+        assertFailsWith<ApiException.Unauthorized> { api.userViews() }
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun reportStoppedPostsBody() = runTest {
+        val api = api { respond("", HttpStatusCode.NoContent) }
+        api.reportStopped(PlaybackReport(itemId = "i1", positionTicks = 300, playSessionId = "ps"))
+
+        val request = requests.single()
+        assertEquals("/Sessions/Playing/Stopped", request.url.encodedPath)
+        val sent = body(request)
+        assertTrue("\"ItemId\":\"i1\"" in sent && "\"PositionTicks\":300" in sent, sent)
+    }
+}

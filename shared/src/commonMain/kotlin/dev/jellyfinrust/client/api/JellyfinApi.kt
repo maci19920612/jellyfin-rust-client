@@ -1,0 +1,210 @@
+package dev.jellyfinrust.client.api
+
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.encodeURLPathPart
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.io.IOException
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.serializer
+
+/** The Jellyfin calls this client makes. Every call throws [ApiException] on failure. */
+class JellyfinApi(
+    private val http: HttpClient,
+    private val clientInfo: ClientInfo,
+    private val credentials: () -> Credentials?,
+) {
+    suspend fun publicInfo(baseUrl: String): PublicSystemInfo =
+        call(serializer()) {
+            http.get("$baseUrl/System/Info/Public") {
+                auth(null)
+                timeout { requestTimeoutMillis = 5_000 }
+            }
+        }
+
+    suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult =
+        call(serializer()) {
+            http.post("$baseUrl/Users/AuthenticateByName") {
+                auth(null)
+                jsonBody(ApiJson.encodeToString(AuthenticateRequest(username, password)))
+            }
+        }
+
+    suspend fun userViews(): List<BaseItemDto> {
+        val c = creds()
+        return call(ItemsResult.serializer()) {
+            http.get("${c.baseUrl}/UserViews") {
+                auth(c.token)
+                parameter("userId", c.userId)
+            }
+        }.items
+    }
+
+    suspend fun items(
+        parentId: String,
+        includeItemTypes: List<String>,
+        startIndex: Int,
+        limit: Int,
+        fields: List<String>,
+    ): ItemsResult {
+        val c = creds()
+        return call(serializer()) {
+            http.get("${c.baseUrl}/Users/${c.userId.path()}/Items") {
+                auth(c.token)
+                parameter("ParentId", parentId)
+                parameter("IncludeItemTypes", includeItemTypes.joinToString(","))
+                parameter("Recursive", "true")
+                parameter("SortBy", "SortName")
+                parameter("SortOrder", "Ascending")
+                parameter("StartIndex", startIndex)
+                parameter("Limit", limit)
+                parameter("Fields", fields.joinToString(","))
+                parameter("ImageTypeLimit", 1)
+                parameter("EnableImageTypes", "Primary,Backdrop")
+            }
+        }
+    }
+
+    suspend fun item(itemId: String): BaseItemDto {
+        val c = creds()
+        return call(serializer()) {
+            http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/${itemId.path()}") { auth(c.token) }
+        }
+    }
+
+    suspend fun seasons(seriesId: String): List<BaseItemDto> {
+        val c = creds()
+        return call(ItemsResult.serializer()) {
+            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Seasons") {
+                auth(c.token)
+                parameter("userId", c.userId)
+            }
+        }.items
+    }
+
+    suspend fun episodes(
+        seriesId: String,
+        seasonId: String? = null,
+        fields: List<String> = listOf("Overview", "MediaSources"),
+    ): List<BaseItemDto> {
+        val c = creds()
+        return call(ItemsResult.serializer()) {
+            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
+                auth(c.token)
+                parameter("userId", c.userId)
+                if (seasonId != null) parameter("seasonId", seasonId)
+                parameter("Fields", fields.joinToString(","))
+            }
+        }.items
+    }
+
+    suspend fun resume(limit: Int = 12): List<BaseItemDto> {
+        val c = creds()
+        return call(ItemsResult.serializer()) {
+            http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/Resume") {
+                auth(c.token)
+                parameter("Limit", limit)
+                parameter("MediaTypes", "Video")
+                parameter("Fields", "ProductionYear")
+            }
+        }.items
+    }
+
+    suspend fun latest(parentId: String, limit: Int = 16): List<BaseItemDto> {
+        val c = creds()
+        return call(ListSerializer(BaseItemDto.serializer())) {
+            http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/Latest") {
+                auth(c.token)
+                parameter("ParentId", parentId)
+                parameter("Limit", limit)
+                parameter("Fields", "ProductionYear")
+            }
+        }
+    }
+
+    suspend fun reportStart(report: PlaybackReport) = report("/Sessions/Playing", report)
+
+    suspend fun reportProgress(report: PlaybackReport) = report("/Sessions/Playing/Progress", report)
+
+    suspend fun reportStopped(report: PlaybackReport) = report("/Sessions/Playing/Stopped", report)
+
+    /** Ends the session on the server. Best effort: failures are ignored. */
+    suspend fun logout() {
+        val c = credentials() ?: return
+        try {
+            send { http.post("${c.baseUrl}/Sessions/Logout") { auth(c.token) } }
+        } catch (_: ApiException) {
+        }
+    }
+
+    private suspend fun report(path: String, report: PlaybackReport) {
+        val c = creds()
+        send {
+            http.post("${c.baseUrl}$path") {
+                auth(c.token)
+                jsonBody(ApiJson.encodeToString(PlaybackReport.serializer(), report))
+            }
+        }
+    }
+
+    private fun creds(): Credentials = credentials() ?: throw ApiException.Unauthorized()
+
+    private fun HttpRequestBuilder.auth(token: String?) {
+        header(HttpHeaders.Authorization, authorizationHeader(clientInfo, token))
+    }
+
+    private fun HttpRequestBuilder.jsonBody(json: String) {
+        setBody(TextContent(json, ContentType.Application.Json))
+    }
+
+    private fun String.path(): String = encodeURLPathPart()
+
+    private suspend fun <T> call(deserializer: KSerializer<T>, request: suspend () -> HttpResponse): T {
+        val text = send(request)
+        return try {
+            ApiJson.decodeFromString(deserializer, text)
+        } catch (e: SerializationException) {
+            throw ApiException.InvalidResponse(e)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException.InvalidResponse(e)
+        }
+    }
+
+    /** Sends the request, maps failures to [ApiException], and returns the body text. */
+    private suspend fun send(request: suspend () -> HttpResponse): String {
+        val response = try {
+            request()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException.Network(e)
+        }
+        when {
+            response.status == HttpStatusCode.Unauthorized -> throw ApiException.Unauthorized()
+            response.status == HttpStatusCode.NotFound -> throw ApiException.NotFound()
+            !response.status.isSuccess() -> throw ApiException.Http(response.status.value)
+        }
+        return try {
+            response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException.Network(e)
+        }
+    }
+}

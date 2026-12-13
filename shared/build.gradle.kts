@@ -88,3 +88,8 @@ dependencies {
         add(it, libs.room.compiler)
     }
 }
+
+// Live-server tests run only with -Pjfr.liveServer=http://127.0.0.1:8150 (see scripts/dev-server.sh).
+tasks.withType<Test>().configureEach {
+    providers.gradleProperty("jfr.liveServer").orNull?.let { systemProperty("jfr.liveServer", it) }
+}

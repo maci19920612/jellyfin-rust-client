@@ -1,0 +1,39 @@
+package dev.jellyfinrust.client.api
+
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.encodeURLPathPart
+
+/** URLs the client hands to image loaders, the player and the downloader. */
+object ApiUrls {
+    fun image(
+        base: String,
+        itemId: String,
+        type: String = "Primary",
+        tag: String?,
+        fillWidth: Int,
+        fillHeight: Int? = null,
+        quality: Int = 80,
+    ): String = buildString {
+        append(base).append("/Items/").append(itemId.encodeURLPathPart()).append("/Images/").append(type)
+        append("?fillWidth=").append(fillWidth)
+        if (fillHeight != null) append("&fillHeight=").append(fillHeight)
+        append("&quality=").append(quality)
+        if (tag != null) append("&tag=").append(tag.encodeURLParameter())
+    }
+
+    fun stream(base: String, itemId: String, mediaSourceId: String?): String = buildString {
+        append(base).append("/Videos/").append(itemId.encodeURLPathPart()).append("/stream?static=true")
+        if (mediaSourceId != null) append("&mediaSourceId=").append(mediaSourceId.encodeURLParameter())
+    }
+
+    fun subtitle(base: String, itemId: String, mediaSourceId: String, index: Int, format: String): String =
+        "$base/Videos/${itemId.encodeURLPathPart()}/${mediaSourceId.encodeURLPathPart()}/Subtitles/$index/Stream.$format"
+
+    /** The file format to fetch an external subtitle in, from its codec name. */
+    fun subtitleFormat(codec: String?): String = when (codec?.lowercase()) {
+        "ass" -> "ass"
+        "ssa" -> "ssa"
+        "webvtt", "vtt" -> "vtt"
+        else -> "srt"
+    }
+}

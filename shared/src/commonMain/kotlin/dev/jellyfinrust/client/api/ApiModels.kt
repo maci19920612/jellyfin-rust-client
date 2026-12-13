@@ -1,0 +1,116 @@
+package dev.jellyfinrust.client.api
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** JSON settings for the Jellyfin API: tolerant of fields this client doesn't know. */
+val ApiJson: Json = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+    encodeDefaults = true
+}
+
+@Serializable
+data class BaseItemDto(
+    @SerialName("Id") val id: String,
+    @SerialName("Name") val name: String = "",
+    @SerialName("Type") val type: String = "",
+    @SerialName("ServerId") val serverId: String? = null,
+    @SerialName("SeriesId") val seriesId: String? = null,
+    @SerialName("SeriesName") val seriesName: String? = null,
+    @SerialName("SeasonId") val seasonId: String? = null,
+    @SerialName("SeasonName") val seasonName: String? = null,
+    @SerialName("IndexNumber") val indexNumber: Int? = null,
+    @SerialName("ParentIndexNumber") val parentIndexNumber: Int? = null,
+    @SerialName("ProductionYear") val productionYear: Int? = null,
+    @SerialName("Overview") val overview: String? = null,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    @SerialName("OfficialRating") val officialRating: String? = null,
+    @SerialName("CommunityRating") val communityRating: Double? = null,
+    @SerialName("CollectionType") val collectionType: String? = null,
+    @SerialName("ChildCount") val childCount: Int? = null,
+    @SerialName("ImageTags") val imageTags: Map<String, String> = emptyMap(),
+    @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
+    @SerialName("SeriesPrimaryImageTag") val seriesPrimaryImageTag: String? = null,
+    @SerialName("UserData") val userData: UserItemDataDto? = null,
+    @SerialName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
+)
+
+@Serializable
+data class UserItemDataDto(
+    @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long = 0,
+    @SerialName("Played") val played: Boolean = false,
+    @SerialName("LastPlayedDate") val lastPlayedDate: String? = null,
+)
+
+@Serializable
+data class MediaSourceInfo(
+    @SerialName("Id") val id: String,
+    @SerialName("Container") val container: String? = null,
+    @SerialName("Size") val size: Long? = null,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    @SerialName("MediaStreams") val mediaStreams: List<MediaStream> = emptyList(),
+)
+
+@Serializable
+data class MediaStream(
+    @SerialName("Index") val index: Int,
+    @SerialName("Type") val type: String = "",
+    @SerialName("Codec") val codec: String? = null,
+    @SerialName("Language") val language: String? = null,
+    @SerialName("Title") val title: String? = null,
+    @SerialName("DisplayTitle") val displayTitle: String? = null,
+    @SerialName("IsExternal") val isExternal: Boolean = false,
+    @SerialName("IsDefault") val isDefault: Boolean = false,
+)
+
+@Serializable
+data class ItemsResult(
+    @SerialName("Items") val items: List<BaseItemDto> = emptyList(),
+    @SerialName("TotalRecordCount") val totalRecordCount: Int = 0,
+    @SerialName("StartIndex") val startIndex: Int = 0,
+)
+
+@Serializable
+data class UserDto(
+    @SerialName("Id") val id: String,
+    @SerialName("Name") val name: String = "",
+)
+
+@Serializable
+data class AuthenticationResult(
+    @SerialName("User") val user: UserDto,
+    @SerialName("AccessToken") val accessToken: String,
+    @SerialName("ServerId") val serverId: String = "",
+)
+
+@Serializable
+data class PublicSystemInfo(
+    @SerialName("Id") val id: String,
+    @SerialName("ServerName") val serverName: String? = null,
+    @SerialName("Version") val version: String? = null,
+)
+
+@Serializable
+data class PlaybackReport(
+    @SerialName("ItemId") val itemId: String,
+    @SerialName("MediaSourceId") val mediaSourceId: String? = null,
+    @SerialName("PositionTicks") val positionTicks: Long = 0,
+    @SerialName("IsPaused") val isPaused: Boolean = false,
+    @SerialName("PlaySessionId") val playSessionId: String? = null,
+    @SerialName("PlayMethod") val playMethod: String = "DirectPlay",
+)
+
+@Serializable
+internal data class AuthenticateRequest(
+    @SerialName("Username") val username: String,
+    @SerialName("Pw") val pw: String,
+)
+
+/** The `Fields` each screen asks for, and nothing more. */
+object Fields {
+    val GRID = listOf("ProductionYear")
+    val DETAILS = listOf("Overview", "MediaSources", "Genres", "OfficialRating", "CommunityRating", "ProductionYear")
+}
