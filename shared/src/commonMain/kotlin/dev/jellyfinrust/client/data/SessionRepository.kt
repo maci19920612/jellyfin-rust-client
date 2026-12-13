@@ -55,17 +55,15 @@ class SessionRepository(
         val resolved = try {
             api.resolveServer(base)
         } catch (e: ApiException) {
-            throw when (e) {
-                is ApiException.Network -> SignInError.ServerUnreachable()
+            throw when {
+                e is ApiException.Network -> SignInError.ServerUnreachable()
+                // The HTTP client refuses to follow https to http, which leaves the redirect itself here.
+                e is ApiException.Http && e.status in 300..399 && base.startsWith("https://") -> insecureRedirect()
                 else -> SignInError.NotAServer()
             }
         }
         val server = resolved.baseUrl
-        if (sendsPasswordInClear(server) && !sendsPasswordInClear(base)) {
-            throw SignInError.Other(
-                "The server sent sign-in to $server, which would send your password unencrypted. Sign-in stopped.",
-            )
-        }
+        if (base.startsWith("https://") && !server.startsWith("https://")) throw insecureRedirect()
         val result = try {
             api.authenticate(server, username, password)
         } catch (e: ApiException) {
@@ -116,6 +114,8 @@ class SessionRepository(
         current.value = null
         dao.clear()
     }
+
+    private fun insecureRedirect() = SignInError.Other("The server redirected to an insecure http:// address. Sign-in stopped.")
 
     private fun SessionEntity.toSession() = Session(serverUrl, serverId, userId, userName, token)
     private fun Session.toEntity() = SessionEntity(0, serverUrl, serverId, userId, userName, token)

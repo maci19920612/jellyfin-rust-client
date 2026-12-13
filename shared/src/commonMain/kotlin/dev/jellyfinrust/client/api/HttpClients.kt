@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.api
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineFactory
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpTimeout
 
 /** The HTTP engine of the current platform. */
@@ -18,6 +19,11 @@ fun createHttpClient(engine: HttpClientEngine): HttpClient = HttpClient(engine) 
 
 private fun io.ktor.client.HttpClientConfig<*>.configure() {
     expectSuccess = false
+    // Follow redirects for POST too (a proxy may move /Users/AuthenticateByName); never from https to http.
+    install(HttpRedirect) {
+        checkHttpMethod = false
+        allowHttpsDowngrade = false
+    }
     install(HttpTimeout) {
         connectTimeoutMillis = 10_000
         socketTimeoutMillis = 30_000

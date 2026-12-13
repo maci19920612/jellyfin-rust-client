@@ -10,6 +10,7 @@ import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.inMemoryDb
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
@@ -144,21 +145,42 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun redirectToPlainHttpInternetHostStopsSignIn() = runTest {
+    fun redirectToAPrivateNameIsAllowed() = runTest {
         server.on("/System/Info/Public") { request ->
             if (request.url.host == "192.168.1.5") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://jellyfin.home.lan/System/Info/Public"))
+            } else {
+                respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        server.auth()
+        assertEquals("http://jellyfin.home.lan", repo().signIn("http://192.168.1.5", "admin", "admin").serverUrl)
+    }
+
+    @Test
+    fun redirectFromHttpsToHttpStopsSignIn() = runTest {
+        server.on("/System/Info/Public") { request ->
+            if (request.url.protocol.name == "https") {
                 respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://media.example.com/System/Info/Public"))
             } else {
                 respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
         server.auth()
-        val error = assertFailsWith<SignInError.Other> { repo().signIn("http://192.168.1.5", "admin", "admin") }
-        assertEquals(
-            "The server sent sign-in to http://media.example.com, which would send your password unencrypted. Sign-in stopped.",
-            error.message,
-        )
+        val error = assertFailsWith<SignInError.Other> { repo().signIn("https://media.example.com", "admin", "admin") }
+        assertEquals("The server redirected to an insecure http:// address. Sign-in stopped.", error.message)
         assertTrue(server.requests.none { it.url.encodedPath == "/Users/AuthenticateByName" })
+    }
+
+    @Test
+    fun signInFollowsRedirectedPost() = runTest {
+        server.publicInfo()
+        server.on("/Users/AuthenticateByName") {
+            respond("", HttpStatusCode.PermanentRedirect, headersOf(HttpHeaders.Location, "http://h/jf/Users/AuthenticateByName"))
+        }
+        server.json("/jf/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok","ServerId":"srv1"}""")
+        assertEquals("tok", repo().signIn("http://h", "admin", "admin").token)
+        assertEquals(HttpMethod.Post, server.requests.last().method)
     }
 
     @Test
