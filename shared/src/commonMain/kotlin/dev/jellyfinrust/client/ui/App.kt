@@ -25,6 +25,8 @@ import dev.jellyfinrust.client.ui.components.posterWidthPx
 import dev.jellyfinrust.client.ui.home.HomeModel
 import dev.jellyfinrust.client.ui.home.HomeScreen
 import dev.jellyfinrust.client.ui.images.buildImageLoader
+import dev.jellyfinrust.client.ui.library.LibraryModel
+import dev.jellyfinrust.client.ui.library.LibraryScreen
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import kotlinx.coroutines.CancellationException
 import dev.jellyfinrust.client.ui.components.Sidebar
@@ -97,7 +99,12 @@ fun App(graph: AppGraph) {
                         Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
                         Route.Home -> HomeScreen(navigator.model(entry) { HomeModel(graph.libraryRepository) }, posterFor, open)
                         Route.Downloads -> Placeholder("Downloads", "screen.downloads")
-                        is Route.Library -> Placeholder(route.name, "screen.library")
+                        is Route.Library -> LibraryScreen(
+                            route.name,
+                            navigator.model(entry) { LibraryModel(graph.libraryRepository, route.id, route.collectionType) },
+                            posterFor,
+                            open,
+                        )
                         is Route.Movie -> Placeholder("Movie", "screen.movie")
                         is Route.Series -> Placeholder("Series", "screen.series")
                         is Route.Player -> Placeholder("Player", "screen.player")

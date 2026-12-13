@@ -73,11 +73,11 @@ class LibraryRepositoryTest {
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))
-        repo.page("l3", "tvshows", startIndex = 50)
+        repo.page("l3", "tvshows", startIndex = 50, limit = LibraryRepository.PAGE_SIZE)
         assertEquals("Series", server.requests.last().url.parameters["IncludeItemTypes"])
         assertEquals("50", server.requests.last().url.parameters["StartIndex"])
         assertEquals("50", server.requests.last().url.parameters["Limit"])
-        repo.page("l1", "movies", startIndex = 0)
+        repo.page("l1", "movies", startIndex = 0, limit = LibraryRepository.PAGE_SIZE)
         assertEquals("Movie", server.requests.last().url.parameters["IncludeItemTypes"])
     }
 

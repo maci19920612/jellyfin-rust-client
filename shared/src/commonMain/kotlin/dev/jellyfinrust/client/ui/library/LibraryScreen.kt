@@ -1,0 +1,93 @@
+package dev.jellyfinrust.client.ui.library
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.ui.components.EmptyView
+import dev.jellyfinrust.client.ui.components.ErrorView
+import dev.jellyfinrust.client.ui.components.PosterCard
+import dev.jellyfinrust.client.ui.components.PosterWidth
+import dev.jellyfinrust.client.ui.components.posterSubtitle
+import dev.jellyfinrust.client.ui.components.watchedFraction
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+
+@Composable
+fun LibraryScreen(name: String, model: LibraryModel, posterModel: (BaseItemDto) -> Any?, onOpen: (BaseItemDto) -> Unit) {
+    val state by model.state.collectAsState()
+    LibraryContent(name, state, model.gridState, posterModel, onOpen, model::loadMoreIfNeeded, model::retry)
+}
+
+@Composable
+fun LibraryContent(
+    name: String,
+    state: LibraryState,
+    gridState: LazyGridState,
+    posterModel: (BaseItemDto) -> Any?,
+    onOpen: (BaseItemDto) -> Unit,
+    onNearEnd: (lastVisibleIndex: Int) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when {
+        state.items.isEmpty() && state.error != null -> return ErrorView(state.error, onRetry)
+        state.items.isEmpty() && state.total == 0 -> return EmptyView("This library is empty")
+        state.items.isEmpty() -> return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    }
+    val nearEnd by rememberUpdatedState(onNearEnd)
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { nearEnd(it) }
+    }
+    Column(Modifier.fillMaxSize().testTag("screen.library")) {
+        Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(PosterWidth),
+            state = gridState,
+            contentPadding = PaddingValues(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier.fillMaxSize().testTag("library.grid"),
+        ) {
+            items(state.items, key = { it.id }) { item ->
+                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = false) { onOpen(item) }
+            }
+            if (state.loadingMore || state.error != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        if (state.error != null) {
+                            OutlinedButton(onClick = onRetry) { Text("Retry") }
+                        } else {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -17,6 +17,11 @@ fun interface HomeSource {
     suspend fun home(): HomeData
 }
 
+/** One page of a library's items. */
+fun interface PageSource {
+    suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult
+}
+
 /**
  * Browsing calls. Every call goes through [Connectivity.guard], so a network failure re-checks
  * the server; a rejected token signs out through the API's unauthorized hook.
@@ -24,7 +29,7 @@ fun interface HomeSource {
 class LibraryRepository(
     private val api: JellyfinApi,
     private val connectivity: Connectivity,
-) : HomeSource {
+) : HomeSource, PageSource {
     /** The libraries this client can browse: movies and shows. */
     suspend fun libraries(): List<BaseItemDto> = connectivity.guard {
         api.userViews().filter { it.collectionType in BROWSABLE }
@@ -38,7 +43,7 @@ class LibraryRepository(
         HomeData(resume.await(), latest.awaitAll().filter { it.items.isNotEmpty() })
     }
 
-    suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int = PAGE_SIZE): ItemsResult =
+    override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =
         connectivity.guard {
             val type = if (collectionType == "tvshows") "Series" else "Movie"
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)

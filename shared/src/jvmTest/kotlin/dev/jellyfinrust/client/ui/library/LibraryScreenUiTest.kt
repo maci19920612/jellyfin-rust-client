@@ -1,0 +1,39 @@
+package dev.jellyfinrust.client.ui.library
+
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class LibraryScreenUiTest {
+    @Test
+    fun scrollingToEndRequestsMore() = runComposeUiTest {
+        var reported = -1
+        val state = LibraryState(items = (0 until 50).map { movie("m$it", "Movie $it") }, total = 120)
+        setContent {
+            JellyfinTheme { LibraryContent("Movies", state, LazyGridState(), { null }, {}, { reported = maxOf(reported, it) }, {}) }
+        }
+        onNodeWithTag("library.grid").performScrollToIndex(49)
+        waitForIdle()
+        assertTrue(reported >= 35, "reported $reported")
+    }
+
+    @Test
+    fun showsEmptyState() = runComposeUiTest {
+        setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(total = 0), LazyGridState(), { null }, {}, {}, {}) } }
+        onNodeWithText("This library is empty").assertExists()
+    }
+
+    @Test
+    fun showsTitle() = runComposeUiTest {
+        setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(items = listOf(movie("m1")), total = 1), LazyGridState(), { null }, {}, {}, {}) } }
+        onNodeWithText("Movies").assertExists()
+    }
+}
