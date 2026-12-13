@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import java.awt.Desktop
+import java.awt.desktop.QuitStrategy
 
 fun main() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -27,9 +29,18 @@ fun main() {
         }
         is Startup.Ready -> {
             Runtime.getRuntime().addShutdownHook(pendingWorkShutdownHook(startup.graph))
+            // Cmd+Q closes the window like its close button does, instead of exiting at once.
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_STRATEGY)) {
+                Desktop.getDesktop().setQuitStrategy(QuitStrategy.CLOSE_ALL_WINDOWS)
+            }
             application {
                 val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
-                Window(onCloseRequest = ::exitApplication, title = AppInfo.NAME, state = windowState) {
+                val close = {
+                    // Ends playback, whose stop report is pending work the shutdown hook waits for.
+                    startup.graph.navigator.disposeAll()
+                    exitApplication()
+                }
+                Window(onCloseRequest = close, title = AppInfo.NAME, state = windowState) {
                     BindFullscreen(windowState, startup.graph.platform.windowController)
                     App(startup.graph)
                 }
