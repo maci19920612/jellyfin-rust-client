@@ -77,6 +77,35 @@ class ConnectivityTest {
     }
 
     @Test
+    fun guardReProbesWhenAProxySaysTheServerIsDown() = runTest {
+        for (status in listOf(502, 503, 504)) {
+            var calls = 0
+            var up = true
+            val c = Connectivity(backgroundScope, probe = { calls++; up })
+            c.start()
+            runCurrent()
+            up = false
+            assertFailsWith<ApiException.Http> { c.guard { throw ApiException.Http(status) } }
+            runCurrent()
+            assertEquals(2, calls, "status $status")
+            assertEquals(ConnectionState.Offline, c.state.value, "status $status")
+        }
+    }
+
+    @Test
+    fun guardDoesNotProbeOnOrdinaryHttpErrors() = runTest {
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { calls++; true })
+        c.start()
+        runCurrent()
+        for (status in listOf(400, 404, 500)) {
+            assertFailsWith<ApiException.Http> { c.guard { throw ApiException.Http(status) } }
+        }
+        runCurrent()
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun recoversWhenServerComesBack() = runTest {
         var up = false
         val c = Connectivity(backgroundScope, probe = { up })

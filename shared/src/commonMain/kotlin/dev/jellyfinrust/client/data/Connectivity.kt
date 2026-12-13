@@ -59,11 +59,21 @@ class Connectivity(
         current.value = ConnectionState.Online
     }
 
-    /** Runs a server call, and re-probes when it fails because the server can't be reached. */
+    /**
+     * Runs a server call, and re-probes when it fails because the server can't be reached: a
+     * network error, or a proxy in front of it answering that it is down (502, 503, 504).
+     */
     suspend fun <T> guard(block: suspend () -> T): T = try {
         block().also { reportSuccess() }
     } catch (e: ApiException.Network) {
         reportFailure()
         throw e
+    } catch (e: ApiException.Http) {
+        if (e.status in GATEWAY_FAILURES) reportFailure()
+        throw e
+    }
+
+    private companion object {
+        val GATEWAY_FAILURES = setOf(502, 503, 504)
     }
 }
