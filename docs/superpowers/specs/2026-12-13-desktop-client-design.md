@@ -1,6 +1,6 @@
 # Desktop client with offline playback — design
 
-Date: 2026-12-13. Status: draft, waiting for approval.
+Date: 2026-12-13. Status: approved by the user on 2026-12-13.
 
 ## Intent
 
