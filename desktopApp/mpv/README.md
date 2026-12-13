@@ -15,21 +15,25 @@ either task at a copy staged elsewhere and skips `prepareMpv`.
 | --- | --- | --- |
 | macOS arm64, x64 | media-kit `libmpv-darwin-build` v0.7.3 `video-default` (mpv 0.36.0, LGPL, macOS 11+) | rpaths replaced by `@loader_path`, ad-hoc signed |
 | Windows x64, arm64 | official mpv v0.42.0 `libmpv-*-lgpl.zip` | `libmpv-2.dll` and `LICENSE.LGPL` |
-| Linux x64, arm64 | Debian `libmpv2` in `linux/Dockerfile` (pinned `debian:trixie` digest) | `linux/bundle-libmpv.sh`: the AppImage excludelist is left out, `RUNPATH=$ORIGIN` |
+| Linux x64, arm64 | Ubuntu 22.04 `libmpv1` (mpv 0.34.1) in `linux/Dockerfile` (pinned `ubuntu:jammy` digest) | `linux/bundle-libmpv.sh`: copied as `libmpv.so` with its libraries, libstdc++ and libgcc_s included, minus glibc, graphics, X11 and audio; `RUNPATH=$ORIGIN` |
 
 Archive URLs and SHA-256 sums are in `mpv-sources.properties`. The script needs `bash`, `curl`,
 `tar`/`unzip` and, on Linux, Docker.
 
-The bundled versions differ (0.36 on macOS, 0.40 on Linux, 0.42 on Windows), so the player avoids
+The bundled versions differ (0.34 on Linux, 0.36 on macOS, 0.42 on Windows), so the player avoids
 commands whose arguments changed between them (for example `loadfile`'s options argument).
 
-## Linux: glibc floor (open)
+## Linux: glibc floor
 
-The bundle comes from Debian trixie (glibc 2.41) but uses the user's own glibc, libstdc++ and
-libgcc_s, so it probably needs glibc 2.41 or newer: Debian 13, Ubuntu 25.04, Fedora 42 and later.
-Older systems (Ubuntu 22.04/24.04, Debian 12) would fail to load it with "version GLIBC_2.xx not
-found". To support them, build on an older baseline (for example a manylinux-style image) and
-consider bundling libstdc++; that is for the packaging task to decide, after the check below.
+**Minimum: glibc 2.35** (Ubuntu 22.04, Debian 12, Fedora 36 and later). The bundle is built on
+Ubuntu 22.04 and uses the user's own glibc, so older systems fail to load it with "version
+GLIBC_2.xx not found". Its libmpv (mpv 0.34.1, `libmpv.so.1`) has everything the player calls; the
+software render API arrived in mpv 0.33. libstdc++ and libgcc_s are bundled, so a system with an
+older C++ runtime still loads it; when the process has already loaded a newer one (same soname),
+that one is used.
+
+**Not built yet:** Docker isn't available on the development Mac, so neither the image nor this
+floor has been checked (see below).
 
 ## Linux check (plan Task 9, step 5)
 

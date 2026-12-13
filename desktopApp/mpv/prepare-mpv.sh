@@ -82,7 +82,7 @@ esac
 case "$PLATFORM" in
   macos-*) lib="$OUT/libmpv.dylib" ;;
   windows-*) lib="$OUT/libmpv-2.dll" ;;
-  *) lib="$OUT/libmpv.so.2" ;;
+  *) lib="$OUT/libmpv.so" ;;
 esac
 if [[ ! -f "$lib" ]]; then echo "$lib is missing after staging" >&2; exit 1; fi
 echo "libmpv for $PLATFORM staged in $OUT"

@@ -23,7 +23,7 @@ fun mpvOptions(): List<Pair<String, String>> = listOf(
 
 /**
  * Properties set right before `loadfile`, instead of `loadfile`'s per-file options argument, whose
- * position differs between the bundled mpv versions (0.36 on macOS, 0.38 and later elsewhere).
+ * position differs between the bundled mpv versions (0.34 on Linux, 0.36 on macOS, 0.42 on Windows).
  * No `http-header-fields`: mpv would send them on every request, to redirect targets too, so the
  * token travels in the URL instead.
  */

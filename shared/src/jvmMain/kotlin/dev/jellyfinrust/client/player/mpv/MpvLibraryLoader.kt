@@ -16,7 +16,7 @@ object MpvLibraryLoader {
     fun libraryFileName(osName: String): String = when {
         osName.startsWith("Mac", ignoreCase = true) || osName.startsWith("Darwin", ignoreCase = true) -> "libmpv.dylib"
         osName.startsWith("Windows", ignoreCase = true) -> "libmpv-2.dll"
-        else -> "libmpv.so.2"
+        else -> "libmpv.so" // unversioned: the bundle may hold libmpv.so.1 or .so.2, both the same client API for us
     }
 
     /** The packaged app's resources folder, then the development folder staged by `prepareMpv`. */
@@ -26,7 +26,7 @@ object MpvLibraryLoader {
     /** libc's `LC_NUMERIC`, which mpv needs set to "C"; null where mpv doesn't check it. */
     fun lcNumeric(osName: String): Int? = when (libraryFileName(osName)) {
         "libmpv.dylib" -> 4
-        "libmpv.so.2" -> 1
+        "libmpv.so" -> 1
         else -> null
     }
 

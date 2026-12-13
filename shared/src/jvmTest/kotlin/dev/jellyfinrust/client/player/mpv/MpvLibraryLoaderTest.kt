@@ -11,7 +11,8 @@ class MpvLibraryLoaderTest {
     fun fileNamePerOs() {
         assertEquals("libmpv.dylib", MpvLibraryLoader.libraryFileName("Mac OS X"))
         assertEquals("libmpv-2.dll", MpvLibraryLoader.libraryFileName("Windows 11"))
-        assertEquals("libmpv.so.2", MpvLibraryLoader.libraryFileName("Linux"))
+        // Unversioned: the Linux bundle comes from Ubuntu 22.04, whose libmpv is libmpv.so.1.
+        assertEquals("libmpv.so", MpvLibraryLoader.libraryFileName("Linux"))
     }
 
     @Test
