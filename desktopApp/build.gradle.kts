@@ -30,8 +30,9 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Jellyfin Rust"
             packageVersion = providers.gradleProperty("app.version").get()
-            // From `./gradlew :desktopApp:suggestRuntimeModules`; re-run it when dependencies change.
-            modules("java.instrument", "jdk.unsupported")
+            // From `./gradlew :desktopApp:suggestRuntimeModules` (re-run it when dependencies change),
+            // plus jdk.crypto.ec, which TLS to servers with elliptic-curve certificates needs on JDK 21.
+            modules("java.instrument", "jdk.unsupported", "jdk.crypto.ec")
             linux {
                 // Debian package names must be lowercase without spaces.
                 packageName = "jellyfin-rust"
