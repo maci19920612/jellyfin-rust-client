@@ -880,6 +880,23 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aContainerWrittenDifferentlyKeepsThePartItNames() = runTest {
+        val h = Harness(this, start = false)
+        val range = h.serveMovie() // the server now says "mkv"
+        val part = dirs.partFile(owner, "m1", "mkv")
+        SystemFileSystem.createDirectories(part.parent!!)
+        SystemFileSystem.sink(part).buffered().use { it.write(movieBytes.copyOf(100_000)) }
+        // Stored as "MKV,webm": the same file name (media.mkv.part), so the part is still this file's.
+        h.dao.upsert(downloadRow("m1", DownloadState.Queued, done = 100_000, total = movieBytes.size.toLong()).copy(container = "MKV,webm"))
+
+        h.manager.start()
+        h.await("m1", DownloadState.Done)
+
+        assertEquals(listOf<String?>("bytes=100000-"), range.ranges, "resumed, not fetched again")
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
     fun aServerIgnoringTheRangeIsCheckedForSpaceForTheWholeFile() = runTest {
         val h = Harness(this, start = false)
         val range = h.serveMovie().apply { ignoreRange = true } // answers 200 with the whole file

@@ -688,8 +688,10 @@ class DownloadManager(
         var resumeSize: Long? = null
         finish(s, itemId) {
             val row = dao.get(o.serverId, o.userId, itemId) ?: throw RowDeleted()
-            // Another container is another file name: the old part is of a file that has changed.
-            if (container != row.container) fs.delete(dirs.partFile(o, itemId, row.container), mustExist = false)
+            // Another container is another file name: the old part is of a file that has changed. Compared as
+            // file names, not strings: "MKV,webm" and "mkv" name the same part.
+            val oldPart = dirs.partFile(o, itemId, row.container)
+            if (oldPart.toString() != part.toString()) fs.delete(oldPart, mustExist = false)
             // A part is checked against the size the stream gave when it started (saved below), not the
             // metadata, which can be stale; a changed file then starts over in the transfer.
             if (sizeOf(part) > 0 && row.expectedBytes > 0) resumeSize = row.expectedBytes
