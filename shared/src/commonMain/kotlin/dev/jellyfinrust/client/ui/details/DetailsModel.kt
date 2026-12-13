@@ -23,6 +23,8 @@ class MovieDetailsModel(
     private val source: ItemSource,
     private val itemId: String,
     context: CoroutineContext = Dispatchers.Main,
+    /** Runs before a refresh; waits for a playback stop report still on its way to the server. */
+    private val beforeRefresh: suspend () -> Unit = {},
 ) : ScreenModel(context) {
     private val current = MutableStateFlow<Loadable<BaseItemDto>>(Loadable.Loading)
     val state: StateFlow<Loadable<BaseItemDto>> = current.asStateFlow()
@@ -60,6 +62,7 @@ class MovieDetailsModel(
         if (current.value !is Loadable.Ready) return reload()
         scope.launch {
             try {
+                beforeRefresh()
                 current.value = Loadable.Ready(source.item(itemId))
             } catch (e: CancellationException) {
                 throw e

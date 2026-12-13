@@ -117,7 +117,10 @@ fun App(graph: AppGraph) {
                                 open,
                             )
                             is Route.Movie -> MovieDetailsScreen(
-                                navigator.model(entry) { MovieDetailsModel(graph.libraryRepository, route.itemId) },
+                                navigator.model(entry) {
+                                    // Coming back from the player, the refresh waits for its stop report.
+                                    MovieDetailsModel(graph.libraryRepository, route.itemId, beforeRefresh = { graph.finishPendingWork(5_000) })
+                                },
                                 backdropFor, detailsPosterFor, play,
                             ) {}
                             is Route.Series -> SeriesDetailsScreen(

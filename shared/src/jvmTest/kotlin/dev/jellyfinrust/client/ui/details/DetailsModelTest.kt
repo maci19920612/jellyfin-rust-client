@@ -59,6 +59,27 @@ class DetailsModelTest {
     }
 
     @Test
+    fun refreshWaitsForPendingPlaybackReports() = runTest {
+        var position = 0L
+        var fetches = 0
+        val stopReported = CompletableDeferred<Unit>()
+        val m = MovieDetailsModel(
+            ItemSource { fetches++; movie(it, positionTicks = position) }, "m1", StandardTestDispatcher(testScheduler),
+            beforeRefresh = { stopReported.await() },
+        )
+        m.onShown()
+        runCurrent()
+        position = 300_000_000 // the server has it only once the stop report is handled
+        m.onShown()
+        runCurrent()
+        assertEquals(1, fetches)
+        stopReported.complete(Unit)
+        runCurrent()
+        assertEquals(2, fetches)
+        assertEquals(300_000_000, (m.state.value as Loadable.Ready).value.userData!!.playbackPositionTicks)
+    }
+
+    @Test
     fun failedRefreshKeepsTheItem() = runTest {
         var fail = false
         val m = MovieDetailsModel(
