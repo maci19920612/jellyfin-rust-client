@@ -5,6 +5,11 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.MediaSourceInfo
+import dev.jellyfinrust.client.testing.RangeServer
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.createHttpClient
@@ -67,6 +72,44 @@ class AppUiTest {
         waitUntil { onAllNodes(hasTestTag("screen.player")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("nav.back").performClick()
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun downloadsOpensFromTheSidebar() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("nav.downloads")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.downloads").performClick()
+        waitUntil { onAllNodes(hasText("Nothing downloaded yet. Use Download on a movie or series.")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun downloadAMovieFromItsDetails() = runComposeUiTest {
+        val bytes = ByteArray(100_000) { it.toByte() }
+        val movie = BaseItemDto(
+            id = "m1", name = "Test Movie", type = "Movie", overview = "A test.",
+            mediaSources = listOf(MediaSourceInfo("m1", "mkv", bytes.size.toLong())),
+        )
+        server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
+        server.json("/Users/u1/Items/m1", ApiJson.encodeToString(BaseItemDto.serializer(), movie))
+        val range = RangeServer(bytes)
+        server.on("/Videos/m1/stream") { range.handle(this, it) }
+        runBlocking {
+            graph.start()
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+        }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("poster.Test Movie").performClick()
+        waitUntil { onAllNodes(hasTestTag("download.m1.start")).fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithTag("download.m1.start").performClick()
+
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Downloaded")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.downloads").performClick()
+        waitUntil { onAllNodes(hasTestTag("downloads.movie.m1")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Test Movie").assertExists()
     }
 
     @Test

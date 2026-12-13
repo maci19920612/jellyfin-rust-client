@@ -49,6 +49,17 @@ class LibraryRepositoryTest {
     private fun array(list: List<BaseItemDto>) = ApiJson.encodeToString(ListSerializer(BaseItemDto.serializer()), list)
 
     @Test
+    fun episodeCountAsksForNoItems() = runTest {
+        val (repo) = repo()
+        server.json("/Users/u1/Items", """{"Items":[],"TotalRecordCount":42,"StartIndex":0}""")
+        assertEquals(42, repo.episodeCount("s1"))
+        val request = server.requests.last { it.url.encodedPath == "/Users/u1/Items" }
+        assertEquals("s1", request.url.parameters["ParentId"])
+        assertEquals("Episode", request.url.parameters["IncludeItemTypes"])
+        assertEquals("0", request.url.parameters["Limit"])
+    }
+
+    @Test
     fun librariesFiltersCollectionTypes() = runTest {
         val (repo) = repo()
         server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l2", "Music", "music"), library("l3", "Shows", "tvshows"))))

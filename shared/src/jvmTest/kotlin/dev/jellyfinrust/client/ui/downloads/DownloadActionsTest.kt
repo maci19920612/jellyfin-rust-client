@@ -1,0 +1,65 @@
+package dev.jellyfinrust.client.ui.downloads
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.download.DownloadControls
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Records calls; [requestItem] fails when [fail] is set. */
+class FakeControls : DownloadControls {
+    val calls = mutableListOf<String>()
+    var fail: Exception? = null
+    override suspend fun requestItem(itemId: String) {
+        fail?.let { throw it }
+        calls += "item $itemId"
+    }
+    override suspend fun requestSeason(seriesId: String, seasonId: String) { calls += "season $seriesId $seasonId" }
+    override suspend fun requestSeries(seriesId: String) { calls += "series $seriesId" }
+    override suspend fun pause(itemId: String) { calls += "pause $itemId" }
+    override suspend fun resume(itemId: String) { calls += "resume $itemId" }
+    override suspend fun delete(itemId: String) { calls += "delete $itemId" }
+    override suspend fun deleteSeries(seriesId: String) { calls += "deleteSeries $seriesId" }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DownloadActionsTest {
+    @Test
+    fun forwardsEveryAction() = runTest {
+        val controls = FakeControls()
+        val actions = DownloadActions(controls, backgroundScope)
+
+        actions.download("m1")
+        actions.downloadSeason("s1", "season-1")
+        actions.downloadSeries("s1")
+        actions.pause("m1")
+        actions.resume("m1")
+        actions.delete("m1")
+        actions.deleteAll(listOf("e1", "e2"))
+        actions.deleteSeries("s1")
+        runCurrent()
+
+        assertEquals(
+            listOf("item m1", "season s1 season-1", "series s1", "pause m1", "resume m1", "delete m1", "delete e1", "delete e2", "deleteSeries s1"),
+            controls.calls,
+        )
+    }
+
+    @Test
+    fun aFailedRequestIsReported() = runTest {
+        val controls = FakeControls().apply { fail = ApiException.Network(IOException("refused")) }
+        val actions = DownloadActions(controls, backgroundScope)
+        val error = async { actions.errors.first() }
+        runCurrent()
+
+        actions.download("m1")
+        runCurrent()
+
+        assertEquals("Couldn't start the download: Can't reach the server", error.await())
+    }
+}

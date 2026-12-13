@@ -27,9 +27,14 @@ import dev.jellyfinrust.client.ui.components.posterSubtitle
 import dev.jellyfinrust.client.ui.components.watchedFraction
 
 @Composable
-fun HomeScreen(model: HomeModel, posterModel: (BaseItemDto) -> Any?, onOpen: (BaseItemDto) -> Unit) {
+fun HomeScreen(
+    model: HomeModel,
+    posterModel: (BaseItemDto) -> Any?,
+    onOpen: (BaseItemDto) -> Unit,
+    downloaded: (BaseItemDto) -> Boolean = { false },
+) {
     val state by model.state.collectAsState()
-    HomeContent(state, posterModel, onOpen, model::reload)
+    HomeContent(state, posterModel, onOpen, model::reload, downloaded)
 }
 
 @Composable
@@ -38,8 +43,9 @@ fun HomeContent(
     posterModel: (BaseItemDto) -> Any?,
     onOpen: (BaseItemDto) -> Unit,
     onRetry: () -> Unit,
+    downloaded: (BaseItemDto) -> Boolean = { false },
 ) {
-    Box(Modifier.fillMaxSize().testTag("screen.home")) { HomeBody(state, posterModel, onOpen, onRetry) }
+    Box(Modifier.fillMaxSize().testTag("screen.home")) { HomeBody(state, posterModel, onOpen, onRetry, downloaded) }
 }
 
 @Composable
@@ -48,6 +54,7 @@ private fun HomeBody(
     posterModel: (BaseItemDto) -> Any?,
     onOpen: (BaseItemDto) -> Unit,
     onRetry: () -> Unit,
+    downloaded: (BaseItemDto) -> Boolean,
 ) {
     LoadableContent(state, onRetry) { data ->
         if (data.resume.isEmpty() && data.latest.isEmpty()) {
@@ -60,17 +67,23 @@ private fun HomeBody(
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             if (data.resume.isNotEmpty()) {
-                item(key = "resume") { Section("Continue watching", data.resume, posterModel, onOpen) }
+                item(key = "resume") { Section("Continue watching", data.resume, posterModel, onOpen, downloaded) }
             }
             items(data.latest, key = { "latest-${it.library.id}" }) { row ->
-                Section("Latest in ${row.library.name}", row.items, posterModel, onOpen)
+                Section("Latest in ${row.library.name}", row.items, posterModel, onOpen, downloaded)
             }
         }
     }
 }
 
 @Composable
-private fun Section(title: String, items: List<BaseItemDto>, posterModel: (BaseItemDto) -> Any?, onOpen: (BaseItemDto) -> Unit) {
+private fun Section(
+    title: String,
+    items: List<BaseItemDto>,
+    posterModel: (BaseItemDto) -> Any?,
+    onOpen: (BaseItemDto) -> Unit,
+    downloaded: (BaseItemDto) -> Boolean,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -80,7 +93,7 @@ private fun Section(title: String, items: List<BaseItemDto>, posterModel: (BaseI
                     subtitle = posterSubtitle(item),
                     imageModel = posterModel(item),
                     progress = watchedFraction(item),
-                    downloaded = false,
+                    downloaded = downloaded(item),
                 ) { onOpen(item) }
             }
         }

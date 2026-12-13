@@ -37,9 +37,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 
 @Composable
-fun LibraryScreen(name: String, model: LibraryModel, posterModel: (BaseItemDto) -> Any?, onOpen: (BaseItemDto) -> Unit) {
+fun LibraryScreen(
+    name: String,
+    model: LibraryModel,
+    posterModel: (BaseItemDto) -> Any?,
+    onOpen: (BaseItemDto) -> Unit,
+    downloaded: (BaseItemDto) -> Boolean = { false },
+) {
     val state by model.state.collectAsState()
-    LibraryContent(name, state, model.gridState, posterModel, onOpen, model::loadMoreIfNeeded, model::retry)
+    LibraryContent(name, state, model.gridState, posterModel, onOpen, model::loadMoreIfNeeded, model::retry, downloaded)
 }
 
 @Composable
@@ -51,6 +57,7 @@ fun LibraryContent(
     onOpen: (BaseItemDto) -> Unit,
     onNearEnd: (lastVisibleIndex: Int) -> Unit,
     onRetry: () -> Unit,
+    downloaded: (BaseItemDto) -> Boolean = { false },
 ) {
     when {
         state.items.isEmpty() && state.error != null -> return ErrorView(state.error, onRetry)
@@ -77,7 +84,7 @@ fun LibraryContent(
             modifier = Modifier.fillMaxSize().testTag("library.grid"),
         ) {
             items(state.items, key = { it.id }) { item ->
-                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = false) { onOpen(item) }
+                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = downloaded(item)) { onOpen(item) }
             }
             if (state.loadingMore || state.error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
