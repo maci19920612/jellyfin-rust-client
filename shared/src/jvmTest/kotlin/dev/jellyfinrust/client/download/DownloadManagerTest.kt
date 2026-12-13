@@ -568,6 +568,24 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun startMarksDoneRowsWithoutAFileAsFailed() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        SystemFileSystem.delete(dirs.mediaFile(owner, "m1", "mkv"))
+
+        val restarted = Harness(this, start = false).apply { serveMovie() }
+        restarted.dao.upsert(h.row("m1")!!) // the same row in the next run's database
+        restarted.manager.start()
+        runCurrent()
+
+        val row = restarted.row("m1")!!
+        assertEquals(DownloadState.Failed, row.state)
+        assertEquals("File is missing", row.error)
+    }
+
+    @Test
     fun progressThrottled() = runTest {
         val h = Harness(this)
         h.serve(movie("m1"), ByteArray(200_000)).apply {

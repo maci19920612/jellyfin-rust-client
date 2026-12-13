@@ -64,6 +64,10 @@ interface DownloadDao {
     @Query("UPDATE download SET state = 'Queued' WHERE state = 'Downloading'")
     suspend fun resetDownloading()
 
+    /** Finished downloads of every user, to check their files at startup. */
+    @Query("SELECT * FROM download WHERE state = 'Done'")
+    suspend fun allDone(): List<DownloadEntity>
+
     @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId AND seriesId = :seriesId ORDER BY sortKey")
     suspend fun forSeries(serverId: String, userId: String, seriesId: String): List<DownloadEntity>
 

@@ -132,12 +132,15 @@ class DownloadManager(
         return file.takeIf(::onDisk)?.toString()
     }
 
-    /** Recovers rows a quit cut off, then runs the worker. */
+    /** Recovers rows a quit cut off, notices files that have gone, then runs the worker. */
     fun start() {
         if (started) return
         started = true
         scope.launch(ioContext) {
-            dao.resetDownloading()
+            keepGoing("Couldn't recover the download queue") {
+                dao.resetDownloading()
+                markMissingFiles()
+            }
             var last = session.value
             launch {
                 session.collect { current ->
@@ -354,7 +357,7 @@ class DownloadManager(
         if (!onDisk(media)) {
             mutex.withLock {
                 if (dao.get(o.serverId, o.userId, itemId)?.state == DownloadState.Done) {
-                    dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, "File is missing")
+                    dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, MISSING_FILE)
                 }
             }
             return@withContext null
@@ -373,6 +376,16 @@ class DownloadManager(
     }
 
     // --- Worker ---------------------------------------------------------------------------------
+
+    /** A done row whose file is gone (removed by hand, a cleaned disk) no longer counts as downloaded. */
+    private suspend fun markMissingFiles() {
+        for (row in dao.allDone()) {
+            val owner = Owner(row.serverId, row.userId)
+            if (!onDisk(dirs.mediaFile(owner, row.itemId, row.container))) {
+                dao.updateState(row.serverId, row.userId, row.itemId, DownloadState.Failed, MISSING_FILE)
+            }
+        }
+    }
 
     /** Runs the next queued download of the current user to its end, or waits for work. */
     private suspend fun workOnce() {
@@ -566,6 +579,7 @@ class DownloadManager(
     companion object {
         const val FREE_SPACE_MARGIN = 500L * 1024 * 1024
         private const val ERROR_PAUSE_MS = 5_000L
+        private const val MISSING_FILE = "File is missing"
         private val RETRYABLE_STATUS = setOf(502, 503, 504)
     }
 }
