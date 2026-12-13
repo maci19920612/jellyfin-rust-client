@@ -61,12 +61,19 @@ class LibraryModel(
         val start = nextStart
         scope.launch {
             try {
-                val page = source.page(libraryId, collectionType, start, LibraryRepository.PAGE_SIZE)
-                current.update { state ->
-                    val paged = appendPage(state.items, page, start, LibraryRepository.PAGE_SIZE)
-                    nextStart = paged.nextStart
-                    state.copy(items = paged.items, endReached = paged.endReached, loadingMore = false)
-                }
+                // A page of only repeats adds nothing for the grid to react to: fetch on until one adds items.
+                var items = current.value.items
+                var from = start
+                var end: Boolean
+                do {
+                    val before = items.size
+                    val paged = appendPage(items, source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE), from, LibraryRepository.PAGE_SIZE)
+                    items = paged.items
+                    from = paged.nextStart
+                    end = paged.endReached
+                } while (!end && items.size == before)
+                nextStart = from
+                current.update { it.copy(items = items, endReached = end, loadingMore = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

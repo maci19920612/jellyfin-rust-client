@@ -140,10 +140,19 @@ class SeriesDetailsModel(
         updateData { it.copy(moreEpisodesError = null) }
         episodesJob = scope.launch {
             try {
-                val page = source.episodePage(seriesId, seasonId, start, EPISODE_PAGE_SIZE)
-                val paged = appendPage(shown, page, start, EPISODE_PAGE_SIZE)
-                nextEpisodeStart = paged.nextStart
-                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached) }
+                // A page of only repeats adds nothing for the list to react to: fetch on until one adds items.
+                var items = shown
+                var from = start
+                var end: Boolean
+                do {
+                    val before = items.size
+                    val paged = appendPage(items, source.episodePage(seriesId, seasonId, from, EPISODE_PAGE_SIZE), from, EPISODE_PAGE_SIZE)
+                    items = paged.items
+                    from = paged.nextStart
+                    end = paged.endReached
+                } while (!end && items.size == before)
+                nextEpisodeStart = from
+                updateData { it.copy(episodes = Loadable.Ready(items), moreEpisodes = !end) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -107,6 +107,26 @@ class DetailsModelTest {
     }
 
     @Test
+    fun episodePageOfOnlyRepeatsFetchesTheNextOne() = runTest {
+        val all = (1..300).map { episode("e$it", number = it) }
+        val starts = mutableListOf<Int>()
+        val shifting = object : SeriesSource {
+            override suspend fun item(id: String) = series(id)
+            override suspend fun seasons(seriesId: String) = seasons.take(1)
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
+                starts += startIndex
+                return pageOf(all, if (startIndex == 100) 0 else startIndex, limit).copy(totalRecordCount = all.size)
+            }
+        }
+        val m = SeriesDetailsModel(shifting, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.loadMoreEpisodes()
+        runCurrent()
+        assertEquals(listOf(0, 100, 200), starts)
+        assertEquals(200, ((m.state.value as Loadable.Ready).value.episodes as Loadable.Ready).value.size)
+    }
+
+    @Test
     fun selectSeasonReloadsEpisodes() = runTest {
         val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
         runCurrent()

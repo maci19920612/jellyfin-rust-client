@@ -113,6 +113,22 @@ class LibraryModelTest {
     }
 
     @Test
+    fun pageOfOnlyRepeatsFetchesTheNextOne() = runTest {
+        val many = (0 until 200).map { movie("m$it") }
+        val m = model { _, _, start, limit ->
+            starts += start
+            val from = if (start == 50) 0 else start // page 2 repeats page 1 exactly
+            ItemsResult(many.drop(from).take(limit), many.size, start)
+        }
+        runCurrent()
+        m.loadMoreIfNeeded(49)
+        runCurrent()
+        assertEquals(listOf(0, 50, 100), starts)
+        assertEquals(100, m.state.value.items.size)
+        assertEquals(false, m.state.value.loadingMore)
+    }
+
+    @Test
     fun errorKeepsItemsAndRetries() = runTest {
         var fail = false
         val m = model { l, c, start, limit -> if (fail) throw ApiException.Network(IOException("x")) else fake.page(l, c, start, limit) }
