@@ -21,6 +21,14 @@ object ApiUrls {
         if (tag != null) append("&tag=").append(tag.encodeURLParameter())
     }
 
+    /**
+     * [url] with the token in its `ApiKey` parameter, for a URL fetched by something that can't be
+     * trusted with an Authorization header: mpv sends its headers on every request, redirects to
+     * other hosts included, while a redirect target never gets the original URL's query.
+     */
+    fun withApiKey(url: String, token: String): String =
+        url + (if ('?' in url) "&" else "?") + "ApiKey=" + token.encodeURLParameter()
+
     fun stream(base: String, itemId: String, mediaSourceId: String?): String = buildString {
         append(base).append("/Videos/").append(itemId.encodeURLPathPart()).append("/stream?static=true")
         if (mediaSourceId != null) append("&mediaSourceId=").append(mediaSourceId.encodeURLParameter())

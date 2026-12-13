@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 class PlayerModelTest {
     private val fake = FakeVideoPlayer()
     private val resolved = ResolvedPlayback(
-        movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v", emptyMap()), emptyList(), 5_000, "ms1",
+        movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v"), emptyList(), 5_000, "ms1",
     )
 
     private val reporter = FakeReporter()

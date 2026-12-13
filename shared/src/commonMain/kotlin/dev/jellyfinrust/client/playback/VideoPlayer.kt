@@ -2,18 +2,17 @@ package dev.jellyfinrust.client.playback
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** What to play: a downloaded file, or the server's stream with the headers it needs. */
+/**
+ * What to play: a downloaded file, or the server's stream. A stream's URL carries the token
+ * itself ([dev.jellyfinrust.client.api.ApiUrls.withApiKey]), so players are given no headers.
+ */
 sealed interface PlaybackSource {
     data class Local(val path: String) : PlaybackSource
-    data class Remote(val url: String, val headers: Map<String, String>) : PlaybackSource
+    data class Remote(val url: String) : PlaybackSource
 }
 
-/**
- * A subtitle file next to the video (a server URL or a local path). [content] is the file itself,
- * already downloaded, when the player must not fetch [uri]: it would have to send the token to the
- * video's redirect target too (see [SameOriginRedirects]).
- */
-data class ExternalSubtitle(val uri: String, val title: String?, val language: String?, val content: ByteArray? = null)
+/** A subtitle file next to the video (a server URL with the token, or a local path). */
+data class ExternalSubtitle(val uri: String, val title: String?, val language: String?)
 
 enum class PlayerStatus { Idle, Loading, Playing, Paused, Buffering, Ended, Error }
 

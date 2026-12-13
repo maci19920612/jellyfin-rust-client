@@ -86,46 +86,55 @@ class MpvPlayerTest {
     }
 
     @Test
-    fun addsASubtitleGivenAsItsContent() = runBlocking<Unit> {
-        val p = newPlayer()
-        p.setPaused(true)
-        // Not valid UTF-8, which a text URL couldn't carry; hex:// takes any bytes.
-        val content = "1\n00:00:00,000 --> 00:00:02,000\nCaf\u00e9\n".toByteArray(Charsets.ISO_8859_1)
-        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), listOf(ExternalSubtitle("http://h/sub.srt", "French", "fre", content)), 0)
-        val track = p.awaitState { it.subtitleTracks.isNotEmpty() }.subtitleTracks.single()
-        assertEquals("French", track.title)
-        assertTrue(track.external)
-    }
-
-    @Test
-    fun sendsTheHeaderForRemoteSources() = runBlocking<Unit> {
+    fun theTokenStaysOnTheServerWhenMpvFollowsARedirect() = runBlocking<Unit> {
         val clip = Files.readAllBytes(File(MpvTestSupport.clipPath).toPath())
-        val auth = """MediaBrowser Client="Jellyfin Rust", Device="Mac", Token="secret""""
-        val seen = mutableListOf<String?>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/Videos/1/stream") { exchange ->
-                val header = exchange.requestHeaders.getFirst("Authorization")
-                synchronized(seen) { seen += header }
-                if (header != auth) {
-                    exchange.sendResponseHeaders(401, -1)
-                } else {
+        val requests = mutableListOf<String>() // "server|cdn <uri> <headers>"
+        var cdnPort = 0
+        fun HttpServer.record(name: String) = createContext("/") { exchange ->
+            synchronized(requests) { requests += "$name ${exchange.requestURI} ${exchange.requestHeaders.entries}" }
+            val authed = exchange.requestURI.rawQuery.orEmpty().split('&').contains("ApiKey=secret")
+            val path = exchange.requestURI.path
+            when {
+                name == "cdn" && path == "/cdn/1.mp4" -> {
                     exchange.responseHeaders.add("Content-Type", "video/mp4")
                     exchange.sendResponseHeaders(200, clip.size.toLong())
                     exchange.responseBody.use { it.write(clip) }
                 }
-                exchange.close()
+                name == "server" && !authed -> exchange.sendResponseHeaders(401, -1)
+                name == "server" && path == "/Videos/1/stream" -> {
+                    exchange.responseHeaders.add("Location", "http://127.0.0.1:${cdnPort}/cdn/1.mp4")
+                    exchange.sendResponseHeaders(302, -1)
+                }
+                name == "server" && path == "/Videos/1/1/Subtitles/3/Stream.srt" -> {
+                    val srt = "1\n00:00:00,000 --> 00:00:02,000\nHello\n".toByteArray()
+                    exchange.sendResponseHeaders(200, srt.size.toLong())
+                    exchange.responseBody.use { it.write(srt) }
+                }
+                else -> exchange.sendResponseHeaders(404, -1)
             }
-            start()
+            exchange.close()
         }
+        val cdn = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { record("cdn"); start() }
+        cdnPort = cdn.address.port
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { record("server"); start() }
         try {
             val p = newPlayer()
-            val url = "http://127.0.0.1:${server.address.port}/Videos/1/stream?static=true"
-            p.open(PlaybackSource.Remote(url, mapOf("Authorization" to auth)), emptyList(), 0)
-            val loaded = p.awaitState { it.durationMs > 0 || it.status == PlayerStatus.Error }
-            assertEquals(null, loaded.error, "requests sent: $seen")
-            assertTrue(synchronized(seen) { seen.isNotEmpty() && seen.all { it == auth } }, "headers: $seen")
+            p.setPaused(true)
+            val base = "http://127.0.0.1:${server.address.port}"
+            p.open(
+                PlaybackSource.Remote("$base/Videos/1/stream?static=true&ApiKey=secret"),
+                listOf(ExternalSubtitle("$base/Videos/1/1/Subtitles/3/Stream.srt?ApiKey=secret", "English", "eng")),
+                0,
+            )
+            val loaded = p.awaitState { (it.durationMs > 0 && it.subtitleTracks.isNotEmpty()) || it.status == PlayerStatus.Error }
+            val seen = synchronized(requests) { requests.toList() }
+            assertEquals(null, loaded.error, "requests: $seen")
+            assertTrue(seen.any { it.startsWith("cdn /cdn/1.mp4") }, "requests: $seen")
+            assertTrue(seen.none { it.contains("Authorization", ignoreCase = true) }, "requests: $seen")
+            assertTrue(seen.filter { it.startsWith("cdn ") }.none { "secret" in it }, "requests: $seen")
         } finally {
             server.stop(0)
+            cdn.stop(0)
         }
     }
 

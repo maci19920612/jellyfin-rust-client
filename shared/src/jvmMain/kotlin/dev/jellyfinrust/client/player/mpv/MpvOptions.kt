@@ -1,6 +1,5 @@
 package dev.jellyfinrust.client.player.mpv
 
-import dev.jellyfinrust.client.playback.PlaybackSource
 import kotlin.math.abs
 
 /**
@@ -25,16 +24,17 @@ fun mpvOptions(): List<Pair<String, String>> = listOf(
 /**
  * Properties set right before `loadfile`, instead of `loadfile`'s per-file options argument, whose
  * position differs between the bundled mpv versions (0.36 on macOS, 0.38 and later elsewhere).
- * Header values are joined into mpv's string list with their commas escaped.
+ * No `http-header-fields`: mpv would send them on every request, to redirect targets too, so the
+ * token travels in the URL instead.
  */
-fun fileOptions(source: PlaybackSource, startMs: Long): List<Pair<String, String>> {
-    val headers = (source as? PlaybackSource.Remote)?.headers.orEmpty()
-        .map { (name, value) -> "$name: $value".replace(",", "\\,") }
-    return listOf(
-        "start" to if (startMs > 0) mpvSeconds(startMs) else "none",
-        "http-header-fields" to headers.joinToString(","),
-    )
-}
+fun fileOptions(startMs: Long): List<Pair<String, String>> = listOf(
+    "start" to if (startMs > 0) mpvSeconds(startMs) else "none",
+)
+
+/** [text] with the value of every `ApiKey` or `api_key` URL parameter hidden, for logs. */
+fun withoutTokens(text: String): String = TOKEN_PARAMETER.replace(text) { "${it.groupValues[1]}<hidden>" }
+
+private val TOKEN_PARAMETER = Regex("""(?i)\b(api_?key=)[^&\s"')]+""")
 
 /** Milliseconds as mpv's seconds argument, always with a `.` whatever the JVM's locale. */
 fun mpvSeconds(ms: Long): String {

@@ -1,25 +1,16 @@
 package dev.jellyfinrust.client.playback
 
-import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.UserItemDataDto
-import dev.jellyfinrust.client.api.authorizationHeader
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.testSession
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
-import kotlin.test.assertContentEquals
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class PlaybackSourceResolverTest {
-    private val clientInfo = ClientInfo("Mac", "dev1")
     private val item = movie("m1", positionTicks = 7_510_000_000).copy(
         mediaSources = listOf(
             MediaSourceInfo(
@@ -34,55 +25,24 @@ class PlaybackSourceResolverTest {
             ),
         ),
     )
-    /** A server whose stream doesn't redirect. */
-    private val noRedirects = SameOriginRedirects(MockEngine { respond(ByteArray(1), HttpStatusCode.PartialContent) })
-    private val resolver = PlaybackSourceResolver(ItemSource { item }, { testSession }, clientInfo, noRedirects)
+    private val resolver = PlaybackSourceResolver(ItemSource { item }, { testSession })
 
     @Test
-    fun remoteUrlAndHeader() = runTest {
+    fun theStreamCarriesTheTokenAsApiKeyAndNoHeader() = runTest {
         val resolved = resolver.resolve("m1")
-        assertEquals(
-            PlaybackSource.Remote(
-                "http://h/Videos/m1/stream?static=true&mediaSourceId=ms1",
-                mapOf("Authorization" to authorizationHeader(clientInfo, "tok")),
-            ),
-            resolved.source,
-        )
+        // mpv sends its headers with every request, redirects to other hosts included; a redirect
+        // target never gets the original URL's query.
+        assertEquals(PlaybackSource.Remote("http://h/Videos/m1/stream?static=true&mediaSourceId=ms1&ApiKey=tok"), resolved.source)
         assertEquals("ms1", resolved.mediaSourceId)
         assertEquals(item, resolved.item)
-    }
-
-    @Test
-    fun aStreamRedirectedElsewhereGetsNoTokenAndItsSubtitlesComeFromTheApp() = runTest {
-        val auth = authorizationHeader(clientInfo, "tok")
-        val cdnRequests = mutableListOf<String>()
-        val server = MockEngine { request ->
-            val url = request.url.toString()
-            when {
-                request.url.host == "cdn.example" -> { cdnRequests += url; respond("", HttpStatusCode.Forbidden) }
-                url == "http://h/Videos/m1/stream?static=true&mediaSourceId=ms1" ->
-                    respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://cdn.example/m1.mkv?sig=1"))
-                request.headers[HttpHeaders.Authorization] != auth -> respond("", HttpStatusCode.Unauthorized)
-                url.endsWith("/Subtitles/3/Stream.srt") -> respond("srt bytes".encodeToByteArray(), HttpStatusCode.OK)
-                else -> respond("", HttpStatusCode.NotFound) // the .ass subtitle is gone
-            }
-        }
-        val resolved = PlaybackSourceResolver(ItemSource { item }, { testSession }, clientInfo, SameOriginRedirects(server)).resolve("m1")
-        assertEquals(PlaybackSource.Remote("https://cdn.example/m1.mkv?sig=1", emptyMap()), resolved.source)
-        // The player can't fetch them without the token, so the app hands it the file itself.
-        val subtitle = resolved.subtitles.single()
-        assertEquals("ENG (srt)", subtitle.title)
-        assertEquals("eng", subtitle.language)
-        assertContentEquals("srt bytes".encodeToByteArray(), subtitle.content)
-        assertEquals(emptyList(), cdnRequests)
     }
 
     @Test
     fun externalSubtitlesMapToUrls() = runTest {
         assertEquals(
             listOf(
-                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/3/Stream.srt", "ENG (srt)", "eng"),
-                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/4/Stream.ass", "Français", "fre"),
+                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/3/Stream.srt?ApiKey=tok", "ENG (srt)", "eng"),
+                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/4/Stream.ass?ApiKey=tok", "Français", "fre"),
             ),
             resolver.resolve("m1").subtitles,
         )
@@ -96,15 +56,15 @@ class PlaybackSourceResolverTest {
     @Test
     fun aPlayedItemWithAPositionResumesFromIt() = runTest {
         val played = item.copy(userData = UserItemDataDto(playbackPositionTicks = 7_510_000_000, played = true))
-        val r = PlaybackSourceResolver(ItemSource { played }, { testSession }, clientInfo, noRedirects)
+        val r = PlaybackSourceResolver(ItemSource { played }, { testSession })
         assertEquals(751_000, r.resolve("m1").startPositionMs)
     }
 
     @Test
     fun itemWithoutMediaSourcesStillStreams() = runTest {
-        val r = PlaybackSourceResolver(ItemSource { movie("m2") }, { testSession }, clientInfo, noRedirects)
+        val r = PlaybackSourceResolver(ItemSource { movie("m2") }, { testSession })
         val resolved = r.resolve("m2")
-        assertEquals("http://h/Videos/m2/stream?static=true", (resolved.source as PlaybackSource.Remote).url)
+        assertEquals("http://h/Videos/m2/stream?static=true&ApiKey=tok", (resolved.source as PlaybackSource.Remote).url)
         assertEquals(emptyList(), resolved.subtitles)
         assertEquals(null, resolved.mediaSourceId)
     }

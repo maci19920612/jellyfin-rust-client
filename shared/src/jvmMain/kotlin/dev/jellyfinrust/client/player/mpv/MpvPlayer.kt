@@ -67,7 +67,7 @@ class MpvPlayer(
         update { reducer.onOpen(it, startPositionMs) }
         submit {
             pendingSubtitles = subtitles
-            for ((name, value) in fileOptions(source, startPositionMs)) setProperty(name, value)
+            for ((name, value) in fileOptions(startPositionMs)) setProperty(name, value)
             command(
                 "loadfile",
                 when (source) {
@@ -188,9 +188,7 @@ class MpvPlayer(
         val subtitles = pendingSubtitles
         pendingSubtitles = emptyList()
         for (s in subtitles) {
-            // mpv reads a hex:// URL's bytes from the URL itself, so a downloaded file goes over as it is.
-            val target = s.content?.let { "hex://" + it.toHexString() } ?: s.uri
-            val args = arrayOf<String?>("sub-add", target, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
+            val args = arrayOf<String?>("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
             val result = api.mpv_command_async(handle, SUB_ADD_REPLY, args)
             if (result < 0) log("sub-add failed: ${api.mpv_error_string(result)}")
         }
@@ -237,7 +235,7 @@ class MpvPlayer(
     }
 
     private fun log(message: String) {
-        System.err.println("mpv: $message")
+        System.err.println("mpv: ${withoutTokens(message)}") // mpv's messages may quote a URL with its ApiKey
     }
 
     private companion object {

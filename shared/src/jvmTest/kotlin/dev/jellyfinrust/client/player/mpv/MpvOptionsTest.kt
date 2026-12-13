@@ -1,6 +1,5 @@
 package dev.jellyfinrust.client.player.mpv
 
-import dev.jellyfinrust.client.playback.PlaybackSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -26,38 +25,25 @@ class MpvOptionsTest {
     }
 
     @Test
-    fun remoteFileOptionsCarryTheHeaderWithEscapedCommas() {
-        val source = PlaybackSource.Remote(
-            "http://h/Videos/1/stream?static=true",
-            mapOf("Authorization" to """MediaBrowser Client="Jellyfin Rust", Device="Mac", Token="t""""),
-        )
-        assertEquals(
-            listOf(
-                "start" to "12.500",
-                "http-header-fields" to """Authorization: MediaBrowser Client="Jellyfin Rust"\, Device="Mac"\, Token="t"""",
-            ),
-            fileOptions(source, startMs = 12_500),
-        )
+    fun mpvIsGivenNoHeaders() {
+        // The token travels in the URL's ApiKey; a header would go to every redirect target too.
+        assertEquals(listOf("start" to "12.500"), fileOptions(startMs = 12_500))
+        assertEquals(listOf("start" to "none"), fileOptions(startMs = 0))
     }
 
     @Test
-    fun severalHeadersAreSeparateListItems() {
-        val source = PlaybackSource.Remote("http://h/x", linkedMapOf("A" to "1", "B" to "2,3"))
-        assertEquals("A: 1,B: 2\\,3", fileOptions(source, 0).toMap()["http-header-fields"])
-    }
-
-    @Test
-    fun localFilesClearHeadersAndStartAtTheBeginning() {
+    fun logsNeverShowTheToken() {
         assertEquals(
-            listOf("start" to "none", "http-header-fields" to ""),
-            fileOptions(PlaybackSource.Local("/data/downloads/1/media.mkv"), startMs = 0),
+            "Opening failed: http://h/Videos/1/stream?static=true&ApiKey=<hidden>&x=1 (api_key=<hidden>)",
+            withoutTokens("Opening failed: http://h/Videos/1/stream?static=true&ApiKey=s3cr%2Ft&x=1 (api_key=abc)"),
         )
+        assertEquals("http://h/Subtitles/3/Stream.srt?apikey=<hidden>", withoutTokens("http://h/Subtitles/3/Stream.srt?apikey=tok"))
     }
 
     @Test
     fun startIsInSecondsWithAPoint() {
-        assertEquals("3723.004", fileOptions(PlaybackSource.Local("/x"), 3_723_004).toMap()["start"])
-        assertEquals("0.001", fileOptions(PlaybackSource.Local("/x"), 1).toMap()["start"])
+        assertEquals("3723.004", fileOptions(3_723_004).toMap()["start"])
+        assertEquals("0.001", fileOptions(1).toMap()["start"])
     }
 
     @Test

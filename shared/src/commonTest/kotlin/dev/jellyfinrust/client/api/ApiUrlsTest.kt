@@ -23,6 +23,12 @@ class ApiUrlsTest {
     }
 
     @Test
+    fun theTokenGoesInTheApiKeyParameter() {
+        assertEquals("http://s:8096/Videos/i1/stream?static=true&ApiKey=t%2Fk%3D", ApiUrls.withApiKey("http://s:8096/Videos/i1/stream?static=true", "t/k="))
+        assertEquals("http://s:8096/Videos/i1/i1/Subtitles/3/Stream.srt?ApiKey=tok", ApiUrls.withApiKey("http://s:8096/Videos/i1/i1/Subtitles/3/Stream.srt", "tok"))
+    }
+
+    @Test
     fun streamWithAndWithoutSource() {
         assertEquals("http://s:8096/Videos/i1/stream?static=true&mediaSourceId=m1", ApiUrls.stream(base, "i1", "m1"))
         assertEquals("http://s:8096/Videos/i1/stream?static=true", ApiUrls.stream(base, "i1", null))
