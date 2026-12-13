@@ -78,7 +78,8 @@ class ConnectivityTest {
 
     @Test
     fun guardReProbesWhenAProxySaysTheServerIsDown() = runTest {
-        for (status in listOf(502, 503, 504)) {
+        // nginx (502-504) and Cloudflare (520-524, 530) answer for an origin that is down.
+        for (status in listOf(502, 503, 504, 520, 521, 522, 523, 524, 530)) {
             var calls = 0
             var up = true
             val c = Connectivity(backgroundScope, probe = { calls++; up })
@@ -93,12 +94,24 @@ class ConnectivityTest {
     }
 
     @Test
-    fun guardDoesNotProbeOnOrdinaryHttpErrors() = runTest {
+    fun aServerErrorFromAHealthyServerStaysOnline() = runTest {
         var calls = 0
         val c = Connectivity(backgroundScope, probe = { calls++; true })
         c.start()
         runCurrent()
-        for (status in listOf(400, 404, 500)) {
+        assertFailsWith<ApiException.Http> { c.guard { throw ApiException.Http(500) } }
+        runCurrent()
+        assertEquals(2, calls) // the probe decides, and the server answers it
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun guardDoesNotProbeOnClientErrors() = runTest {
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { calls++; true })
+        c.start()
+        runCurrent()
+        for (status in listOf(400, 403, 404, 409)) {
             assertFailsWith<ApiException.Http> { c.guard { throw ApiException.Http(status) } }
         }
         runCurrent()

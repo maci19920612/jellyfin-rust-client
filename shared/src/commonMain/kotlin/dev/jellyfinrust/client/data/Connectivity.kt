@@ -60,8 +60,9 @@ class Connectivity(
     }
 
     /**
-     * Runs a server call, and re-probes when it fails because the server can't be reached: a
-     * network error, or a proxy in front of it answering that it is down (502, 503, 504).
+     * Runs a server call, and re-probes when it fails because the server may be down: a network
+     * error, or any 5xx (a proxy such as nginx or Cloudflare answers 502-504, 520-524 or 530 for
+     * an origin that is down). The probe decides: a healthy server answering 500 stays Online.
      */
     suspend fun <T> guard(block: suspend () -> T): T = try {
         block().also { reportSuccess() }
@@ -69,11 +70,7 @@ class Connectivity(
         reportFailure()
         throw e
     } catch (e: ApiException.Http) {
-        if (e.status in GATEWAY_FAILURES) reportFailure()
+        if (e.status >= 500) reportFailure()
         throw e
-    }
-
-    private companion object {
-        val GATEWAY_FAILURES = setOf(502, 503, 504)
     }
 }
