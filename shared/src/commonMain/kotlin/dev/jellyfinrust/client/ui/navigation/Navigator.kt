@@ -28,8 +28,24 @@ class Navigator(start: Route) {
     val entries: List<Entry> get() = stack
     val current: Entry get() = stack.last()
 
-    /** Whether there is a screen to go back to (the back button and the system Back gesture). */
+    /** Whether there is a screen to go back to (the in-app back button). */
     val canGoBack: Boolean get() = stack.size > 1
+
+    /**
+     * Whether the system Back (Android) stays in the app: anywhere above the root, and on a
+     * top-level screen other than Home, where Back returns Home as Android apps do.
+     */
+    val handlesSystemBack: Boolean get() = canGoBack || current.route !in setOf(Route.Home, Route.Login)
+
+    /** Pops, or from a top-level screen goes Home. Returns false when Back should leave the app. */
+    fun systemBack(): Boolean = when {
+        canGoBack -> pop()
+        handlesSystemBack -> {
+            resetTo(Route.Home)
+            true
+        }
+        else -> false
+    }
 
     fun push(route: Route) {
         stack.add(Entry(route, nextKey++))

@@ -74,7 +74,7 @@ fun App(graph: AppGraph) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val entry = navigator.current
             val route = entry.route
-            SystemBackHandler(enabled = navigator.canGoBack) { navigator.pop() }
+            SystemBackHandler(enabled = navigator.handlesSystemBack) { navigator.systemBack() }
             // Clear of the status and navigation bars and the keyboard on Android and iOS; nothing on desktop.
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 if (route != Route.Login && route !is Route.Player) {

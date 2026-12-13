@@ -36,6 +36,30 @@ class NavigatorTest {
     }
 
     @Test
+    fun systemBackFromATopLevelScreenGoesHome() {
+        val nav = Navigator(Route.Home)
+        nav.resetTo(Route.Library("l1", "Movies", "movies"))
+        assertTrue(nav.handlesSystemBack)
+        assertTrue(nav.systemBack())
+        assertEquals(Route.Home, nav.current.route)
+        assertFalse(nav.handlesSystemBack) // Back on Home leaves the app
+    }
+
+    @Test
+    fun systemBackPopsWhenThereIsSomethingToPop() {
+        val nav = Navigator(Route.Home)
+        nav.resetTo(Route.Downloads)
+        nav.push(Route.Movie("m1"))
+        assertTrue(nav.systemBack())
+        assertEquals(Route.Downloads, nav.current.route)
+    }
+
+    @Test
+    fun systemBackOnLoginLeavesTheApp() {
+        assertFalse(Navigator(Route.Login).handlesSystemBack)
+    }
+
+    @Test
     fun popOnRootReturnsFalse() {
         val nav = Navigator(Route.Home)
         assertFalse(nav.pop())
