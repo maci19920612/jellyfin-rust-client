@@ -35,7 +35,8 @@ sealed class TransferException(message: String, cause: Throwable? = null) : Exce
 
 /**
  * Streams one file to a `.part` file through a fixed buffer, never holding the body in memory.
- * An existing part file is resumed with `Range`; a server that ignores the range restarts it.
+ * An existing part file is resumed with `Range`; a server that ignores the range restarts it, and
+ * a part the server can't resume (a `416` for anything but the complete file) is fetched again whole.
  * kotlinx-io's [FileSystem] is sealed, so tests fake the disk through [openSink].
  */
 class DownloadTransfer(
@@ -56,6 +57,27 @@ class DownloadTransfer(
         onProgress: suspend (Long) -> Unit,
     ): Long {
         val existing = fs.metadataOrNull(part)?.takeIf { it.isRegularFile }?.size ?: 0L
+        return try {
+            attempt(url, headers, part, existing, expectedBytes, onProgress)
+        } catch (_: StartOver) {
+            // The part can't be resumed (larger than the file, or no way to tell it is complete): fetch it whole.
+            try {
+                fs.delete(part, mustExist = false)
+            } catch (e: IOException) {
+                throw TransferException.DiskWrite(e)
+            }
+            attempt(url, headers, part, 0L, expectedBytes, onProgress)
+        }
+    }
+
+    private suspend fun attempt(
+        url: String,
+        headers: Map<String, String>,
+        part: Path,
+        existing: Long,
+        expectedBytes: Long?,
+        onProgress: suspend (Long) -> Unit,
+    ): Long {
         try {
             return http.prepareGet(url) {
                 headers.forEach { (name, value) -> header(name, value) }
@@ -64,6 +86,8 @@ class DownloadTransfer(
                 if (existing > 0) header(HttpHeaders.Range, "bytes=$existing-")
             }.execute { response -> receive(response, part, existing, expectedBytes, onProgress) }
         } catch (e: TransferException) {
+            throw e
+        } catch (e: StartOver) {
             throw e
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // really cancelled (pause, sign-out): pass it on
@@ -89,7 +113,7 @@ class DownloadTransfer(
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
                 val total = expectedBytes ?: range?.total
                 if (existing > 0 && existing == total) return existing
-                throw TransferException.SizeMismatch(total ?: -1, existing)
+                throw StartOver()
             }
             else -> throw TransferException.Http(response.status.value)
         }
@@ -151,6 +175,9 @@ class DownloadTransfer(
         }
         return written
     }
+
+    /** A `416` for a part that isn't the complete file: [run] deletes it and asks for the whole file once. */
+    private class StartOver : Exception()
 
     private class ContentRange(val start: Long, val total: Long?)
 

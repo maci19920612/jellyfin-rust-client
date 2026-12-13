@@ -148,6 +148,25 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun partLargerThanTheFileStartsOver() = runTest {
+        prewrite(source + ByteArray(1_000)) // left from an earlier, longer version of the file
+
+        assertEquals(source.size.toLong(), run())
+
+        assertEquals(listOf<String?>("bytes=${source.size + 1_000}-", null), server.ranges)
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun partLargerThanTheFileStartsOverWithoutAnExpectedSize() = runTest {
+        prewrite(source + ByteArray(1_000))
+
+        assertEquals(source.size.toLong(), run(expected = null))
+
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
     fun notFound() = runTest {
         server.status = HttpStatusCode.NotFound
         assertFailsWith<TransferException.NotFound> { run() }
