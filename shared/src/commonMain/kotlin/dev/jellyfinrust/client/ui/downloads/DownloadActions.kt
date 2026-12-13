@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.downloads
 
 import dev.jellyfinrust.client.download.DownloadControls
+import dev.jellyfinrust.client.download.DownloadsNotDeleted
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -23,21 +24,20 @@ class DownloadActions(private val controls: DownloadControls, private val scope:
     fun pause(itemId: String) = run("Couldn't pause the download") { controls.pause(itemId) }
     fun resume(itemId: String) = run("Couldn't resume the download") { controls.resume(itemId) }
     fun delete(itemId: String) = run(DELETE) { controls.delete(itemId) }
-    /** Deletes each of [itemIds], going on past one that fails, and reports the failures once. */
+    /**
+     * Deletes each of [itemIds] as one batch, for the account signed in now (a sign-in meanwhile never
+     * deletes the next account's), going on past one that fails, and reports the failures once.
+     */
     fun deleteAll(itemIds: List<String>) {
         scope.launch {
-            val errors = itemIds.mapNotNull { id ->
-                try {
-                    controls.delete(id)
-                    null
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    e
-                }
-            }
-            if (errors.isNotEmpty()) {
-                failures.tryEmit("Couldn't delete ${errors.size} of ${itemIds.size} downloads: ${errors.first().message ?: errors.first()}")
+            try {
+                controls.deleteItems(itemIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DownloadsNotDeleted) {
+                failures.tryEmit(e.message ?: DELETE)
+            } catch (e: Exception) {
+                failures.tryEmit("$DELETE: ${e.message ?: e}")
             }
         }
     }

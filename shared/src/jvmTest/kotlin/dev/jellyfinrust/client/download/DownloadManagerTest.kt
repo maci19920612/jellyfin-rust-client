@@ -23,6 +23,7 @@ import dev.jellyfinrust.client.testing.inMemoryDb
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.series
 import dev.jellyfinrust.client.testing.testSession
+import dev.jellyfinrust.client.ui.downloads.DownloadActions
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -1040,6 +1041,52 @@ class DownloadManagerTest {
 
         assertEquals(listOf("e1", "e2", "e3"), listOf("e1", "e2", "e3").filter { h.dao.get("srv1", "u2", it) != null }, "bob's stay")
         assertTrue(listOf("e1", "e2", "e3").all { h.dao.get("srv1", "u1", it) == null }, "alice's are all gone")
+        assertFalse(exists(dirs.downloadDir(owner, "e3")))
+    }
+
+    @Test
+    fun anAccountChangeDuringABatchDeleteLeavesTheNewAccountsDownloadsAlone() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeason("s1", "season-1")
+        h.await("e2", DownloadState.Done)
+        val bob = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        for (id in listOf("e1", "e2")) {
+            h.dao.upsert(downloadRow(id, DownloadState.Done, kind = "Episode", seriesId = "s1", seasonId = "season-1").copy(userId = "u2"))
+        }
+        h.dao.afterDelete = { h.session.value = bob } // alice signs out and bob signs in partway through
+
+        // "Delete downloads" on a season, or a show's delete on the Downloads screen.
+        DownloadActions(h.manager, backgroundScope).deleteAll(listOf("e1", "e2"))
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertNotNull(h.dao.get("srv1", "u2", "e1"), "bob's stay")
+        assertNotNull(h.dao.get("srv1", "u2", "e2"), "bob's stay")
+        assertNull(h.dao.get("srv1", "u1", "e1"))
+        assertNull(h.dao.get("srv1", "u1", "e2"), "alice's are all gone")
+        assertFalse(exists(dirs.downloadDir(owner, "e2")))
+    }
+
+    @Test
+    fun deleteItemsKeepsGoingPastOneItCantRemoveAndCountsTheFailures() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+        val stuck = java.io.File(dirs.downloadDir(owner, "e1").toString())
+
+        stuck.setWritable(false)
+        val failure = try {
+            runCatching { h.manager.deleteItems(listOf("e1", "e2", "e3")) }.exceptionOrNull()
+        } finally {
+            stuck.setWritable(true)
+        }
+
+        val notDeleted = assertIs<DownloadsNotDeleted>(failure)
+        assertEquals(1, notDeleted.failed)
+        assertEquals(3, notDeleted.total)
+        assertEquals(listOf("e1"), h.manager.downloads().first().map { it.itemId }, "the others are gone")
         assertFalse(exists(dirs.downloadDir(owner, "e3")))
     }
 

@@ -63,7 +63,7 @@ class DownloadSlotsUiTest {
         setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> setOf("e1", "e2") } } }
         waitUntil { onAllNodes(androidx.compose.ui.test.hasTestTag("download.season.delete")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("download.season.delete").performClick()
-        assertEquals(listOf("delete e1", "delete e2"), controls.calls)
+        assertEquals(listOf("deleteItems e1 e2"), controls.calls)
     }
 
     @Test
@@ -86,7 +86,7 @@ class DownloadSlotsUiTest {
 
         waitUntil { onAllNodes(androidx.compose.ui.test.hasTestTag("download.season.delete")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("download.season.delete").performClick()
-        assertEquals(listOf("delete e1", "delete e2", "delete sp1"), controls.calls)
+        assertEquals(listOf("deleteItems e1 e2 sp1"), controls.calls)
     }
 
     @Test

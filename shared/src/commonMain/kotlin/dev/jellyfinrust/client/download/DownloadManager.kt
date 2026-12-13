@@ -76,8 +76,18 @@ interface DownloadControls {
     suspend fun pause(itemId: String)
     suspend fun resume(itemId: String)
     suspend fun delete(itemId: String)
+
+    /**
+     * Deletes each of [itemIds] for the account signed in when it is called, even if another signs in
+     * meanwhile, going on past one that fails; then throws [DownloadsNotDeleted] if any did.
+     */
+    suspend fun deleteItems(itemIds: List<String>)
     suspend fun deleteSeries(seriesId: String)
 }
+
+/** [DownloadControls.deleteItems] couldn't delete [failed] of its [total] downloads; [cause] is the first failure. */
+class DownloadsNotDeleted(val failed: Int, val total: Int, cause: Exception) :
+    Exception("Couldn't delete $failed of $total downloads: ${cause.message ?: cause}", cause)
 
 /**
  * The download queue. One worker takes the current user's queued rows in order, one at a time,
@@ -384,6 +394,21 @@ class DownloadManager(
      */
     override suspend fun delete(itemId: String): Unit = withContext(ioContext) {
         deleteItem(currentOwner() ?: return@withContext, itemId)
+    }
+
+    override suspend fun deleteItems(itemIds: List<String>): Unit = withContext(ioContext) {
+        val o = currentOwner() ?: return@withContext
+        val failures = mutableListOf<Exception>()
+        for (id in itemIds) {
+            try {
+                deleteItem(o, id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += e
+            }
+        }
+        if (failures.isNotEmpty()) throw DownloadsNotDeleted(failures.size, itemIds.size, failures.first())
     }
 
     /** [delete] for [o], whoever is signed in by now. */
