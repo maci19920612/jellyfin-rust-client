@@ -15,7 +15,7 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
         reporter = PlaybackReporter(
             graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,
             clock = { Clock.System.now().toEpochMilliseconds() },
-            scope = graph.pendingScope, // so quitting right after closing the player still sends the stop report
+            queue = graph.playbackReports, // pending work, so quitting right after closing the player still sends the stop report
         ),
         window = graph.platform.windowController,
     )

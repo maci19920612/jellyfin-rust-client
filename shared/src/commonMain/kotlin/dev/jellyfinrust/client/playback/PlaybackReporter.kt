@@ -10,9 +10,6 @@ import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.db.PlaybackPositionDao
 import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -25,7 +22,7 @@ interface PlaybackReporting {
 
 /**
  * Reports playback to the server (start, progress, stop) while online, and, for downloaded items,
- * stores the position locally so it survives being offline. Reports run in order in [scope], which
+ * stores the position locally so it survives being offline. Reports run in order on [queue], which
  * outlives the player screen, so the stop report isn't cut off when the screen closes. Server
  * failures are swallowed: a missed report must never stop playback.
  */
@@ -35,7 +32,7 @@ class PlaybackReporter(
     private val connectivity: Connectivity,
     private val session: () -> Session?,
     private val clock: () -> Long,
-    private val scope: CoroutineScope,
+    private val queue: ReportQueue,
 ) : PlaybackReporting {
     private class Playback(
         val itemId: String,
@@ -48,7 +45,6 @@ class PlaybackReporter(
     )
 
     private var current: Playback? = null
-    private var tail: Job? = null
 
     @OptIn(ExperimentalUuidApi::class)
     override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean) {
@@ -79,18 +75,9 @@ class PlaybackReporter(
     }
 
     /** Waits until every report so far has been handled. */
-    suspend fun flush() {
-        tail?.join()
-    }
+    suspend fun flush() = queue.flush()
 
-    /** Keeps reports in the order they were made: each waits for the one before. */
-    private fun enqueue(work: suspend () -> Unit) {
-        val previous = tail
-        tail = scope.launch {
-            previous?.join()
-            work()
-        }
-    }
+    private fun enqueue(work: suspend () -> Unit) = queue.enqueue(work)
 
     /** True when the server took the report. Any failure is swallowed: it must not stop playback or the local copy. */
     private suspend fun send(call: suspend () -> Unit): Boolean {

@@ -16,6 +16,7 @@ import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
 import dev.jellyfinrust.client.platform.PlatformServices
+import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.ui.images.imageHttpClient
 import dev.jellyfinrust.client.ui.navigation.Navigator
 import dev.jellyfinrust.client.ui.navigation.Route
@@ -98,6 +99,9 @@ class AppGraph private constructor(
 
     /** For work that must not be cut off at exit (a sign-out, a playback stop report); [finishPendingWork] waits for it. */
     val pendingScope = CoroutineScope(scope.coroutineContext + pendingWork)
+
+    /** Every player's reports, in order, as pending work. */
+    val playbackReports = ReportQueue(pendingScope)
 
     /** Signs out at once and tells the server in the background; see [finishPendingWork]. */
     fun signOut() {

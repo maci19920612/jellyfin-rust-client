@@ -14,6 +14,7 @@ import dev.jellyfinrust.client.testing.testSession
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -40,7 +41,7 @@ class PlaybackReporterTest {
 
     private var credentialsFail = false
 
-    private fun TestScope.reporter(online: Boolean = true): PlaybackReporter {
+    private fun TestScope.reporter(online: Boolean = true, queue: ReportQueue = ReportQueue(backgroundScope)): PlaybackReporter {
         val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) {
             check(!credentialsFail) { "unexpected failure" }
             testSession.credentials()
@@ -48,7 +49,7 @@ class PlaybackReporterTest {
         val connectivity = Connectivity(backgroundScope, probe = { online })
         connectivity.start()
         runCurrent()
-        return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, backgroundScope)
+        return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, queue)
     }
 
     private fun reports(path: String): List<PlaybackReport> = server.requests
@@ -80,6 +81,28 @@ class PlaybackReporterTest {
         val sessionIds = (listOf(start, stop) + progress).map { it.playSessionId }.toSet()
         assertEquals(1, sessionIds.size)
         assertTrue(!sessionIds.single().isNullOrEmpty())
+    }
+
+    @Test
+    fun reportsFromOnePlayerAndTheNextStayInOrder() = runTest {
+        val completed = mutableListOf<String>()
+        val stopMayFinish = CompletableDeferred<Unit>()
+        server.on("/Sessions/Playing") { synchronized(completed) { completed += "start" }; respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") {
+            stopMayFinish.await() // a slow network
+            synchronized(completed) { completed += "stop" }
+            respond("", HttpStatusCode.NoContent)
+        }
+        val queue = ReportQueue(backgroundScope)
+        val first = reporter(queue = queue)
+        first.begin(item, "ms1", storeLocally = false)
+        first.end(30_000, 600_000, ended = false)
+        val second = reporter(queue = queue) // the user pressed Play again at once
+        second.begin(movie("m2"), "ms2", storeLocally = false)
+        runCurrent()
+        stopMayFinish.complete(Unit)
+        second.flush()
+        assertEquals(listOf("start", "stop", "start"), completed)
     }
 
     @Test
