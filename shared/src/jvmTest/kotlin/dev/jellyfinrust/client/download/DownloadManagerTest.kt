@@ -125,6 +125,9 @@ class DownloadManagerTest {
         val rejected = mutableListOf<String>()
         /** Whether the server as a whole is unreachable (not just one stream failing). */
         val serverDown = MutableStateFlow(false)
+
+        /** What the manager's waitForServer does; by default it follows [serverDown]. */
+        var serverWait: suspend () -> Boolean = { if (!serverDown.value) false else { serverDown.first { !it }; true } }
         val manager = DownloadManager(
             scope = test.backgroundScope,
             dao = dao,
@@ -140,7 +143,7 @@ class DownloadManagerTest {
             clock = { test.testScheduler.currentTime },
             // Like SessionRepository: a rejected token signs out.
             onUnauthorized = { token -> rejected += token; session.value = null },
-            waitForServer = { if (!serverDown.value) false else { serverDown.first { !it }; true } },
+            waitForServer = { serverWait() },
             ioContext = dispatcher,
         )
 
@@ -592,6 +595,23 @@ class DownloadManagerTest {
         h.serverDown.value = false
         h.await("m2", DownloadState.Done)
         assertEquals(DownloadState.Done, h.row("m1")!!.state)
+    }
+
+    @Test
+    fun signingOutWhileTheServerIsUnreachableKeepsTheRowQueued() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.server.on("/Videos/m1/stream") { throw IOException("network is down") }
+        // The user signs out during the retries: the server check finds no session and says don't wait.
+        h.serverWait = { h.session.value = null; false }
+
+        h.manager.requestItem("m1")
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        val row = h.row("m1")!!
+        assertEquals(DownloadState.Queued, row.state, "back in its owner's queue, not failed")
+        assertNull(row.error)
     }
 
     @Test

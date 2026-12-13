@@ -532,6 +532,14 @@ class DownloadManager(
     private fun runningJob(o: Owner, itemId: String): Job? = running?.takeIf { it.owner == o && it.itemId == itemId }?.job
 
     private suspend fun download(s: Session, o: Owner, itemId: String) {
+        try {
+            downloadWithRetries(s, o, itemId)
+        } catch (_: SessionChanged) {
+            // finish() put the row back in its owner's queue
+        }
+    }
+
+    private suspend fun downloadWithRetries(s: Session, o: Owner, itemId: String) {
         var attempt = 0
         while (true) {
             var progressed = false
@@ -543,7 +551,7 @@ class DownloadManager(
             } catch (e: Exception) {
                 if (e is ApiException.Unauthorized || e is TransferException.Unauthorized) {
                     // Keep the row for after the next sign-in, sign out, and wait for that so the queue doesn't spin on 401s.
-                    finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
+                    finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
                     if (e is TransferException.Unauthorized) onUnauthorized(s.token)
                     session.first { it != s }
                     return
@@ -555,16 +563,16 @@ class DownloadManager(
                 }
                 if (isRetryable(e)) {
                     // The whole server may be gone: hold the queue until it is back, instead of failing every item in turn.
-                    finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, WAITING_FOR_SERVER) }
+                    finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, WAITING_FOR_SERVER) }
                     if (waitForServer()) {
-                        finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Downloading, null) }
+                        finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Downloading, null) }
                         attempt = 0
                         continue
                     }
                 }
                 if (e is TransferException.SizeMismatch) deletePart(o, itemId)
                 println("Download of $itemId failed: $e")
-                finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, messageFor(e)) }
+                finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, messageFor(e)) }
                 return
             }
         }
@@ -578,7 +586,7 @@ class DownloadManager(
         val stored = stored(item, source.id, source.mediaStreams)
         val part = dirs.partFile(o, itemId, container)
         var resumeSize: Long? = null
-        finish(o, itemId) {
+        finish(s, itemId) {
             val row = dao.get(o.serverId, o.userId, itemId) ?: throw CancellationException("Deleted")
             // Another container is another file name: the old part is of a file that has changed.
             if (container != row.container) fs.delete(dirs.partFile(o, itemId, row.container), mustExist = false)
@@ -603,7 +611,7 @@ class DownloadManager(
             part,
             size,
             onTotal = { total ->
-                finish(o, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { dao.upsert(it.copy(expectedBytes = total)) } }
+                finish(s, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { dao.upsert(it.copy(expectedBytes = total)) } }
             },
         ) { bytes ->
             onBytes()
@@ -620,7 +628,7 @@ class DownloadManager(
         } catch (e: Exception) {
             println("Couldn't save the posters or subtitles of $itemId: ${e.message}") // the video still plays
         }
-        finish(o, itemId) {
+        finish(s, itemId) {
             // The media file appears only now, together with Done: a partial file is never playable.
             val media = dirs.mediaFile(o, itemId, container)
             try {
@@ -636,11 +644,21 @@ class DownloadManager(
 
     /**
      * Runs [block] under the lock unless the transfer was stopped meanwhile, so a pause, delete or
-     * sign-out is never overwritten by a late state change.
+     * sign-out is never overwritten by a late state change. If [s] is no longer the session (signed
+     * out, another user) the row goes back to its owner's queue instead, and [SessionChanged] ends
+     * the download, whatever it was about to record.
      */
-    private suspend fun finish(o: Owner, itemId: String, block: suspend () -> Unit) {
+    private suspend fun finish(s: Session, itemId: String, block: suspend () -> Unit) {
         mutex.withLock {
             currentCoroutineContext().ensureActive()
+            if (session.value != s) {
+                val o = s.owner()
+                val state = dao.get(o.serverId, o.userId, itemId)?.state
+                if (state == DownloadState.Downloading || state == DownloadState.Queued) {
+                    dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null)
+                }
+                throw SessionChanged()
+            }
             block()
         }
     }
@@ -684,6 +702,7 @@ class DownloadManager(
     }
 
     private class NotEnoughSpace : Exception("Not enough space")
+    private class SessionChanged : Exception("Signed out, or another user signed in")
     private class NoMediaSource : Exception("This item has no file to download")
     private class NothingToDownload : Exception("There is nothing to download here")
 
