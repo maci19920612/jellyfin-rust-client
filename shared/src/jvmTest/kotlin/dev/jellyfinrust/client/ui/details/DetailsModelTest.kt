@@ -28,7 +28,7 @@ class DetailsModelTest {
     private val source = object : SeriesSource {
         override suspend fun item(id: String) = series(id, "Test Show")
         override suspend fun seasons(seriesId: String) = seasons
-        override suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto> {
+        override suspend fun episodes(seriesId: String, seasonId: String?): List<BaseItemDto> {
             if (failEpisodes) throw ApiException.Network(IOException("x"))
             return if (seasonId == "season-1") listOf(episode("e1", number = 1), episode("e2", number = 2)) else listOf(episode("e3", season = 2))
         }
@@ -64,6 +64,21 @@ class DetailsModelTest {
         val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler), initialSeasonId = "gone")
         runCurrent()
         assertEquals("season-1", (m.state.value as Loadable.Ready).value.selectedSeasonId)
+    }
+
+    @Test
+    fun seriesWithoutSeasonsShowsAllItsEpisodes() = runTest {
+        val flat = object : SeriesSource {
+            override suspend fun item(id: String) = series(id, "Flat Show")
+            override suspend fun seasons(seriesId: String) = emptyList<BaseItemDto>()
+            override suspend fun episodes(seriesId: String, seasonId: String?) =
+                if (seasonId == null) listOf(episode("e1"), episode("e2", number = 2)) else emptyList()
+        }
+        val m = SeriesDetailsModel(flat, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        val data = (m.state.value as Loadable.Ready).value
+        assertEquals(null, data.selectedSeasonId)
+        assertEquals(listOf("e1", "e2"), (data.episodes as Loadable.Ready).value.map { it.id })
     }
 
     @Test

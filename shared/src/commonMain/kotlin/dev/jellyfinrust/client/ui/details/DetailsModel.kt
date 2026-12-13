@@ -79,7 +79,7 @@ class SeriesDetailsModel(
                 val seasons = source.seasons(seriesId)
                 val pick = seasons.firstOrNull { it.id == preferredSeasonId }?.id ?: seasons.firstOrNull()?.id
                 current.value = Loadable.Ready(SeriesData(series, seasons, pick, Loadable.Loading))
-                if (pick != null) selectSeason(pick) else setEpisodes(Loadable.Ready(emptyList()))
+                if (pick != null) selectSeason(pick) else loadEpisodes(seasonId = null) // episodes straight in the series
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -92,6 +92,19 @@ class SeriesDetailsModel(
         val ready = current.value as? Loadable.Ready ?: return
         preferredSeasonId = seasonId
         current.value = Loadable.Ready(ready.value.copy(selectedSeasonId = seasonId, episodes = Loadable.Loading))
+        loadEpisodes(seasonId)
+    }
+
+    /** Retries the episode list of what is shown: the selected season, or the whole series. */
+    fun retryEpisodes() {
+        val ready = current.value as? Loadable.Ready ?: return
+        ready.value.selectedSeasonId?.let(::selectSeason) ?: run {
+            current.value = Loadable.Ready(ready.value.copy(episodes = Loadable.Loading))
+            loadEpisodes(seasonId = null)
+        }
+    }
+
+    private fun loadEpisodes(seasonId: String?) {
         episodesJob?.cancel()
         episodesJob = scope.launch {
             setEpisodes(

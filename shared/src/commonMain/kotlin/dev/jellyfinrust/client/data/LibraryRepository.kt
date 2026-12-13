@@ -31,7 +31,8 @@ fun interface ItemSource {
 /** A series, its seasons and their episodes. */
 interface SeriesSource : ItemSource {
     suspend fun seasons(seriesId: String): List<BaseItemDto>
-    suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto>
+    /** The episodes of one season, or of the whole series when [seasonId] is null. */
+    suspend fun episodes(seriesId: String, seasonId: String?): List<BaseItemDto>
 }
 
 /**
@@ -73,7 +74,7 @@ class LibraryRepository(
 
     override suspend fun seasons(seriesId: String): List<BaseItemDto> = connectivity.guard { api.seasons(seriesId) }
 
-    override suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto> =
+    override suspend fun episodes(seriesId: String, seasonId: String?): List<BaseItemDto> =
         connectivity.guard { api.episodes(seriesId, seasonId) }
 
     companion object {

@@ -52,7 +52,7 @@ fun SeriesDetailsScreen(
     val state by model.state.collectAsState()
     LoadableContent(state, model::reload) { data ->
         SeriesDetailsContent(
-            data, thumbModel, model::selectSeason, onPlayEpisode,
+            data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes,
             backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
             seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
             episodeDownloadSlot = episodeDownloadSlot,
@@ -66,6 +66,7 @@ fun SeriesDetailsContent(
     thumbModel: (BaseItemDto) -> Any?,
     onSelectSeason: (String) -> Unit,
     onPlayEpisode: (BaseItemDto) -> Unit,
+    onRetryEpisodes: () -> Unit = {},
     backdropModel: Any? = null,
     posterModel: Any? = null,
     seriesDownloadSlot: @Composable () -> Unit = {},
@@ -94,9 +95,13 @@ fun SeriesDetailsContent(
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
             is Loadable.Failed -> item(key = "episodes-failed") {
-                Box(Modifier.height(160.dp)) { ErrorView(episodes.message) { data.selectedSeasonId?.let(onSelectSeason) } }
+                Box(Modifier.height(160.dp)) { ErrorView(episodes.message, onRetryEpisodes) }
             }
-            is Loadable.Ready -> items(episodes.value, key = { it.id }) { episode ->
+            is Loadable.Ready -> if (episodes.value.isEmpty()) {
+                item(key = "episodes-empty") {
+                    Text("No episodes yet", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(32.dp))
+                }
+            } else items(episodes.value, key = { it.id }) { episode ->
                 EpisodeRow(episode, thumbModel(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
             }
         }

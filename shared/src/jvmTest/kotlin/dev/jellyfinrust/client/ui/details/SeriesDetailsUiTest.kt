@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.details
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.api.BaseItemDto
@@ -41,5 +42,21 @@ class SeriesDetailsUiTest {
         setContent { JellyfinTheme { SeriesDetailsContent(data, { null }, {}, { played = it.id }) } }
         onNodeWithTag("episode.e2").performClick()
         assertEquals("e2", played)
+    }
+
+    @Test
+    fun episodeErrorRetriesEvenWithoutSeasons() = runComposeUiTest {
+        var retries = 0
+        val flat = SeriesData(series("s1"), emptyList(), null, Loadable.Failed("Can't reach the server"))
+        setContent { JellyfinTheme { SeriesDetailsContent(flat, { null }, {}, {}, onRetryEpisodes = { retries++ }) } }
+        onNodeWithText("Retry").performClick()
+        assertEquals(1, retries)
+    }
+
+    @Test
+    fun seriesWithNoEpisodesSaysSo() = runComposeUiTest {
+        val empty = SeriesData(series("s1"), emptyList(), null, Loadable.Ready(emptyList()))
+        setContent { JellyfinTheme { SeriesDetailsContent(empty, { null }, {}, {}) } }
+        onNodeWithText("No episodes yet").assertExists()
     }
 }
