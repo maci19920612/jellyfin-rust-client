@@ -21,9 +21,9 @@ data class KeyValueEntity(
 
 enum class DownloadState { Queued, Downloading, Paused, Done, Failed }
 
-@Entity(tableName = "download")
+@Entity(tableName = "download", primaryKeys = ["serverId", "userId", "itemId"])
 data class DownloadEntity(
-    @PrimaryKey val itemId: String,
+    val itemId: String,
     val serverId: String,
     val userId: String,
     /** `Movie` or `Episode`. */
@@ -44,9 +44,9 @@ data class DownloadEntity(
     val createdAt: Long,
 )
 
-@Entity(tableName = "offline_container")
+@Entity(tableName = "offline_container", primaryKeys = ["serverId", "userId", "itemId"])
 data class OfflineContainerEntity(
-    @PrimaryKey val itemId: String,
+    val itemId: String,
     val serverId: String,
     val userId: String,
     /** `Series` or `Season`. */
@@ -58,9 +58,11 @@ data class OfflineContainerEntity(
     val createdAt: Long,
 )
 
-@Entity(tableName = "playback_position")
+@Entity(tableName = "playback_position", primaryKeys = ["serverId", "userId", "itemId"])
 data class PlaybackPositionEntity(
-    @PrimaryKey val itemId: String,
+    val serverId: String,
+    val userId: String,
+    val itemId: String,
     val positionTicks: Long,
     val played: Boolean,
     /** Epoch milliseconds of the last local change. */

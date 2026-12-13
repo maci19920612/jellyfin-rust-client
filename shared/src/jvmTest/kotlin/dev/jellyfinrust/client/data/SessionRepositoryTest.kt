@@ -84,7 +84,7 @@ class SessionRepositoryTest {
 
         assertNull(repo.session.value)
         assertNull(db.sessionDao().get())
-        assertNotNull(db.downloadDao().get("i1"))
+        assertNotNull(db.downloadDao().get("srv1", "u1", "i1"))
         assertEquals("/Sessions/Logout", server.requests.last().url.encodedPath)
     }
 

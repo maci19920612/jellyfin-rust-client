@@ -34,11 +34,11 @@ interface DownloadDao {
     @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId ORDER BY sortKey, createdAt")
     fun observeForUser(serverId: String, userId: String): Flow<List<DownloadEntity>>
 
-    @Query("SELECT * FROM download WHERE itemId = :itemId")
-    fun observe(itemId: String): Flow<DownloadEntity?>
+    @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    fun observe(serverId: String, userId: String, itemId: String): Flow<DownloadEntity?>
 
-    @Query("SELECT * FROM download WHERE itemId = :itemId")
-    suspend fun get(itemId: String): DownloadEntity?
+    @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun get(serverId: String, userId: String, itemId: String): DownloadEntity?
 
     @Query(
         "SELECT * FROM download WHERE state = 'Queued' AND serverId = :serverId AND userId = :userId " +
@@ -49,23 +49,26 @@ interface DownloadDao {
     @Upsert
     suspend fun upsert(download: DownloadEntity)
 
-    @Query("UPDATE download SET downloadedBytes = :bytes WHERE itemId = :itemId")
-    suspend fun updateProgress(itemId: String, bytes: Long)
+    @Query("UPDATE download SET downloadedBytes = :bytes WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun updateProgress(serverId: String, userId: String, itemId: String, bytes: Long)
 
-    @Query("UPDATE download SET state = :state, error = :error WHERE itemId = :itemId")
-    suspend fun updateState(itemId: String, state: DownloadState, error: String?)
+    @Query(
+        "UPDATE download SET state = :state, error = :error " +
+            "WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",
+    )
+    suspend fun updateState(serverId: String, userId: String, itemId: String, state: DownloadState, error: String?)
 
-    @Query("DELETE FROM download WHERE itemId = :itemId")
-    suspend fun delete(itemId: String)
+    @Query("DELETE FROM download WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun delete(serverId: String, userId: String, itemId: String)
 
     @Query("UPDATE download SET state = 'Queued' WHERE state = 'Downloading'")
     suspend fun resetDownloading()
 
-    @Query("SELECT * FROM download WHERE seriesId = :seriesId ORDER BY sortKey")
-    suspend fun forSeries(seriesId: String): List<DownloadEntity>
+    @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId AND seriesId = :seriesId ORDER BY sortKey")
+    suspend fun forSeries(serverId: String, userId: String, seriesId: String): List<DownloadEntity>
 
-    @Query("SELECT * FROM download WHERE seasonId = :seasonId ORDER BY sortKey")
-    suspend fun forSeason(seasonId: String): List<DownloadEntity>
+    @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId AND seasonId = :seasonId ORDER BY sortKey")
+    suspend fun forSeason(serverId: String, userId: String, seasonId: String): List<DownloadEntity>
 }
 
 @Dao
@@ -73,28 +76,31 @@ interface OfflineContainerDao {
     @Query("SELECT * FROM offline_container WHERE serverId = :serverId AND userId = :userId ORDER BY sortKey, title")
     fun observeForUser(serverId: String, userId: String): Flow<List<OfflineContainerEntity>>
 
-    @Query("SELECT * FROM offline_container WHERE itemId = :itemId")
-    suspend fun get(itemId: String): OfflineContainerEntity?
+    @Query("SELECT * FROM offline_container WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun get(serverId: String, userId: String, itemId: String): OfflineContainerEntity?
 
     @Upsert
     suspend fun upsert(container: OfflineContainerEntity)
 
-    @Query("DELETE FROM offline_container WHERE itemId = :itemId")
-    suspend fun delete(itemId: String)
+    @Query("DELETE FROM offline_container WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun delete(serverId: String, userId: String, itemId: String)
 }
 
 @Dao
 interface PlaybackPositionDao {
-    @Query("SELECT * FROM playback_position WHERE itemId = :itemId")
-    suspend fun get(itemId: String): PlaybackPositionEntity?
+    @Query("SELECT * FROM playback_position WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun get(serverId: String, userId: String, itemId: String): PlaybackPositionEntity?
 
     @Upsert
     suspend fun upsert(position: PlaybackPositionEntity)
 
-    @Query("SELECT * FROM playback_position WHERE synced = 0")
-    suspend fun unsynced(): List<PlaybackPositionEntity>
+    @Query("SELECT * FROM playback_position WHERE serverId = :serverId AND userId = :userId AND synced = 0")
+    suspend fun unsynced(serverId: String, userId: String): List<PlaybackPositionEntity>
 
     /** Marks the row synced only if nothing changed it since [updatedAt]. */
-    @Query("UPDATE playback_position SET synced = 1 WHERE itemId = :itemId AND updatedAt = :updatedAt")
-    suspend fun markSynced(itemId: String, updatedAt: Long)
+    @Query(
+        "UPDATE playback_position SET synced = 1 " +
+            "WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId AND updatedAt = :updatedAt",
+    )
+    suspend fun markSynced(serverId: String, userId: String, itemId: String, updatedAt: Long)
 }

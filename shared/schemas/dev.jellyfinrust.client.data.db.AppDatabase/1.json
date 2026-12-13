@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "d192735221bdbe2c50e4f13cd6139ebd",
+    "identityHash": "715226eaf022253949c0fe59f8dc3b01",
     "entities": [
       {
         "tableName": "session",
@@ -78,7 +78,7 @@
       },
       {
         "tableName": "download",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`itemId` TEXT NOT NULL, `serverId` TEXT NOT NULL, `userId` TEXT NOT NULL, `kind` TEXT NOT NULL, `seriesId` TEXT, `seasonId` TEXT, `title` TEXT NOT NULL, `sortKey` INTEGER NOT NULL, `metadataJson` TEXT NOT NULL, `mediaSourceId` TEXT, `container` TEXT NOT NULL, `expectedBytes` INTEGER NOT NULL, `downloadedBytes` INTEGER NOT NULL, `state` TEXT NOT NULL, `error` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`itemId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`itemId` TEXT NOT NULL, `serverId` TEXT NOT NULL, `userId` TEXT NOT NULL, `kind` TEXT NOT NULL, `seriesId` TEXT, `seasonId` TEXT, `title` TEXT NOT NULL, `sortKey` INTEGER NOT NULL, `metadataJson` TEXT NOT NULL, `mediaSourceId` TEXT, `container` TEXT NOT NULL, `expectedBytes` INTEGER NOT NULL, `downloadedBytes` INTEGER NOT NULL, `state` TEXT NOT NULL, `error` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `userId`, `itemId`))",
         "fields": [
           {
             "fieldPath": "itemId",
@@ -176,13 +176,15 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
+            "serverId",
+            "userId",
             "itemId"
           ]
         }
       },
       {
         "tableName": "offline_container",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`itemId` TEXT NOT NULL, `serverId` TEXT NOT NULL, `userId` TEXT NOT NULL, `kind` TEXT NOT NULL, `seriesId` TEXT, `title` TEXT NOT NULL, `sortKey` INTEGER NOT NULL, `metadataJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`itemId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`itemId` TEXT NOT NULL, `serverId` TEXT NOT NULL, `userId` TEXT NOT NULL, `kind` TEXT NOT NULL, `seriesId` TEXT, `title` TEXT NOT NULL, `sortKey` INTEGER NOT NULL, `metadataJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `userId`, `itemId`))",
         "fields": [
           {
             "fieldPath": "itemId",
@@ -241,14 +243,28 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
+            "serverId",
+            "userId",
             "itemId"
           ]
         }
       },
       {
         "tableName": "playback_position",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`itemId` TEXT NOT NULL, `positionTicks` INTEGER NOT NULL, `played` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `synced` INTEGER NOT NULL, PRIMARY KEY(`itemId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serverId` TEXT NOT NULL, `userId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `positionTicks` INTEGER NOT NULL, `played` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `synced` INTEGER NOT NULL, PRIMARY KEY(`serverId`, `userId`, `itemId`))",
         "fields": [
+          {
+            "fieldPath": "serverId",
+            "columnName": "serverId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "userId",
+            "columnName": "userId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
           {
             "fieldPath": "itemId",
             "columnName": "itemId",
@@ -283,6 +299,8 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
+            "serverId",
+            "userId",
             "itemId"
           ]
         }
@@ -290,7 +308,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd192735221bdbe2c50e4f13cd6139ebd')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '715226eaf022253949c0fe59f8dc3b01')"
     ]
   }
 }

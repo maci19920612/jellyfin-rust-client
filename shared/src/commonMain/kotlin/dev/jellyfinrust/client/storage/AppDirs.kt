@@ -2,6 +2,9 @@ package dev.jellyfinrust.client.storage
 
 import kotlinx.io.files.Path
 
+/** Whose downloads: each server and user keeps its own, so two users never share files or rows. */
+data class Owner(val serverId: String, val userId: String)
+
 /**
  * The app's private data folder and where everything lives inside it. Server-supplied ids and
  * containers pass through [safeId] and [safeContainer], so no path can leave the folder.
@@ -11,18 +14,20 @@ class AppDirs(val root: Path) {
     val downloadsRoot: Path get() = Path(root, "downloads")
     val imageCache: Path get() = Path(root, "cache", "images")
 
-    fun downloadDir(itemId: String): Path = Path(downloadsRoot, safeId(itemId))
+    fun downloadDir(owner: Owner, itemId: String): Path =
+        Path(downloadsRoot, safeId(owner.serverId), safeId(owner.userId), safeId(itemId))
 
-    fun mediaFile(itemId: String, container: String?): Path =
-        Path(downloadDir(itemId), "media.${safeContainer(container)}")
+    fun mediaFile(owner: Owner, itemId: String, container: String?): Path =
+        Path(downloadDir(owner, itemId), "media.${safeContainer(container)}")
 
-    fun partFile(itemId: String, container: String?): Path =
-        Path(downloadDir(itemId), "media.${safeContainer(container)}.part")
+    fun partFile(owner: Owner, itemId: String, container: String?): Path =
+        Path(downloadDir(owner, itemId), "media.${safeContainer(container)}.part")
 
-    fun subtitleFile(itemId: String, index: Int, ext: String): Path =
-        Path(downloadDir(itemId), "subs", "$index.${safeContainer(ext)}")
+    fun subtitleFile(owner: Owner, itemId: String, index: Int, ext: String): Path =
+        Path(downloadDir(owner, itemId), "subs", "$index.${safeContainer(ext)}")
 
-    fun imageFile(itemId: String): Path = Path(root, "images", safeId(itemId), "primary.jpg")
+    fun imageFile(owner: Owner, itemId: String): Path =
+        Path(root, "images", safeId(owner.serverId), safeId(owner.userId), safeId(itemId), "primary.jpg")
 
     companion object {
         private val idChars = Regex("^[A-Za-z0-9-]+$")
