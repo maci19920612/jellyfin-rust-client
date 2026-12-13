@@ -20,7 +20,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlin.coroutines.CoroutineContext
 
-data class SeasonGroup(val container: OfflineContainerEntity?, val episodes: List<DownloadEntity>)
+data class SeasonGroup(val container: OfflineContainerEntity?, val episodes: List<DownloadEntity>) {
+    /** The season all [episodes] share, or null for episodes the server put in no season. */
+    val seasonId: String? get() = episodes.firstOrNull()?.seasonId
+
+    /** The season's name, or one made from the episodes' season number when its own row is missing. */
+    val title: String get() = container?.title
+        ?: episodes.firstOrNull()?.takeIf { seasonId != null && it.sortKey >= 10_000 }?.let { "Season ${it.sortKey / 10_000}" }
+        ?: "Episodes"
+}
 
 data class SeriesGroup(val container: OfflineContainerEntity, val seasons: List<SeasonGroup>) {
     val episodes: List<DownloadEntity> get() = seasons.flatMap { it.episodes }

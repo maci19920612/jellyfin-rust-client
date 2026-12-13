@@ -68,6 +68,29 @@ class DownloadsScreenUiTest {
     }
 
     @Test
+    fun seasonsWithoutTheirOwnRowsStillExpand() = runComposeUiTest {
+        val noSeasonId = episodeRow("e8", "s1", 0, 4, title = "Special").copy(seasonId = null)
+        val seasonRowMissing = episodeRow("e7", "s1", 3, 1, title = "Third")
+        show(
+            DownloadsState(
+                series = listOf(
+                    SeriesGroup(
+                        container("s1", "Series", "Test Show"),
+                        listOf(SeasonGroup(null, listOf(noSeasonId)), SeasonGroup(null, listOf(seasonRowMissing))),
+                    ),
+                ),
+            ),
+        )
+
+        onNodeWithTag("downloads.series.s1").performClick()
+
+        onNodeWithTag("downloads.episode.e8").assertExists()
+        onNodeWithTag("downloads.episode.e7").assertExists()
+        onNodeWithText("Episodes").assertExists()
+        onNodeWithText("Season 3").assertExists()
+    }
+
+    @Test
     fun deleteSeriesCallsBack() = runComposeUiTest {
         show(showState)
         onNodeWithTag("downloads.series.s1.delete").performClick()

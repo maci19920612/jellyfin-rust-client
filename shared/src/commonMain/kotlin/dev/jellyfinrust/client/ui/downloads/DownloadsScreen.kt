@@ -121,10 +121,11 @@ fun DownloadsContent(
                 item(key = "series-$id") { SeriesRow(group, poster(id), open, { onToggleSeries(id) }, { onDeleteSeries(id) }) }
                 if (!open) continue
                 for (season in group.seasons) {
-                    val seasonKey = season.container?.itemId ?: "${id}-none"
+                    // Episodes group by season id, so it is unique within the show; only one group has none.
+                    val seasonKey = season.seasonId ?: "$id-none"
                     item(key = "season-$seasonKey") {
                         Text(
-                            season.container?.title ?: "Episodes",
+                            season.title,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 72.dp, top = 8.dp, bottom = 4.dp).testTag("downloads.season.$seasonKey"),
