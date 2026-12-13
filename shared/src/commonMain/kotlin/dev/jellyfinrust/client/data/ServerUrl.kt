@@ -107,7 +107,8 @@ fun isUnderServer(url: String, serverUrl: String): Boolean {
         // and a proxy may read an encoded slash or a backslash as a separator first.
         val segments = path.replace("%2e", ".", ignoreCase = true).replace("%2f", "/", ignoreCase = true)
             .replace("%5c", "/", ignoreCase = true).replace('\\', '/').split('/')
-        if (segments.any { it == ".." }) return false
+        // Some proxies drop ";params" from a segment, so "..;x" is ".." to them.
+        if (segments.any { it.replace("%3b", ";", ignoreCase = true).substringBefore(';') == ".." }) return false
         path.startsWith("$base/")
     } catch (e: Exception) {
         false

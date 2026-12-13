@@ -109,5 +109,7 @@ class ServerUrlTest {
         assertFalse(isUnderServer("https://host/jellyfin/%2E./other-app/x.jpg", "https://host/jellyfin"))
         assertFalse(isUnderServer("https://host/jellyfin/..%2fother-app/x.jpg", "https://host/jellyfin"))
         assertFalse(isUnderServer("https://host/jellyfin/..%5Cother-app/x.jpg", "https://host/jellyfin"))
+        assertFalse(isUnderServer("https://host/jellyfin/..;/other-app/x.jpg", "https://host/jellyfin"))
+        assertFalse(isUnderServer("https://host/jellyfin/..%3Bx/other-app/x.jpg", "https://host/jellyfin"))
     }
 }
