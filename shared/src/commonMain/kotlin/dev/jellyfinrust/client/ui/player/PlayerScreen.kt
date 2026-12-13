@@ -65,6 +65,7 @@ fun PlayerScreen(
         onSelectSubtitle = model::selectSubtitle,
         onVolume = model::setVolume,
         onActivity = model::onUserActivity,
+        onMenuOpenChanged = model::setMenuOpen,
     )
 }
 
@@ -82,6 +83,7 @@ fun PlayerContent(
     onSelectSubtitle: (Int?) -> Unit = {},
     onVolume: (Int) -> Unit = {},
     onActivity: () -> Unit = {},
+    onMenuOpenChanged: (Boolean) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
@@ -124,6 +126,7 @@ fun PlayerContent(
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
                 Modifier.align(Alignment.BottomStart).background(BOTTOM_SCRIM),
+                onMenuOpenChanged,
             )
         }
     }

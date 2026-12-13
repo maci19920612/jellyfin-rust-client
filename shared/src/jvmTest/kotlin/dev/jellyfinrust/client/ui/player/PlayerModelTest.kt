@@ -114,6 +114,23 @@ class PlayerModelTest {
     }
 
     @Test
+    fun anOpenMenuKeepsTheControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setMenuOpen(true)
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible)
+        m.setMenuOpen(false) // closing the menu counts as activity
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun pausingShowsControls() = runTest {
         val m = model()
         runCurrent()

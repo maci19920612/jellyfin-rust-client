@@ -19,9 +19,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +50,7 @@ fun PlayerControls(
     onSelectSubtitle: (Int?) -> Unit,
     onVolume: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onMenuOpenChanged: (Boolean) -> Unit = {},
 ) {
     val player = ui.player
     Row(
@@ -71,7 +74,7 @@ fun PlayerControls(
         ) { onAction(PlayerAction.ToggleMute) }
         VolumeSlider(player.volume, onVolume)
         if (player.audioTracks.isNotEmpty()) {
-            TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu") { dismiss ->
+            TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
                 for (track in player.audioTracks) {
                     TrackItem(track.label(), track.selected, "player.audio.${track.id}") {
                         dismiss()
@@ -81,7 +84,7 @@ fun PlayerControls(
             }
         }
         if (player.subtitleTracks.isNotEmpty()) {
-            TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu") { dismiss ->
+            TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
                 TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
                     dismiss()
                     onSelectSubtitle(null)
@@ -140,13 +143,29 @@ private fun VolumeSlider(volume: Int, onVolume: (Int) -> Unit) {
     )
 }
 
+/** Reports [onOpenChanged] when it opens and closes, and when it leaves the screen while open. */
 @Composable
-private fun TrackMenu(icon: ImageVector, description: String, tag: String, items: @Composable (dismiss: () -> Unit) -> Unit) {
+private fun TrackMenu(
+    icon: ImageVector,
+    description: String,
+    tag: String,
+    onOpenChanged: (Boolean) -> Unit,
+    items: @Composable (dismiss: () -> Unit) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
+    val currentOnOpenChanged by rememberUpdatedState(onOpenChanged)
+    fun setOpen(value: Boolean) {
+        if (value == open) return
+        open = value
+        currentOnOpenChanged(value)
+    }
+    DisposableEffect(Unit) {
+        onDispose { if (open) currentOnOpenChanged(false) }
+    }
     Box {
-        ControlButton(icon, description, tag) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            items { open = false }
+        ControlButton(icon, description, tag) { setOpen(true) }
+        DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
+            items { setOpen(false) }
         }
     }
 }

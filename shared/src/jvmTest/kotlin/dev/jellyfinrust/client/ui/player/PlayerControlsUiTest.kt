@@ -35,6 +35,7 @@ class PlayerControlsUiTest {
     private val audio = mutableListOf<Int>()
     private val subtitles = mutableListOf<Int?>()
     private val volumes = mutableListOf<Int>()
+    private val menus = mutableListOf<Boolean>()
 
     private fun androidx.compose.ui.test.ComposeUiTest.show(state: PlayerUi = ui) = setContent {
         JellyfinTheme {
@@ -45,6 +46,7 @@ class PlayerControlsUiTest {
                 onSelectAudio = { audio += it },
                 onSelectSubtitle = { subtitles += it },
                 onVolume = { volumes += it },
+                onMenuOpenChanged = { menus += it },
             )
         }
     }
@@ -60,6 +62,17 @@ class PlayerControlsUiTest {
         onNodeWithTag("player.subtitleMenu").performClick()
         onNodeWithTag("player.subtitle.off").performClick()
         assertEquals(listOf(1, null), subtitles)
+    }
+
+    @Test
+    fun menusReportWhenTheyOpenAndClose() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.off").performClick()
+        onNodeWithTag("player.audioMenu").performClick()
+        onNodeWithText("Commentary").performClick()
+        waitForIdle()
+        assertEquals(listOf(true, false, true, false), menus)
     }
 
     @Test

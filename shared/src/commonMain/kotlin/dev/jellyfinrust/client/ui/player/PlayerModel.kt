@@ -61,6 +61,9 @@ class PlayerModel(
     private val creation: Deferred<VideoPlayer?> = CoroutineScope(io).async { createPlayer() }
     private var hideJob: Job? = null
 
+    /** An audio or subtitle menu is open: its popup gets the mouse, so the controls must stay. */
+    private var menuOpen = false
+
     /** What is playing, once resolved; reporting begins again if the user replays it after the end. */
     private var playing: ResolvedPlayback? = null
     private var reporting = false
@@ -172,6 +175,16 @@ class PlayerModel(
         scheduleHide()
     }
 
+    fun setMenuOpen(open: Boolean) {
+        menuOpen = open
+        if (open) {
+            hideJob?.cancel()
+            current.update { it.copy(controlsVisible = true) }
+        } else {
+            onUserActivity()
+        }
+    }
+
     fun togglePause() {
         val player = created.value ?: return
         when (current.value.player.status) {
@@ -235,7 +248,7 @@ class PlayerModel(
         hideJob?.cancel()
         hideJob = scope.launch {
             delay(CONTROLS_TIMEOUT_MS)
-            if (current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
+            if (!menuOpen && current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
         }
     }
 
