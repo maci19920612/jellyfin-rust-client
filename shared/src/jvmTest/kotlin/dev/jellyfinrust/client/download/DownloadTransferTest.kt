@@ -23,6 +23,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -242,6 +244,40 @@ class DownloadTransferTest {
     fun rejectedToken() = runTest {
         server.status = HttpStatusCode.Unauthorized
         assertFailsWith<TransferException.Unauthorized> { run() }
+    }
+
+    @Test
+    fun a401FromAnotherHostAfterARedirectSaysNothingAboutTheToken() = runTest {
+        // Ktor drops the token on a redirect to another host, so that host's 401 isn't the server rejecting it.
+        val client = createHttpClient(
+            MockEngine { request ->
+                if (request.url.host == "h") {
+                    respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://cdn.example.com/media.mkv"))
+                } else {
+                    respond("", HttpStatusCode.Unauthorized)
+                }
+            },
+        )
+
+        val failure = assertFailsWith<TransferException> { run(DownloadTransfer(client)) }
+
+        assertFalse(failure is TransferException.Unauthorized, "the session must not be cleared for it")
+        assertEquals(401, assertIs<TransferException.Http>(failure).status)
+    }
+
+    @Test
+    fun a401AfterARedirectOnTheSameServerIsARejectedToken() = runTest {
+        val client = createHttpClient(
+            MockEngine { request ->
+                if (request.url.encodedPath.startsWith("/Videos")) {
+                    respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://h/files/media.mkv"))
+                } else {
+                    respond("", HttpStatusCode.Unauthorized)
+                }
+            },
+        )
+
+        assertFailsWith<TransferException.Unauthorized> { run(DownloadTransfer(client)) }
     }
 
     @Test

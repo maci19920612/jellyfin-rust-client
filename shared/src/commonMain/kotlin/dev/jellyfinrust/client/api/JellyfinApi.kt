@@ -60,10 +60,6 @@ class JellyfinApi(
         return ResolvedServer(baseAfterRedirect(baseUrl, finalUrl), info)
     }
 
-    /** `host[:port]` as Ktor compares it for redirects: the port only when not the scheme's default. */
-    private fun authorityOf(url: Url): String =
-        url.host.lowercase() + if (url.port != url.protocol.defaultPort) ":${url.port}" else ""
-
     /** `scheme://host[:port]`, with IPv6 hosts bracketed and default ports left out. */
     private fun originOf(url: Url): String = buildString {
         val host = url.host
@@ -367,3 +363,10 @@ class JellyfinApi(
         const val RESOLVE_TIMEOUT_MS = 20_000L
     }
 }
+
+/**
+ * `host[:port]` as Ktor compares it for redirects: the port only when not the scheme's default. A
+ * redirect to another authority drops the token, so a 401 from there says nothing about the session.
+ */
+internal fun authorityOf(url: Url): String =
+    url.host.lowercase() + if (url.port != url.protocol.defaultPort) ":${url.port}" else ""

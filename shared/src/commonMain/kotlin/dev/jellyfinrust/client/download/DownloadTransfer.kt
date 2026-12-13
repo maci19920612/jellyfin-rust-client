@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.download
 
+import dev.jellyfinrust.client.api.authorityOf
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
@@ -7,6 +8,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.contentLength
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
@@ -89,7 +91,7 @@ class DownloadTransfer(
                 // The size check needs the bytes as stored, not a transparently decompressed body.
                 header(HttpHeaders.AcceptEncoding, "identity")
                 if (existing > 0) header(HttpHeaders.Range, "bytes=$existing-")
-            }.execute { response -> receive(response, part, existing, expectedBytes, onTotal, onProgress) }
+            }.execute { response -> receive(url, response, part, existing, expectedBytes, onTotal, onProgress) }
         } catch (e: TransferException) {
             throw e
         } catch (e: StartOver) {
@@ -103,6 +105,7 @@ class DownloadTransfer(
     }
 
     private suspend fun receive(
+        url: String,
         response: HttpResponse,
         part: Path,
         existing: Long,
@@ -115,7 +118,11 @@ class DownloadTransfer(
             HttpStatusCode.OK -> false
             HttpStatusCode.PartialContent -> true
             HttpStatusCode.NotFound -> throw TransferException.NotFound()
-            HttpStatusCode.Unauthorized -> throw TransferException.Unauthorized()
+            HttpStatusCode.Unauthorized -> {
+                // Only the server the token was sent to can reject it: another host a redirect led to never got it.
+                if (authorityOf(response.call.request.url) == authorityOf(Url(url))) throw TransferException.Unauthorized()
+                throw TransferException.Http(response.status.value)
+            }
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
                 val total = range?.total ?: expectedBytes // the server's own size first: metadata can be stale
                 if (existing > 0 && existing == total) return existing.also { onTotal(it) }
