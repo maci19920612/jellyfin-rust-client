@@ -16,7 +16,11 @@ import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
 class AppUiTest {
-    private val server = MockServer().apply { publicInfo(); auth() }
+    private val server = MockServer().apply {
+        publicInfo(); auth()
+        json("/UserViews", """{"Items":[],"TotalRecordCount":0}""")
+        json("/Users/u1/Items/Resume", """{"Items":[],"TotalRecordCount":0}""")
+    }
     private val graph = runBlocking {
         AppGraph.create(FakePlatformServices(), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
     }

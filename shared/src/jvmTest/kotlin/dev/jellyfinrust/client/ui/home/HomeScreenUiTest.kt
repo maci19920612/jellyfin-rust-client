@@ -1,0 +1,55 @@
+package dev.jellyfinrust.client.ui.home
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.data.HomeData
+import dev.jellyfinrust.client.data.LatestRow
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.library
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.ui.components.Loadable
+import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class HomeScreenUiTest {
+    private val data = HomeData(
+        resume = listOf(episode("e1", name = "Pilot")),
+        latest = listOf(LatestRow(library("l1", "Movies", "movies"), listOf(movie("m1", "Test Movie")))),
+    )
+
+    @Test
+    fun showsSections() = runComposeUiTest {
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}) } }
+        onNodeWithText("Continue watching").assertExists()
+        onNodeWithText("Latest in Movies").assertExists()
+        onNodeWithTag("poster.Test Movie").assertExists()
+    }
+
+    @Test
+    fun clickOpensItem() = runComposeUiTest {
+        var opened: String? = null
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, { opened = it.id }, {}) } }
+        onNodeWithTag("poster.Test Movie").performClick()
+        assertEquals("m1", opened)
+    }
+
+    @Test
+    fun errorShowsRetry() = runComposeUiTest {
+        var retried = 0
+        setContent { JellyfinTheme { HomeContent(Loadable.Failed("Can't reach the server"), { null }, {}, { retried++ }) } }
+        onNodeWithText("Can't reach the server").assertExists()
+        onNodeWithText("Retry").performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun emptyLibraryShowsMessage() = runComposeUiTest {
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(HomeData(emptyList(), emptyList())), { null }, {}, {}) } }
+        onNodeWithText("Nothing here yet. Add media to a library on the server.").assertExists()
+    }
+}

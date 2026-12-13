@@ -1,0 +1,124 @@
+package dev.jellyfinrust.client.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.api.ApiUrls
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.ui.theme.AppIcons
+
+val PosterWidth: Dp = 150.dp
+
+/**
+ * A 2:3 poster URL resized by the server to [widthPx]. Episodes use their series' poster so rows
+ * of posters stay uniform. Null when the item has no poster.
+ */
+fun posterModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
+    val seriesPoster = item.seriesId?.let { id -> item.seriesPrimaryImageTag?.let { id to it } }
+    val (id, tag) = when {
+        item.type == "Episode" && seriesPoster != null -> seriesPoster
+        item.imageTags["Primary"] != null -> item.id to item.imageTags.getValue("Primary")
+        seriesPoster != null -> seriesPoster
+        else -> return null
+    }
+    return ApiUrls.image(session.serverUrl, id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 3 / 2)
+}
+
+/** How much of the item has been watched, or null when it hasn't been started. */
+fun watchedFraction(item: BaseItemDto): Float? {
+    val position = item.userData?.playbackPositionTicks ?: 0
+    val runtime = item.runTimeTicks ?: 0
+    return if (position > 0 && runtime > 0) (position.toFloat() / runtime).coerceIn(0f, 1f) else null
+}
+
+/** The poster width in pixels on this screen, for [posterModel]. */
+@Composable
+fun posterWidthPx(width: Dp = PosterWidth): Int = with(LocalDensity.current) { width.roundToPx() }
+
+@Composable
+fun Poster(model: Any?, title: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        // The initial shows until the image arrives, and stays if there is none or it fails.
+        Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (model != null) {
+            AsyncImage(model = model, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+fun PosterCard(
+    title: String,
+    subtitle: String?,
+    imageModel: Any?,
+    progress: Float?,
+    downloaded: Boolean,
+    width: Dp = PosterWidth,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier.width(width).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onClick).testTag("poster.$title"),
+    ) {
+        Box {
+            Poster(imageModel, title, Modifier.fillMaxWidth())
+            if (downloaded) {
+                Icon(
+                    AppIcons.DownloadDone,
+                    contentDescription = "Downloaded",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp).testTag("poster.downloaded"),
+                )
+            }
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).testTag("poster.progress"),
+                )
+            }
+        }
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        if (subtitle != null) {
+            Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The line under a poster: the year, or the episode number. */
+fun posterSubtitle(item: BaseItemDto): String? = when (item.type) {
+    "Episode" -> listOfNotNull(
+        item.parentIndexNumber?.let { "S$it" },
+        item.indexNumber?.let { "E$it" },
+    ).joinToString(":").ifEmpty { null }?.let { "${item.seriesName ?: ""} · $it".removePrefix(" · ") }
+    else -> item.productionYear?.toString()
+}

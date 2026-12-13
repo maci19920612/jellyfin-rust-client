@@ -4,14 +4,17 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.authorizationHeader
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.Connectivity
+import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.SessionRepository
 import dev.jellyfinrust.client.data.changesFrom
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
 import dev.jellyfinrust.client.platform.PlatformServices
+import dev.jellyfinrust.client.ui.images.imageHttpClient
 import dev.jellyfinrust.client.ui.navigation.Navigator
 import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.HttpClient
@@ -44,6 +47,14 @@ class AppGraph private constructor(
     val sessionRepository: SessionRepository
     val api: JellyfinApi
     val connectivity: Connectivity
+    val libraryRepository: LibraryRepository
+
+    /** For images: adds the auth header to requests for the session's server, and only those. */
+    val imageHttp: HttpClient = imageHttpClient(http) { url ->
+        sessionRepository.session.value
+            ?.takeIf { url.startsWith(it.serverUrl + "/") }
+            ?.let { authorizationHeader(clientInfo, it.token) }
+    }
 
     init {
         lateinit var sessions: SessionRepository
@@ -52,7 +63,7 @@ class AppGraph private constructor(
         }
         sessions = SessionRepository(database.sessionDao(), api)
         sessionRepository = sessions
-        connectivity = Connectivity(scope, probe = probe@{
+        val probe: suspend () -> Boolean? = probe@{
             val session = sessions.session.value ?: return@probe null // signed out: nothing to check
             try {
                 api.publicInfo(session.serverUrl)
@@ -60,7 +71,9 @@ class AppGraph private constructor(
             } catch (_: ApiException) {
                 false
             }
-        })
+        }
+        connectivity = Connectivity(scope, probe)
+        libraryRepository = LibraryRepository(api, connectivity)
     }
 
     /**

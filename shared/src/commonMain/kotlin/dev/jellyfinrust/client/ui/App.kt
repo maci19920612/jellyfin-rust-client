@@ -9,11 +9,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import coil3.compose.setSingletonImageLoaderFactory
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.ui.components.SidebarItem
+import dev.jellyfinrust.client.ui.components.posterModel
+import dev.jellyfinrust.client.ui.components.posterWidthPx
+import dev.jellyfinrust.client.ui.home.HomeModel
+import dev.jellyfinrust.client.ui.home.HomeScreen
+import dev.jellyfinrust.client.ui.images.buildImageLoader
+import dev.jellyfinrust.client.ui.theme.AppIcons
+import kotlinx.coroutines.CancellationException
 import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
 import dev.jellyfinrust.client.ui.login.LoginScreen
@@ -33,6 +46,27 @@ fun App(graph: AppGraph) {
         if (session != null && onLogin) navigator.resetTo(Route.Home)
     }
 
+    setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
+    var libraries by remember { mutableStateOf(emptyList<BaseItemDto>()) }
+    LaunchedEffect(session?.token) {
+        libraries = if (session == null) emptyList() else try {
+            graph.libraryRepository.libraries()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList() // the home screen shows the error and a retry
+        }
+    }
+    val posterWidth = posterWidthPx()
+    val posterFor: (BaseItemDto) -> Any? = { item -> session?.let { posterModel(it, item, posterWidth) } }
+    val open: (BaseItemDto) -> Unit = { item ->
+        when (item.type) {
+            "Series" -> navigator.push(Route.Series(item.id))
+            "Episode" -> navigator.push(Route.Player(item.id))
+            else -> navigator.push(Route.Movie(item.id))
+        }
+    }
+
     JellyfinTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val entry = navigator.current
@@ -46,12 +80,22 @@ fun App(graph: AppGraph) {
                         onHome = { navigator.resetTo(Route.Home) },
                         onDownloads = { navigator.resetTo(Route.Downloads) },
                         onSignOut = graph::signOut, // outlives the window; desktop waits for it at exit
-                    )
+                    ) {
+                        for (library in libraries) {
+                            SidebarItem(
+                                icon = if (library.collectionType == "tvshows") AppIcons.Tv else AppIcons.Movie,
+                                label = library.name,
+                                selected = (route as? Route.Library)?.id == library.id,
+                                onClick = { navigator.resetTo(Route.Library(library.id, library.name, library.collectionType)) },
+                                tag = "nav.library.${library.name}",
+                            )
+                        }
+                    }
                 }
                 Box(Modifier.weight(1f).fillMaxSize()) {
                     when (route) {
                         Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
-                        Route.Home -> Placeholder("Home", "screen.home")
+                        Route.Home -> HomeScreen(navigator.model(entry) { HomeModel(graph.libraryRepository) }, posterFor, open)
                         Route.Downloads -> Placeholder("Downloads", "screen.downloads")
                         is Route.Library -> Placeholder(route.name, "screen.library")
                         is Route.Movie -> Placeholder("Movie", "screen.movie")

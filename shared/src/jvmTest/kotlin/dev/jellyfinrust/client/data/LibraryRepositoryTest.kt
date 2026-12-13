@@ -1,0 +1,101 @@
+package dev.jellyfinrust.client.data
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.ClientInfo
+import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.testing.MockServer
+import dev.jellyfinrust.client.testing.inMemoryDb
+import dev.jellyfinrust.client.testing.library
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.series
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import kotlinx.serialization.builtins.ListSerializer
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LibraryRepositoryTest {
+    private val server = MockServer()
+    private val db = inMemoryDb()
+    private var probes = 0
+
+    private suspend fun TestScope.repo(): Pair<LibraryRepository, SessionRepository> {
+        lateinit var sessions: SessionRepository
+        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d"), onUnauthorized = { sessions.onUnauthorized(it.token) }) {
+            sessions.session.value?.credentials()
+        }
+        sessions = SessionRepository(db.sessionDao(), api)
+        server.publicInfo(); server.auth()
+        sessions.signIn("http://h", "admin", "admin")
+        val connectivity = Connectivity(backgroundScope, probe = { probes++; true })
+        connectivity.start()
+        runCurrent()
+        return LibraryRepository(api, connectivity) to sessions
+    }
+
+    private fun items(list: List<BaseItemDto>) = ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(list, list.size))
+    private fun array(list: List<BaseItemDto>) = ApiJson.encodeToString(ListSerializer(BaseItemDto.serializer()), list)
+
+    @Test
+    fun librariesFiltersCollectionTypes() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l2", "Music", "music"), library("l3", "Shows", "tvshows"))))
+        assertEquals(listOf("Movies", "Shows"), repo.libraries().map { it.name })
+    }
+
+    @Test
+    fun homeDropsEmptyRows() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l3", "Shows", "tvshows"))))
+        server.json("/Users/u1/Items/Resume", items(listOf(movie("m1"))))
+        server.on("/Users/u1/Items/Latest") { request ->
+            val body = if (request.url.parameters["ParentId"] == "l1") array(listOf(movie("m2"))) else array(emptyList())
+            respond(body, HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
+        }
+        val home = repo.home()
+        assertEquals(listOf("m1"), home.resume.map { it.id })
+        assertEquals(listOf("Movies"), home.latest.map { it.library.name })
+    }
+
+    @Test
+    fun pageUsesItemTypePerCollection() = runTest {
+        val (repo) = repo()
+        server.json("/Users/u1/Items", items(listOf(series("s1"))))
+        repo.page("l3", "tvshows", startIndex = 50)
+        assertEquals("Series", server.requests.last().url.parameters["IncludeItemTypes"])
+        assertEquals("50", server.requests.last().url.parameters["StartIndex"])
+        assertEquals("50", server.requests.last().url.parameters["Limit"])
+        repo.page("l1", "movies", startIndex = 0)
+        assertEquals("Movie", server.requests.last().url.parameters["IncludeItemTypes"])
+    }
+
+    @Test
+    fun unauthorizedSignsOut() = runTest {
+        val (repo, sessions) = repo()
+        server.on("/UserViews") { respond("", HttpStatusCode.Unauthorized) }
+        assertFailsWith<ApiException.Unauthorized> { repo.libraries() }
+        assertNull(sessions.session.value)
+    }
+
+    @Test
+    fun networkErrorMarksOffline() = runTest {
+        val (repo) = repo()
+        val before = probes
+        server.on("/UserViews") { throw IOException("down") }
+        assertFailsWith<ApiException.Network> { repo.libraries() }
+        runCurrent()
+        assertEquals(before + 1, probes)
+    }
+}

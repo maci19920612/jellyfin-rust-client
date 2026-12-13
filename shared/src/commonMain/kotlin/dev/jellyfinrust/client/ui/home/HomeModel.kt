@@ -1,0 +1,41 @@
+package dev.jellyfinrust.client.ui.home
+
+import dev.jellyfinrust.client.data.HomeData
+import dev.jellyfinrust.client.data.HomeSource
+import dev.jellyfinrust.client.ui.components.Loadable
+import dev.jellyfinrust.client.ui.navigation.ScreenModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+
+class HomeModel(
+    private val source: HomeSource,
+    context: CoroutineContext = Dispatchers.Main,
+) : ScreenModel(context) {
+    private val current = MutableStateFlow<Loadable<HomeData>>(Loadable.Loading)
+    val state: StateFlow<Loadable<HomeData>> = current.asStateFlow()
+    private var loading: Job? = null
+
+    init {
+        reload()
+    }
+
+    fun reload() {
+        loading?.cancel()
+        current.value = Loadable.Loading
+        loading = scope.launch {
+            current.value = try {
+                Loadable.Ready(source.home())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Loadable.Failed(e.message ?: "Couldn't load the home screen")
+            }
+        }
+    }
+}

@@ -1,0 +1,58 @@
+package dev.jellyfinrust.client.data
+
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.Fields
+import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.JellyfinApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+
+data class LatestRow(val library: BaseItemDto, val items: List<BaseItemDto>)
+
+data class HomeData(val resume: List<BaseItemDto>, val latest: List<LatestRow>)
+
+/** What the home screen needs. */
+fun interface HomeSource {
+    suspend fun home(): HomeData
+}
+
+/**
+ * Browsing calls. Every call goes through [Connectivity.guard], so a network failure re-checks
+ * the server; a rejected token signs out through the API's unauthorized hook.
+ */
+class LibraryRepository(
+    private val api: JellyfinApi,
+    private val connectivity: Connectivity,
+) : HomeSource {
+    /** The libraries this client can browse: movies and shows. */
+    suspend fun libraries(): List<BaseItemDto> = connectivity.guard {
+        api.userViews().filter { it.collectionType in BROWSABLE }
+    }
+
+    override suspend fun home(): HomeData = coroutineScope {
+        val resume = async { connectivity.guard { api.resume() } }
+        val latest = libraries().map { library ->
+            async { LatestRow(library, connectivity.guard { api.latest(library.id) }) }
+        }
+        HomeData(resume.await(), latest.awaitAll().filter { it.items.isNotEmpty() })
+    }
+
+    suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int = PAGE_SIZE): ItemsResult =
+        connectivity.guard {
+            val type = if (collectionType == "tvshows") "Series" else "Movie"
+            api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
+        }
+
+    suspend fun item(id: String): BaseItemDto = connectivity.guard { api.item(id) }
+
+    suspend fun seasons(seriesId: String): List<BaseItemDto> = connectivity.guard { api.seasons(seriesId) }
+
+    suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto> =
+        connectivity.guard { api.episodes(seriesId, seasonId) }
+
+    companion object {
+        const val PAGE_SIZE = 50
+        private val BROWSABLE = setOf("movies", "tvshows")
+    }
+}
