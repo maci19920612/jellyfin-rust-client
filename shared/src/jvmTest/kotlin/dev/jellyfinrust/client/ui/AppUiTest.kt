@@ -9,6 +9,10 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.testing.FakePlatformServices
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import dev.jellyfinrust.client.testing.MockServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +20,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import dev.jellyfinrust.client.ui.navigation.Route
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class AppUiTest {
@@ -68,6 +74,31 @@ class AppUiTest {
         onNodeWithTag("nav.back").assertDoesNotExist() // the player has its own way out
         onNodeWithTag("player.close").performClick()
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun systemBackLeavesThePlayerTheWayItsCloseButtonDoes() = runComposeUiTest {
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie"}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitUntil { player.opened != null }
+        runBlocking { graph.awaitPlaybackReports() }
+        runOnIdle { assertTrue(graph.navigator.systemBack()) } // Android's Back
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runBlocking { graph.awaitPlaybackReports() }
+        assertEquals(
+            listOf("/Sessions/Playing", "/Sessions/Playing/Stopped"),
+            server.requests.map { it.url.encodedPath }.filter { it.startsWith("/Sessions/Playing") },
+        )
+        waitUntil { player.released }
     }
 
     @Test
