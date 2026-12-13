@@ -8,8 +8,12 @@ sealed interface PlaybackSource {
     data class Remote(val url: String, val headers: Map<String, String>) : PlaybackSource
 }
 
-/** A subtitle file next to the video (a server URL or a local path). */
-data class ExternalSubtitle(val uri: String, val title: String?, val language: String?)
+/**
+ * A subtitle file next to the video (a server URL or a local path). [content] is the file itself,
+ * already downloaded, when the player must not fetch [uri]: it would have to send the token to the
+ * video's redirect target too (see [SameOriginRedirects]).
+ */
+data class ExternalSubtitle(val uri: String, val title: String?, val language: String?, val content: ByteArray? = null)
 
 enum class PlayerStatus { Idle, Loading, Playing, Paused, Buffering, Ended, Error }
 

@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.player
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
+import dev.jellyfinrust.client.playback.SameOriginRedirects
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
@@ -11,7 +12,7 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
     val session = { graph.sessionRepository.session.value }
     return PlayerModel(
         itemId = itemId,
-        resolver = PlaybackSourceResolver(graph.libraryRepository, session, graph.clientInfo),
+        resolver = PlaybackSourceResolver(graph.libraryRepository, session, graph.clientInfo, SameOriginRedirects(graph.http.engine)),
         createPlayer = graph.platform::createVideoPlayer,
         reporter = PlaybackReporter(
             graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,

@@ -86,6 +86,18 @@ class MpvPlayerTest {
     }
 
     @Test
+    fun addsASubtitleGivenAsItsContent() = runBlocking<Unit> {
+        val p = newPlayer()
+        p.setPaused(true)
+        // Not valid UTF-8, which a text URL couldn't carry; hex:// takes any bytes.
+        val content = "1\n00:00:00,000 --> 00:00:02,000\nCaf\u00e9\n".toByteArray(Charsets.ISO_8859_1)
+        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), listOf(ExternalSubtitle("http://h/sub.srt", "French", "fre", content)), 0)
+        val track = p.awaitState { it.subtitleTracks.isNotEmpty() }.subtitleTracks.single()
+        assertEquals("French", track.title)
+        assertTrue(track.external)
+    }
+
+    @Test
     fun sendsTheHeaderForRemoteSources() = runBlocking<Unit> {
         val clip = Files.readAllBytes(File(MpvTestSupport.clipPath).toPath())
         val auth = """MediaBrowser Client="Jellyfin Rust", Device="Mac", Token="secret""""

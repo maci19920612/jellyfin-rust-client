@@ -9,6 +9,7 @@ import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
+import dev.jellyfinrust.client.playback.SameOriginRedirects
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,7 +39,8 @@ class LivePlayerTest {
         try {
             val movies = api.userViews().first { it.collectionType == "movies" }
             val testMovieId = api.items(movies.id, listOf("Movie"), 0, 50, Fields.GRID).items.first { it.name == "Test Movie" }.id
-            val resolved = PlaybackSourceResolver(ItemSource { api.item(it) }, { session }, clientInfo).resolve(testMovieId)
+            val resolved = PlaybackSourceResolver(ItemSource { api.item(it) }, { session }, clientInfo, SameOriginRedirects(platformEngine.create()))
+                .resolve(testMovieId)
             assertEquals(1, resolved.subtitles.size, "the external .srt")
 
             player.setPaused(true)

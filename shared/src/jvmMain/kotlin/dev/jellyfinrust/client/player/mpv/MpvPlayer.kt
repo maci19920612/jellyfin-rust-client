@@ -188,7 +188,9 @@ class MpvPlayer(
         val subtitles = pendingSubtitles
         pendingSubtitles = emptyList()
         for (s in subtitles) {
-            val args = arrayOf<String?>("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
+            // mpv reads a hex:// URL's bytes from the URL itself, so a downloaded file goes over as it is.
+            val target = s.content?.let { "hex://" + it.toHexString() } ?: s.uri
+            val args = arrayOf<String?>("sub-add", target, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
             val result = api.mpv_command_async(handle, SUB_ADD_REPLY, args)
             if (result < 0) log("sub-add failed: ${api.mpv_error_string(result)}")
         }
