@@ -132,4 +132,29 @@ class AppGraphTest {
         assertTrue(graph.pendingWorkDone())
         scope.cancel()
     }
+
+    @Test
+    fun signOutThenQuitRevokesTheTokenWithinTheExitBudget() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val logoutStarted = CompletableDeferred<Unit>()
+        val logoutDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        server.on("/Sessions/Logout") {
+            logoutStarted.complete(Unit)
+            delay(300)
+            logoutDone.set(true)
+            respond("", HttpStatusCode.NoContent)
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        // A playback report stuck on a slow network: sign-out waits for it only so long.
+        graph.playbackReports.enqueue { logoutStarted.await() }
+
+        graph.signOut()
+        pendingWorkShutdownHook(graph).run() // the default exit budget, as on Cmd+Q right after signing out
+
+        assertTrue(logoutDone.get(), "the server was told before the app closed its connections")
+        scope.cancel()
+    }
 }

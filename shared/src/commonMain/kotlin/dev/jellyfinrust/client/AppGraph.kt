@@ -110,7 +110,7 @@ class AppGraph private constructor(
     fun signOut() {
         val ended = sessionRepository.session.value // the one on screen now, not whatever is current later
         pendingScope.launch {
-            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(REPORTS_WAIT_MS) { playbackReports.flush() } })
+            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(REPORTS_BEFORE_LOGOUT_MS) { playbackReports.flush() } })
         }
     }
 
@@ -138,6 +138,12 @@ class AppGraph private constructor(
     }
 
     companion object {
+        /** How long a sign-out lets playback reports made with the session go out before revoking it. */
+        const val REPORTS_BEFORE_LOGOUT_MS = 2_000L
+
+        /** How long the app waits at exit for pending work: a sign-out's report wait and logout, with a margin. */
+        const val EXIT_WAIT_MS = REPORTS_BEFORE_LOGOUT_MS + JellyfinApi.LOGOUT_TIMEOUT_MS + 1_000L
+
         /** Builds and starts the graph, reporting any failure (including native library errors) instead of throwing. */
         suspend fun startOrFail(
             createPlatform: () -> PlatformServices,
@@ -198,6 +204,6 @@ class AppGraph private constructor(
         }
 
         private const val DEVICE_ID_KEY = "device_id"
-        private const val REPORTS_WAIT_MS = 5_000L
+
     }
 }

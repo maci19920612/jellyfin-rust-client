@@ -247,7 +247,7 @@ class JellyfinApi(
             send(rejected = null) {
                 http.post("${c.baseUrl}/Sessions/Logout") {
                     auth(c.token)
-                    timeout { requestTimeoutMillis = 5_000 }
+                    timeout { requestTimeoutMillis = LOGOUT_TIMEOUT_MS }
                 }
             }
         } catch (_: ApiException) {
@@ -330,9 +330,11 @@ class JellyfinApi(
         }
     }
 
-    private companion object {
-        const val MAX_POST_REDIRECTS = 5
-        const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
-        const val RESOLVE_TIMEOUT_MS = 20_000L
+    companion object {
+        /** The longest a sign-out's server call may take; the exit wait is sized from it. */
+        const val LOGOUT_TIMEOUT_MS = 5_000L
+        private const val MAX_POST_REDIRECTS = 5
+        private const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
+        private const val RESOLVE_TIMEOUT_MS = 20_000L
     }
 }
