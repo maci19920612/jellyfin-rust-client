@@ -3,9 +3,8 @@ package dev.jellyfinrust.client.data
 import dev.jellyfinrust.client.api.BaseItemDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +14,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -28,7 +28,8 @@ class SidebarLibraries(
 ) {
     private val current = MutableStateFlow(emptyList<BaseItemDto>())
     val libraries: StateFlow<List<BaseItemDto>> = current.asStateFlow()
-    private val retries = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** Conflated, so a retry asked for while no session is being watched is kept, not dropped. */
+    private val retries = Channel<Unit>(Channel.CONFLATED)
 
     fun start(scope: CoroutineScope) {
         scope.launch {
@@ -37,7 +38,7 @@ class SidebarLibraries(
                 if (token == null) return@collectLatest
                 var loaded = false
                 val comeBack = online.distinctUntilChanged().filter { it }.map { }
-                merge(flowOf(Unit), comeBack, retries).collect {
+                merge(flowOf(Unit), comeBack, retries.receiveAsFlow()).collect {
                     if (loaded) return@collect
                     try {
                         current.value = source()
@@ -54,6 +55,6 @@ class SidebarLibraries(
 
     /** Loads the list again if the last attempt failed. */
     fun retry() {
-        retries.tryEmit(Unit)
+        retries.trySend(Unit)
     }
 }

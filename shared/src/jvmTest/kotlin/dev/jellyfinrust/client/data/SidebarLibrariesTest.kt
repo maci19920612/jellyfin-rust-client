@@ -68,6 +68,20 @@ class SidebarLibrariesTest {
     }
 
     @Test
+    fun retryAskedForDuringSignInIsKept() = runTest {
+        var failures = 1
+        val s = SidebarLibraries(
+            source = { calls++; if (failures-- > 0) throw ApiException.Network(IOException("x")) else movies },
+            token = token,
+            online = online,
+        ).also { it.start(backgroundScope) }
+        s.retry() // Home's Retry, before the new session's load has started
+        token.value = "t1"
+        runCurrent()
+        assertEquals(listOf("Movies"), s.names())
+    }
+
+    @Test
     fun loadedListIsNotFetchedAgain() = runTest {
         val s = sidebar()
         token.value = "t1"
