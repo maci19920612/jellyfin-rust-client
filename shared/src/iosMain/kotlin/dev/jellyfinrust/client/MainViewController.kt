@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.jellyfinrust.client.platform.IosPlatformServices
 import dev.jellyfinrust.client.ui.App
+import dev.jellyfinrust.client.ui.StartupErrorScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
@@ -23,6 +25,16 @@ private val graph = appScope.async(start = CoroutineStart.LAZY) {
 @Suppress("FunctionName", "unused") // Called from Swift.
 fun MainViewController(): UIViewController = ComposeUIViewController {
     var ready by remember { mutableStateOf<AppGraph?>(null) }
-    LaunchedEffect(Unit) { ready = graph.await() }
+    var failure by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        try {
+            ready = graph.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e.message ?: e.toString()
+        }
+    }
+    failure?.let { StartupErrorScreen(IosPlatformServices().dirs.root.toString(), it) }
     ready?.let { App(it) }
 }

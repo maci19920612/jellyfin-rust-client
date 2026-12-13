@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.ui.App
+import dev.jellyfinrust.client.ui.StartupErrorScreen
+import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,7 +21,17 @@ class MainActivity : ComponentActivity() {
         val deferred = (application as JellyfinApplication).graph
         setContent {
             var graph by remember { mutableStateOf<AppGraph?>(null) }
-            LaunchedEffect(Unit) { graph = deferred.await() }
+            var failure by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(Unit) {
+                try {
+                    graph = deferred.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failure = e.message ?: e.toString()
+                }
+            }
+            failure?.let { StartupErrorScreen(filesDir.absolutePath, it) }
             graph?.let { App(it) }
         }
     }
