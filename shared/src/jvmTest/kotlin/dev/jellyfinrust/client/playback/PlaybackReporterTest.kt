@@ -5,6 +5,7 @@ import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.PlaybackReport
 import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.testing.MockServer
@@ -19,6 +20,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -47,11 +49,15 @@ class PlaybackReporterTest {
             check(!credentialsFail) { "unexpected failure" }
             testSession.credentials()
         }
-        val connectivity = Connectivity(backgroundScope, probe = { online })
+        probeResult = online
+        connectivity = Connectivity(backgroundScope, probe = { probeResult })
         connectivity.start()
         runCurrent()
         return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, queue)
     }
+
+    private lateinit var connectivity: Connectivity
+    private var probeResult: Boolean? = true
 
     private fun reports(path: String): List<PlaybackReport> = server.requests
         .filter { it.url.encodedPath == path }
@@ -118,16 +124,31 @@ class PlaybackReporterTest {
     }
 
     @Test
-    fun offlineSkipsServerButStoresLocally() = runTest {
+    fun reportsGoOutEvenWhileConnectivityStillSaysOffline() = runTest {
+        // The stream doesn't go through Connectivity, so it can read Offline for a while after the server is back.
+        val r = reporter(online = false)
+        assertEquals(ConnectionState.Offline, connectivity.state.value)
+        probeResult = true // the server is back; Connectivity hasn't probed again yet
+        r.begin(item, "ms1", storeLocally = false)
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(listOf("/Sessions/Playing", "/Sessions/Playing/Stopped"), server.requests.map { it.url.encodedPath })
+        assertEquals(ConnectionState.Online, connectivity.state.value) // a report that went through says so
+    }
+
+    @Test
+    fun anUnreachableServerStillLeavesTheLocalCopy() = runTest {
+        for (path in listOf("/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped")) {
+            server.on(path) { throw IOException("unreachable") }
+        }
         val r = reporter(online = false)
         r.begin(item, "ms1", storeLocally = true)
         now = 5_000
         r.progress(10_000, 600_000, paused = false)
         r.flush()
-        assertEquals(emptyList(), server.requests.map { it.url.encodedPath })
         val row = assertNotNull(stored())
         assertEquals(100_000_000, row.positionTicks)
-        assertFalse(row.synced)
+        assertFalse(row.synced) // for the progress sync to send later
         assertFalse(row.played)
         assertEquals(5_000, row.updatedAt)
         now = 9_000
@@ -135,6 +156,7 @@ class PlaybackReporterTest {
         r.flush()
         assertEquals(300_000_000, stored()!!.positionTicks)
         assertEquals(9_000, stored()!!.updatedAt)
+        assertFalse(stored()!!.synced)
     }
 
     @Test

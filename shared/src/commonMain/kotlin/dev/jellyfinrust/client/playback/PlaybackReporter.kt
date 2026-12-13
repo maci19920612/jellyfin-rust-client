@@ -5,7 +5,6 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.Credentials
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.PlaybackReport
-import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.credentials
@@ -23,7 +22,7 @@ interface PlaybackReporting {
 }
 
 /**
- * Reports playback to the server (start, progress, stop) unless it's offline, and, for downloaded items,
+ * Reports playback to the server (start, progress, stop), and, for downloaded items,
  * stores the position locally so it survives being offline. Reports run in order on [queue], which
  * outlives the player screen, so the stop report isn't cut off when the screen closes. Server
  * failures are swallowed: a missed report must never stop playback.
@@ -84,12 +83,13 @@ class PlaybackReporter(
     private fun enqueue(work: suspend () -> Unit) = queue.enqueue(work)
 
     /**
-     * True when the server took the report. Skipped only when the server is known to be offline:
-     * Unknown (just started, or just signed out) still tries, as each report carries its session.
-     * Any failure is swallowed: it must not stop playback or the local copy.
+     * True when the server took the report. Every report is tried, whatever [connectivity] says:
+     * the stream doesn't go through it, so it can still read Offline after the server is back. A
+     * success marks the server Online, a network failure re-probes. When it fails, a downloaded
+     * item's local copy stays unsynced; the progress sync (Task 14) sends it later. Any failure is
+     * swallowed: it must not stop playback or the local copy.
      */
     private suspend fun send(call: suspend () -> Unit): Boolean {
-        if (connectivity.state.value == ConnectionState.Offline) return false
         return try {
             connectivity.guard { call() }
             true
