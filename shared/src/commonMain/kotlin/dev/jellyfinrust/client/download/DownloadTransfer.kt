@@ -112,7 +112,7 @@ class DownloadTransfer(
             HttpStatusCode.NotFound -> throw TransferException.NotFound()
             HttpStatusCode.Unauthorized -> throw TransferException.Unauthorized()
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
-                val total = expectedBytes ?: range?.total
+                val total = range?.total ?: expectedBytes // the server's own size first: metadata can be stale
                 if (existing > 0 && existing == total) return existing
                 throw StartOver()
             }
@@ -122,10 +122,11 @@ class DownloadTransfer(
         if (append && range != null && range.start != existing) throw TransferException.SizeMismatch(existing, range.start)
         val length = response.contentLength()
         val serverTotal = if (append) range?.total ?: length?.plus(existing) else length
-        if (expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) {
-            throw TransferException.SizeMismatch(expectedBytes, serverTotal) // the file changed on the server
+        if (append && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) {
+            throw TransferException.SizeMismatch(expectedBytes, serverTotal) // the part is of a file that has changed
         }
-        val total = expectedBytes ?: serverTotal ?: throw TransferException.UnknownSize()
+        // From the start, the stream knows its size better than the item's metadata (a replaced file not yet rescanned).
+        val total = serverTotal ?: expectedBytes ?: throw TransferException.UnknownSize()
 
         val written = writeBody(response, part, append, start, total, onProgress)
         // Ended early without an error (a restarting server, a proxy): what arrived is good, so resume later.

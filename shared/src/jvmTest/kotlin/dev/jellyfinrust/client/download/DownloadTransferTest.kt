@@ -124,9 +124,28 @@ class DownloadTransferTest {
     }
 
     @Test
-    fun serverSizeDiffersFromExpectedFailsBeforeWriting() = runTest {
+    fun staleExpectedSizeTrustsTheStream() = runTest {
+        // The library wasn't rescanned after the file was replaced: its Size is old, the stream is right.
+        assertEquals(source.size.toLong(), run(expected = source.size + 10L))
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun resumingAPartOfADifferentSizeIsAMismatchBeforeWriting() = runTest {
+        prewrite(source.copyOf(1_000))
+
         assertFailsWith<TransferException.SizeMismatch> { run(expected = source.size + 10L) }
-        assertTrue(!SystemFileSystem.exists(part) || readPart().isEmpty())
+
+        assertEquals(1_000, readPart().size)
+    }
+
+    @Test
+    fun completePartWithAStaleExpectedSizeIsComplete() = runTest {
+        prewrite(source)
+
+        assertEquals(source.size.toLong(), run(expected = source.size + 10L))
+
+        assertEquals(listOf<String?>("bytes=${source.size}-"), server.ranges)
     }
 
     @Test
