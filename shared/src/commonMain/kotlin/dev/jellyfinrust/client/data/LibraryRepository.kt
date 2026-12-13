@@ -45,7 +45,7 @@ class LibraryRepository(
 ) : HomeSource, PageSource, SeriesSource {
     /** The libraries this client can browse: movies and shows. */
     suspend fun libraries(): List<BaseItemDto> = connectivity.guard {
-        api.userViews().filter { it.collectionType in BROWSABLE }
+        api.userViews().filter { it.collectionType in BROWSABLE }.distinctBy { it.id }
     }
 
     override suspend fun home(): HomeData = coroutineScope {
@@ -56,11 +56,11 @@ class LibraryRepository(
             async { library to attempt { connectivity.guard { api.latest(library.id) } } }
         }.awaitAll()
         val resumeResult = resume.await()
-        // Rows key on item ids, so an item the server lists twice is shown once.
+        // Only what the app can open, and once each: rows key on item ids.
+        fun shown(items: Result<List<BaseItemDto>>) = items.getOrDefault(emptyList()).filter { it.isOpenable() }.distinctBy { it.id }
         val home = HomeData(
-            resumeResult.getOrDefault(emptyList()).distinctBy { it.id },
-            latest.map { (library, items) -> LatestRow(library, items.getOrDefault(emptyList()).distinctBy { it.id }) }
-                .filter { it.items.isNotEmpty() },
+            shown(resumeResult),
+            latest.map { (library, items) -> LatestRow(library, shown(items)) }.filter { it.items.isNotEmpty() },
         )
         // Nothing to show because calls failed is an error with Retry, not an empty server.
         val failure = (listOf(resumeResult, libraries) + latest.map { it.second }).firstNotNullOfOrNull { it.exceptionOrNull() }

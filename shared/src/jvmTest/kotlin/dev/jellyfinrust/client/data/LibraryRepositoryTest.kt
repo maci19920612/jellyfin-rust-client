@@ -148,6 +148,38 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun itemsTheAppCantOpenAreLeftOut() = runTest {
+        val (repo) = repo()
+        val boxSet = BaseItemDto(id = "b1", name = "Collection", type = "BoxSet")
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l2", "Shows", "tvshows"))))
+        server.json("/Users/u1/Items/Resume", items(listOf(movie("m1"), boxSet)))
+        server.on("/Users/u1/Items/Latest") { request ->
+            val body = if (request.url.parameters["ParentId"] == "l1") array(listOf(boxSet, movie("m2"))) else array(listOf(boxSet))
+            respond(body, HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
+        }
+        val home = repo.home()
+        assertEquals(listOf("m1"), home.resume.map { it.id })
+        assertEquals(listOf("Movies"), home.latest.map { it.library.name })
+        assertEquals(listOf("m2"), home.latest.single().items.map { it.id })
+    }
+
+    @Test
+    fun onlyUnopenableItemsWhileTheRestFailedIsAnError() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"))))
+        server.json("/Users/u1/Items/Resume", items(listOf(BaseItemDto(id = "b1", name = "Collection", type = "BoxSet"))))
+        server.on("/Users/u1/Items/Latest") { respond("", HttpStatusCode.InternalServerError) }
+        assertFailsWith<ApiException.Http> { repo.home() }
+    }
+
+    @Test
+    fun aLibraryListedTwiceIsShownOnce() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l1", "Movies", "movies"))))
+        assertEquals(listOf("l1"), repo.libraries().map { it.id })
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))
