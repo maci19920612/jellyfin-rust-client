@@ -31,4 +31,14 @@ class FormattingTest {
         assertEquals("S1:E2 · Pilot", episodeLabel(episode("e1", season = 1, number = 2, name = "Pilot")))
         assertEquals("Pilot", episodeLabel(episode("e1", name = "Pilot").copy(parentIndexNumber = null, indexNumber = null)))
     }
+
+    @Test
+    fun bytesInDecimalUnits() {
+        assertEquals("0 B", formatBytes(0))
+        assertEquals("999 B", formatBytes(999))
+        assertEquals("1.0 KB", formatBytes(1_000))
+        assertEquals("19.7 MB", formatBytes(19_675_354))
+        assertEquals("2.0 MB", formatBytes(1_981_887))
+        assertEquals("4.3 GB", formatBytes(4_294_967_296))
+    }
 }

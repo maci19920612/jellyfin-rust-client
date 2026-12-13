@@ -57,6 +57,26 @@ data class ExternalSubtitle(val index: Int, val path: String, val language: Stri
 /** A finished download on disk, ready to play without the server. */
 data class LocalMedia(val path: String, val item: BaseItemDto, val subtitles: List<ExternalSubtitle>)
 
+/** The current user's downloads, for the Downloads screen. */
+interface DownloadsSource {
+    fun downloads(): Flow<List<DownloadEntity>>
+    fun containers(): Flow<List<OfflineContainerEntity>>
+
+    /** The saved poster of [itemId] for the current user, or null. Reads the disk: call it off the UI thread. */
+    fun localImage(itemId: String): String?
+}
+
+/** What the download buttons do. */
+interface DownloadControls {
+    suspend fun requestItem(itemId: String)
+    suspend fun requestSeason(seriesId: String, seasonId: String)
+    suspend fun requestSeries(seriesId: String)
+    suspend fun pause(itemId: String)
+    suspend fun resume(itemId: String)
+    suspend fun delete(itemId: String)
+    suspend fun deleteSeries(seriesId: String)
+}
+
 /**
  * The download queue. One worker takes the current user's queued rows in order, one at a time,
  * and streams each to a `.part` file that becomes the media file only once it is complete.
@@ -80,7 +100,7 @@ class DownloadManager(
     private val retryDelaysMs: List<Long> = listOf(2_000, 10_000, 30_000),
     private val progressIntervalMs: Long = 500,
     private val ioContext: CoroutineContext = Dispatchers.IO,
-) {
+) : DownloadsSource, DownloadControls {
     private class Running(val owner: Owner, val itemId: String, val job: Job)
 
     /** Guards row state changes against the running transfer, and [running]. */
@@ -92,15 +112,25 @@ class DownloadManager(
     private val owner: Flow<Owner?> = session.map { it?.owner() }.distinctUntilChanged()
 
     /** The current user's downloads, in queue order within each series. */
-    fun downloads(): Flow<List<DownloadEntity>> =
+    override fun downloads(): Flow<List<DownloadEntity>> =
         owner.flatMapLatest { o -> if (o == null) flowOf(emptyList()) else dao.observeForUser(o.serverId, o.userId) }
 
     /** The current user's offline series and seasons. */
-    fun containers(): Flow<List<OfflineContainerEntity>> =
+    override fun containers(): Flow<List<OfflineContainerEntity>> =
         owner.flatMapLatest { o -> if (o == null) flowOf(emptyList()) else containers.observeForUser(o.serverId, o.userId) }
 
     fun observe(itemId: String): Flow<DownloadEntity?> =
         owner.flatMapLatest { o -> if (o == null) flowOf(null) else dao.observe(o.serverId, o.userId, itemId) }
+
+    override fun localImage(itemId: String): String? {
+        val o = currentOwner() ?: return null
+        val file = try {
+            dirs.imageFile(o, itemId)
+        } catch (_: IllegalArgumentException) {
+            return null // not an id this app ever saved a file for
+        }
+        return file.takeIf(::onDisk)?.toString()
+    }
 
     /** Recovers rows a quit cut off, then runs the worker. */
     fun start() {
@@ -124,7 +154,7 @@ class DownloadManager(
     // --- Requests -------------------------------------------------------------------------------
 
     /** Queues a movie or an episode (a series or season id queues all its episodes). */
-    suspend fun requestItem(itemId: String): Unit = withContext(ioContext) {
+    override suspend fun requestItem(itemId: String): Unit = withContext(ioContext) {
         val s = requireSession()
         val item = api.item(itemId)
         when (item.type) {
@@ -150,7 +180,7 @@ class DownloadManager(
     }
 
     /** Queues every episode the season has now. */
-    suspend fun requestSeason(seriesId: String, seasonId: String): Unit = withContext(ioContext) {
+    override suspend fun requestSeason(seriesId: String, seasonId: String): Unit = withContext(ioContext) {
         val s = requireSession()
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
@@ -160,7 +190,7 @@ class DownloadManager(
     }
 
     /** Queues every episode the series has now. */
-    suspend fun requestSeries(seriesId: String): Unit = withContext(ioContext) {
+    override suspend fun requestSeries(seriesId: String): Unit = withContext(ioContext) {
         val s = requireSession()
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
@@ -253,7 +283,7 @@ class DownloadManager(
     // --- Control --------------------------------------------------------------------------------
 
     /** Stops the transfer and keeps the part file, so [resume] continues where it stopped. */
-    suspend fun pause(itemId: String): Unit = withContext(ioContext) {
+    override suspend fun pause(itemId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         val job = mutex.withLock {
             val row = dao.get(o.serverId, o.userId, itemId) ?: return@withContext
@@ -268,7 +298,7 @@ class DownloadManager(
     }
 
     /** Re-queues a paused or failed download. */
-    suspend fun resume(itemId: String): Unit = withContext(ioContext) {
+    override suspend fun resume(itemId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         mutex.withLock {
             val row = dao.get(o.serverId, o.userId, itemId) ?: return@withContext
@@ -279,7 +309,7 @@ class DownloadManager(
     }
 
     /** Cancels and removes a download: its files, its row, and series or season rows left empty. */
-    suspend fun delete(itemId: String): Unit = withContext(ioContext) {
+    override suspend fun delete(itemId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         AppDirs.safeId(itemId)
         var row: DownloadEntity? = null
@@ -295,7 +325,7 @@ class DownloadManager(
     }
 
     /** Deletes every episode of a series and its offline series and season rows. */
-    suspend fun deleteSeries(seriesId: String): Unit = withContext(ioContext) {
+    override suspend fun deleteSeries(seriesId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         for (row in dao.forSeries(o.serverId, o.userId, seriesId)) delete(row.itemId)
         for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
