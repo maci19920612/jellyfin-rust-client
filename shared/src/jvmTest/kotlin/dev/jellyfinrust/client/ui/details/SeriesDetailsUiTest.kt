@@ -1,0 +1,45 @@
+package dev.jellyfinrust.client.ui.details
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.series
+import dev.jellyfinrust.client.ui.components.Loadable
+import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class SeriesDetailsUiTest {
+    private val seasons = listOf(
+        BaseItemDto(id = "season-1", name = "Season 1", type = "Season"),
+        BaseItemDto(id = "season-2", name = "Season 2", type = "Season"),
+    )
+    private val data = SeriesData(series("s1", "Test Show"), seasons, "season-1", Loadable.Ready(listOf(episode("e1"), episode("e2", number = 2))))
+
+    @Test
+    fun switchingSeasonCallsBack() = runComposeUiTest {
+        var selected: String? = null
+        setContent { JellyfinTheme { SeriesDetailsContent(data, { null }, { selected = it }, {}) } }
+        onNodeWithTag("season.Season 2").performClick()
+        assertEquals("season-2", selected)
+    }
+
+    @Test
+    fun showsEpisodesOfSelectedSeason() = runComposeUiTest {
+        setContent { JellyfinTheme { SeriesDetailsContent(data, { null }, {}, {}) } }
+        onNodeWithTag("episode.e1").assertExists()
+        onNodeWithTag("episode.e2").assertExists()
+    }
+
+    @Test
+    fun clickEpisodePlays() = runComposeUiTest {
+        var played: String? = null
+        setContent { JellyfinTheme { SeriesDetailsContent(data, { null }, {}, { played = it.id }) } }
+        onNodeWithTag("episode.e2").performClick()
+        assertEquals("e2", played)
+    }
+}

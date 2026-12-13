@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
@@ -89,5 +90,17 @@ fun SidebarItem(icon: ImageVector, label: String, selected: Boolean, onClick: ()
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (selected) colors.primary else colors.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selected) colors.onSurface else colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.Box(
+        modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack)
+            .testTag("nav.back"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
     }
 }

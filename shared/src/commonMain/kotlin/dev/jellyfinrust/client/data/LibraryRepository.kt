@@ -22,6 +22,17 @@ fun interface PageSource {
     suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult
 }
 
+/** One item with its details. */
+fun interface ItemSource {
+    suspend fun item(id: String): BaseItemDto
+}
+
+/** A series, its seasons and their episodes. */
+interface SeriesSource : ItemSource {
+    suspend fun seasons(seriesId: String): List<BaseItemDto>
+    suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto>
+}
+
 /**
  * Browsing calls. Every call goes through [Connectivity.guard], so a network failure re-checks
  * the server; a rejected token signs out through the API's unauthorized hook.
@@ -29,7 +40,7 @@ fun interface PageSource {
 class LibraryRepository(
     private val api: JellyfinApi,
     private val connectivity: Connectivity,
-) : HomeSource, PageSource {
+) : HomeSource, PageSource, SeriesSource {
     /** The libraries this client can browse: movies and shows. */
     suspend fun libraries(): List<BaseItemDto> = connectivity.guard {
         api.userViews().filter { it.collectionType in BROWSABLE }
@@ -49,11 +60,11 @@ class LibraryRepository(
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
         }
 
-    suspend fun item(id: String): BaseItemDto = connectivity.guard { api.item(id) }
+    override suspend fun item(id: String): BaseItemDto = connectivity.guard { api.item(id) }
 
-    suspend fun seasons(seriesId: String): List<BaseItemDto> = connectivity.guard { api.seasons(seriesId) }
+    override suspend fun seasons(seriesId: String): List<BaseItemDto> = connectivity.guard { api.seasons(seriesId) }
 
-    suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto> =
+    override suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto> =
         connectivity.guard { api.episodes(seriesId, seasonId) }
 
     companion object {

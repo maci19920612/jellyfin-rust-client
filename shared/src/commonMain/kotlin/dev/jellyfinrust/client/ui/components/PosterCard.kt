@@ -51,6 +51,18 @@ fun posterModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     return ApiUrls.image(session.serverUrl, id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 3 / 2)
 }
 
+/** A wide backdrop resized by the server, or null when the item has none. */
+fun backdropModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
+    item.backdropImageTags.firstOrNull()?.let { tag ->
+        ApiUrls.image(session.serverUrl, item.id, type = "Backdrop", tag = tag, fillWidth = widthPx)
+    }
+
+/** A 16:9 episode thumbnail resized by the server, or null when it has none. */
+fun thumbModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
+    item.imageTags["Primary"]?.let { tag ->
+        ApiUrls.image(session.serverUrl, item.id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
+    }
+
 /** How much of the item has been watched, or null when it hasn't been started. */
 fun watchedFraction(item: BaseItemDto): Float? {
     val position = item.userData?.playbackPositionTicks ?: 0

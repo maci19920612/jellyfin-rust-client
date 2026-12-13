@@ -1,0 +1,43 @@
+package dev.jellyfinrust.client.ui.details
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class MovieDetailsUiTest {
+    @Test
+    fun resumeLabelWhenPartlyWatched() = runComposeUiTest {
+        setContent { JellyfinTheme { MovieDetailsContent(movie("m1", positionTicks = 7_510_000_000), null, null, {}) {} } }
+        onNodeWithTag("details.play").assertTextContains("Resume 12:31")
+    }
+
+    @Test
+    fun playLabelWhenUnwatched() = runComposeUiTest {
+        var played = 0
+        setContent { JellyfinTheme { MovieDetailsContent(movie("m1"), null, null, { played++ }) {} } }
+        onNodeWithTag("details.play").assertTextContains("Play")
+        onNodeWithTag("details.play").performClick()
+        assertEquals(1, played)
+    }
+
+    @Test
+    fun missingOverviewAndYearRenders() = runComposeUiTest {
+        setContent { JellyfinTheme { MovieDetailsContent(movie("m1", "Bare", year = null, runtime = null), null, null, {}) {} } }
+        onNodeWithText("Bare").assertExists()
+    }
+
+    @Test
+    fun showsOverviewAndRuntime() = runComposeUiTest {
+        setContent { JellyfinTheme { MovieDetailsContent(movie("m1").copy(overview = "A test."), null, null, {}) {} } }
+        onNodeWithText("A test.").assertExists()
+        onNodeWithText("2020 · 1m").assertExists()
+    }
+}

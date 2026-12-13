@@ -1,0 +1,74 @@
+package dev.jellyfinrust.client.ui.details
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.data.ItemSource
+import dev.jellyfinrust.client.data.SeriesSource
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.series
+import dev.jellyfinrust.client.ui.components.Loadable
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DetailsModelTest {
+    private val seasons = listOf(
+        BaseItemDto(id = "season-1", name = "Season 1", type = "Season", indexNumber = 1),
+        BaseItemDto(id = "season-2", name = "Season 2", type = "Season", indexNumber = 2),
+    )
+    private var failEpisodes = false
+    private val source = object : SeriesSource {
+        override suspend fun item(id: String) = series(id, "Test Show")
+        override suspend fun seasons(seriesId: String) = seasons
+        override suspend fun episodes(seriesId: String, seasonId: String): List<BaseItemDto> {
+            if (failEpisodes) throw ApiException.Network(IOException("x"))
+            return if (seasonId == "season-1") listOf(episode("e1", number = 1), episode("e2", number = 2)) else listOf(episode("e3", season = 2))
+        }
+    }
+
+    @Test
+    fun movieLoads() = runTest {
+        val m = MovieDetailsModel(ItemSource { movie(it, "Test Movie") }, "m1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals("Test Movie", (m.state.value as Loadable.Ready).value.name)
+    }
+
+    @Test
+    fun seriesSelectsFirstSeasonAndLoadsEpisodes() = runTest {
+        val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        val data = (m.state.value as Loadable.Ready).value
+        assertEquals("season-1", data.selectedSeasonId)
+        assertEquals(listOf("e1", "e2"), (data.episodes as Loadable.Ready).value.map { it.id })
+    }
+
+    @Test
+    fun selectSeasonReloadsEpisodes() = runTest {
+        val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.selectSeason("season-2")
+        runCurrent()
+        val data = (m.state.value as Loadable.Ready).value
+        assertEquals("season-2", data.selectedSeasonId)
+        assertEquals(listOf("e3"), (data.episodes as Loadable.Ready).value.map { it.id })
+    }
+
+    @Test
+    fun episodeFailureShowsRetry() = runTest {
+        failEpisodes = true
+        val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertIs<Loadable.Failed>((m.state.value as Loadable.Ready).value.episodes)
+        failEpisodes = false
+        m.selectSeason("season-1")
+        runCurrent()
+        assertIs<Loadable.Ready<*>>((m.state.value as Loadable.Ready).value.episodes)
+    }
+}

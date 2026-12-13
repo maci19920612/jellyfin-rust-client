@@ -1,0 +1,63 @@
+package dev.jellyfinrust.client.ui.details
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.ui.components.LoadableContent
+
+@Composable
+fun MovieDetailsScreen(
+    model: MovieDetailsModel,
+    backdropModel: (BaseItemDto) -> Any?,
+    posterModel: (BaseItemDto) -> Any?,
+    onPlay: (BaseItemDto) -> Unit,
+    downloadSlot: @Composable (BaseItemDto) -> Unit,
+) {
+    val state by model.state.collectAsState()
+    LoadableContent(state, model::reload) { item ->
+        MovieDetailsContent(item, backdropModel(item), posterModel(item), { onPlay(item) }) { downloadSlot(item) }
+    }
+}
+
+@Composable
+fun MovieDetailsContent(
+    item: BaseItemDto,
+    backdropModel: Any?,
+    posterModel: Any?,
+    onPlay: () -> Unit,
+    downloadSlot: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("screen.movie")) {
+        DetailsHeader(item, backdropModel, posterModel) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlayButton(item, onPlay)
+                downloadSlot()
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayButton(item: BaseItemDto, onPlay: () -> Unit) {
+    val positionMs = (item.userData?.playbackPositionTicks ?: 0) / 10_000
+    Button(onClick = onPlay, modifier = Modifier.testTag("details.play")) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+        Text(if (positionMs > 0) "Resume ${formatPosition(positionMs)}" else "Play")
+    }
+}

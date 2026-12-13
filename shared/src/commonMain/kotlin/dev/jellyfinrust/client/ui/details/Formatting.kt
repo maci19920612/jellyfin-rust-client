@@ -1,0 +1,36 @@
+package dev.jellyfinrust.client.ui.details
+
+import dev.jellyfinrust.client.api.BaseItemDto
+
+private const val TICKS_PER_SECOND = 10_000_000L
+
+/** `1h 52m`, `45m`, rounded to the nearest minute and at least `1m`; null when unknown. */
+fun formatRuntime(ticks: Long?): String? {
+    if (ticks == null || ticks <= 0) return null
+    val minutes = ((ticks + TICKS_PER_SECOND * 30) / (TICKS_PER_SECOND * 60)).coerceAtLeast(1)
+    return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
+}
+
+/** `12:31` or `1:02:03`. */
+fun formatPosition(ms: Long): String {
+    val total = (ms.coerceAtLeast(0) / 1000)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    fun two(n: Long) = n.toString().padStart(2, '0')
+    return if (h > 0) "$h:${two(m)}:${two(s)}" else "$m:${two(s)}"
+}
+
+/** `S1:E2 · Title`, or the title alone when the numbers are unknown. */
+fun episodeLabel(item: BaseItemDto): String {
+    val numbers = listOfNotNull(item.parentIndexNumber?.let { "S$it" }, item.indexNumber?.let { "E$it" }).joinToString(":")
+    return if (numbers.isEmpty()) item.name else "$numbers · ${item.name}"
+}
+
+/** The line under a title: year, runtime, rating. */
+fun metadataLine(item: BaseItemDto): String = listOfNotNull(
+    item.productionYear?.toString(),
+    formatRuntime(item.runTimeTicks),
+    item.officialRating,
+    item.communityRating?.let { "★ ${(it * 10).toInt() / 10.0}" },
+).joinToString(" · ")

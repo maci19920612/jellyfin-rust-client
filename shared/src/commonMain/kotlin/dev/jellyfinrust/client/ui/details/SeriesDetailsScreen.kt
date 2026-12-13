@@ -1,0 +1,124 @@
+package dev.jellyfinrust.client.ui.details
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.ui.components.ErrorView
+import dev.jellyfinrust.client.ui.components.Loadable
+import dev.jellyfinrust.client.ui.components.LoadableContent
+
+@Composable
+fun SeriesDetailsScreen(
+    model: SeriesDetailsModel,
+    backdropModel: (BaseItemDto) -> Any?,
+    posterModel: (BaseItemDto) -> Any?,
+    thumbModel: (BaseItemDto) -> Any?,
+    onPlayEpisode: (BaseItemDto) -> Unit,
+    seriesDownloadSlot: @Composable (SeriesData) -> Unit = {},
+    seasonDownloadSlot: @Composable (SeriesData) -> Unit = {},
+    episodeDownloadSlot: @Composable (BaseItemDto) -> Unit = {},
+) {
+    val state by model.state.collectAsState()
+    LoadableContent(state, model::reload) { data ->
+        SeriesDetailsContent(
+            data, thumbModel, model::selectSeason, onPlayEpisode,
+            backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
+            seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
+            episodeDownloadSlot = episodeDownloadSlot,
+        )
+    }
+}
+
+@Composable
+fun SeriesDetailsContent(
+    data: SeriesData,
+    thumbModel: (BaseItemDto) -> Any?,
+    onSelectSeason: (String) -> Unit,
+    onPlayEpisode: (BaseItemDto) -> Unit,
+    backdropModel: Any? = null,
+    posterModel: Any? = null,
+    seriesDownloadSlot: @Composable () -> Unit = {},
+    seasonDownloadSlot: @Composable () -> Unit = {},
+    episodeDownloadSlot: @Composable (BaseItemDto) -> Unit = {},
+) {
+    LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item(key = "header") { DetailsHeader(data.series, backdropModel, posterModel) { seriesDownloadSlot() } }
+        item(key = "seasons") {
+            Row(Modifier.padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(data.seasons, key = { it.id }) { season ->
+                        FilterChip(
+                            selected = season.id == data.selectedSeasonId,
+                            onClick = { onSelectSeason(season.id) },
+                            label = { Text(season.name) },
+                            modifier = Modifier.testTag("season.${season.name}"),
+                        )
+                    }
+                }
+                seasonDownloadSlot()
+            }
+        }
+        when (val episodes = data.episodes) {
+            Loadable.Loading -> item(key = "episodes-loading") {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+            is Loadable.Failed -> item(key = "episodes-failed") {
+                Box(Modifier.height(160.dp)) { ErrorView(episodes.message) { data.selectedSeasonId?.let(onSelectSeason) } }
+            }
+            is Loadable.Ready -> items(episodes.value, key = { it.id }) { episode ->
+                EpisodeRow(episode, thumbModel(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, onPlay: () -> Unit, downloadSlot: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onPlay)
+            .padding(horizontal = 32.dp, vertical = 10.dp).testTag("episode.${episode.id}"),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            if (thumb != null) AsyncImage(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(episodeLabel(episode), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            formatRuntime(episode.runTimeTicks)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
+        }
+        Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+    }
+}
