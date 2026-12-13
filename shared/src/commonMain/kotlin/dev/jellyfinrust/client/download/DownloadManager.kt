@@ -703,6 +703,10 @@ class DownloadManager(
             part,
             size,
             onTotal = { total ->
+                // The stream's own size, before a byte is written: the check above went by metadata, which
+                // can be stale or say nothing. (At the end of a body without a length nothing is left to check.)
+                val left = total - sizeOf(part)
+                if (left > 0 && freeBytes(dirs.root) < left + FREE_SPACE_MARGIN) throw NotEnoughSpace()
                 finish(s, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { dao.upsert(it.copy(expectedBytes = total)) } }
             },
         ) { bytes ->
@@ -710,6 +714,9 @@ class DownloadManager(
             val now = clock()
             if (now - lastWrite >= progressIntervalMs) {
                 lastWrite = now
+                // A body without a length (or a disk something else fills) stops well before the disk is full;
+                // one that passed the checks above never gets this low.
+                if (freeBytes(dirs.root) < FREE_SPACE_MARGIN / 2) throw NotEnoughSpace()
                 dao.updateProgress(o.serverId, o.userId, itemId, bytes)
             }
         }

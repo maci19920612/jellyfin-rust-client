@@ -836,6 +836,45 @@ class DownloadManagerTest {
         assertEquals(0, range.requestCount)
     }
 
+    /** Serves m1's metadata with this size (null: none), whatever the stream really sends. */
+    private fun Harness.metadataSize(size: Long?) {
+        val m1 = movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", size)))
+        server.json("/Users/u1/Items/m1", ApiJson.encodeToString(BaseItemDto.serializer(), m1))
+    }
+
+    @Test
+    fun aStreamBiggerThanItsMetadataIsCheckedForSpaceOnceItSaysItsSize() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        h.metadataSize(1_000) // stale: the file was replaced by a bigger one
+        h.free = DownloadManager.FREE_SPACE_MARGIN + 50_000 // room for 1 000 bytes, not for 200 000
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Not enough space", failed.error)
+        assertEquals(1, range.requestCount)
+        assertEquals(0L, SystemFileSystem.metadataOrNull(dirs.partFile(owner, "m1", "mkv"))?.size ?: 0L, "nothing written")
+    }
+
+    @Test
+    fun aStreamWithoutALengthStopsBeforeTheDiskFills() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { hideLength = true; chunkSize = 4_000; chunkDelayMs = 100 }
+        h.metadataSize(null)
+        h.manager.requestItem("m1")
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(DownloadState.Downloading, h.row("m1")!!.state)
+
+        h.free = DownloadManager.FREE_SPACE_MARGIN / 4 // the download (or something else) is filling the disk
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Not enough space", failed.error)
+        assertTrue(range.requestCount >= 1)
+        assertFalse(exists(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
     @Test
     fun cleanCloseBeforeTheEndResumes() = runTest {
         val h = Harness(this)
