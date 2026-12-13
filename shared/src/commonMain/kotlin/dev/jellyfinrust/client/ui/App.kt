@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -27,7 +26,6 @@ import kotlinx.coroutines.launch
 fun App(graph: AppGraph) {
     val session by graph.sessionRepository.session.collectAsState()
     val navigator = graph.navigator
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(session == null) {
         val onLogin = navigator.current.route == Route.Login
@@ -47,7 +45,7 @@ fun App(graph: AppGraph) {
                         downloadsBadge = 0,
                         onHome = { navigator.resetTo(Route.Home) },
                         onDownloads = { navigator.resetTo(Route.Downloads) },
-                        onSignOut = { scope.launch { graph.sessionRepository.signOut() } },
+                        onSignOut = { graph.scope.launch { graph.sessionRepository.signOut() } }, // outlives the window
                     )
                 }
                 Box(Modifier.weight(1f).fillMaxSize()) {
