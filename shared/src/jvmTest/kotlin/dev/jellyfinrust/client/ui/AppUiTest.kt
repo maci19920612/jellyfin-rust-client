@@ -71,6 +71,26 @@ class AppUiTest {
     }
 
     @Test
+    fun playOpensThePlayerAndCloseReturns() = runComposeUiTest {
+        server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("poster.Test Movie").performClick()
+        waitUntil { onAllNodes(hasTestTag("details.play")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("details.play").performClick()
+        // The test platform has no player.
+        waitUntil { onAllNodes(hasText("Playback isn't supported on this device yet.")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.back").assertDoesNotExist()
+        onNodeWithTag("player.close").performClick()
+        waitUntil { onAllNodes(hasTestTag("details.play")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("screen.player").assertDoesNotExist()
+    }
+
+    @Test
     fun sessionClearedReturnsToLogin() = runComposeUiTest {
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { App(graph) }
