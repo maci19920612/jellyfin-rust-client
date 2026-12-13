@@ -46,7 +46,7 @@ class DownloadLiveTest {
         val clientInfo = ClientInfo("live-test", "live-test-downloads")
         val session = MutableStateFlow<Session?>(null)
         val api = JellyfinApi(http, clientInfo) { session.value?.let { Credentials(it.serverUrl, it.userId, it.token) } }
-        val auth = api.authenticate(base!!, "admin", "admin")
+        val auth = api.authenticate(base!!, "admin", "admin").result
         session.value = Session(base, auth.serverId, auth.user.id, auth.user.name, auth.accessToken)
         val owner = Owner(auth.serverId, auth.user.id)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

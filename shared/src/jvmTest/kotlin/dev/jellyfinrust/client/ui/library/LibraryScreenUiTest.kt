@@ -38,7 +38,7 @@ class LibraryScreenUiTest {
 
     @Test
     fun downloadedItemsAreMarked() = runComposeUiTest {
-        val state = LibraryState(items = listOf(movie("m1", "Kept"), movie("m2", "Streamed")), total = 2)
+        val state = LibraryState(items = listOf(movie("m1", "Kept"), movie("m2", "Streamed")), endReached = true)
         setContent { JellyfinTheme { LibraryContent("Movies", state, LazyGridState(), { null }, {}, {}, {}, downloaded = { it.id == "m1" }) } }
         onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Kept")), useUnmergedTree = true).assertExists()
         onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Streamed")), useUnmergedTree = true).assertDoesNotExist()

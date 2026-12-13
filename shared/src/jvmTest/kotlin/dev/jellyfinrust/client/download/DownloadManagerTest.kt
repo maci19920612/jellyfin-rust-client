@@ -120,7 +120,7 @@ class DownloadManagerTest {
         val session = MutableStateFlow<Session?>(testSession)
         var free = 1L shl 50
         val http = createHttpClient(server.engine)
-        val api = JellyfinApi(http, clientInfo) { session.value?.credentials() }
+        val api = JellyfinApi(http, clientInfo, decodeContext = dispatcher) { session.value?.credentials() }
         val ranges = mutableMapOf<String, RangeServer>()
         val rejected = mutableListOf<String>()
         /** Whether the server as a whole is unreachable (not just one stream failing). */

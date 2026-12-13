@@ -220,7 +220,7 @@ class JellyfinApi(
                 parameter("EnableImages", false)
                 parameter("EnableUserData", false)
             }
-        }.totalRecordCount
+        }.totalRecordCount ?: 0
     }
 
     /**
