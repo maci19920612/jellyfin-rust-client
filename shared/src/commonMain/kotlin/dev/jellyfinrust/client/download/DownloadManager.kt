@@ -626,6 +626,8 @@ class DownloadManager(
             downloadWithRetries(s, o, itemId)
         } catch (_: SessionChanged) {
             // finish() put the row back in its owner's queue
+        } catch (_: RowDeleted) {
+            // a delete removed it meanwhile: nothing to record
         }
     }
 
@@ -633,40 +635,46 @@ class DownloadManager(
         var attempt = 0
         while (true) {
             var progressed = false
-            try {
+            val e: Exception = try {
                 downloadOnce(s, o, itemId) { progressed = true }
                 return
             } catch (e: CancellationException) {
-                throw e
+                currentCoroutineContext().ensureActive() // really stopped (pause, delete, sign-out): pass it on
+                // A call the engine gave up on while the download is still wanted: retried like a network error,
+                // never left as a cancelled job with its row still downloading.
+                ApiException.Network(e)
             } catch (e: SessionChanged) {
                 throw e // finish() put the row back in its owner's queue: nothing to retry or record
+            } catch (e: RowDeleted) {
+                throw e
             } catch (e: Exception) {
-                if (e is ApiException.Unauthorized || e is TransferException.Unauthorized) {
-                    // Keep the row for after the next sign-in, sign out, and wait for that so the queue doesn't spin on 401s.
-                    finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
-                    if (e is TransferException.Unauthorized) onUnauthorized(s.token)
-                    session.first { it != s }
-                    return
-                }
-                if (progressed) attempt = 0 // a flaky connection that still moves forward keeps going
-                if (isRetryable(e) && attempt < retryDelaysMs.size) {
-                    delay(retryDelaysMs[attempt++])
-                    continue
-                }
-                if (isRetryable(e)) {
-                    // The whole server may be gone: hold the queue until it is back, instead of failing every item in turn.
-                    finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, WAITING_FOR_SERVER) }
-                    if (waitForServer()) {
-                        finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Downloading, null) }
-                        attempt = 0
-                        continue
-                    }
-                }
-                if (e is TransferException.SizeMismatch) deletePart(o, itemId)
-                println("Download of $itemId failed: $e")
-                finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, messageFor(e)) }
+                e
+            }
+            if (e is ApiException.Unauthorized || e is TransferException.Unauthorized) {
+                // Keep the row for after the next sign-in, sign out, and wait for that so the queue doesn't spin on 401s.
+                finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
+                if (e is TransferException.Unauthorized) onUnauthorized(s.token)
+                session.first { it != s }
                 return
             }
+            if (progressed) attempt = 0 // a flaky connection that still moves forward keeps going
+            if (isRetryable(e) && attempt < retryDelaysMs.size) {
+                delay(retryDelaysMs[attempt++])
+                continue
+            }
+            if (isRetryable(e)) {
+                // The whole server may be gone: hold the queue until it is back, instead of failing every item in turn.
+                finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, WAITING_FOR_SERVER) }
+                if (waitForServer()) {
+                    finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Downloading, null) }
+                    attempt = 0
+                    continue
+                }
+            }
+            if (e is TransferException.SizeMismatch) deletePart(o, itemId)
+            println("Download of $itemId failed: $e")
+            finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, messageFor(e)) }
+            return
         }
     }
 
@@ -679,7 +687,7 @@ class DownloadManager(
         val part = dirs.partFile(o, itemId, container)
         var resumeSize: Long? = null
         finish(s, itemId) {
-            val row = dao.get(o.serverId, o.userId, itemId) ?: throw CancellationException("Deleted")
+            val row = dao.get(o.serverId, o.userId, itemId) ?: throw RowDeleted()
             // Another container is another file name: the old part is of a file that has changed.
             if (container != row.container) fs.delete(dirs.partFile(o, itemId, row.container), mustExist = false)
             // A part is checked against the size the stream gave when it started (saved below), not the
@@ -728,7 +736,8 @@ class DownloadManager(
         try {
             assets.fetch(s, stored, item.seriesId)
         } catch (e: CancellationException) {
-            throw e
+            currentCoroutineContext().ensureActive() // really stopped: pass it on; a dropped call is like any failure here
+            println("Couldn't save the posters or subtitles of $itemId: ${e.message}")
         } catch (e: Exception) {
             println("Couldn't save the posters or subtitles of $itemId: ${e.message}") // the video still plays
         }
@@ -807,6 +816,7 @@ class DownloadManager(
 
     private class NotEnoughSpace : Exception("Not enough space")
     private class SessionChanged : Exception("Signed out, or another user signed in")
+    private class RowDeleted : Exception("Deleted while it was downloading")
     private class AccountChanged : Exception("The account changed before the download could start")
     private class DeleteFailed(failures: List<Exception>) :
         Exception("Couldn't delete ${failures.size} of the episodes: ${failures.first().message}", failures.first())

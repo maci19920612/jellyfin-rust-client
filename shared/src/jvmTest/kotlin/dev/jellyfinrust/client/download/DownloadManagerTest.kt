@@ -777,6 +777,25 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aCallTheEngineDropsIsRetriedNotLeftDownloading() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        val m1 = movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", movieBytes.size.toLong())))
+        var calls = 0
+        h.server.on("/Users/u1/Items/m1") {
+            // The engine gives up on the call while the download is still wanted (not a pause or delete).
+            if (calls++ == 1) throw kotlinx.coroutines.CancellationException("the engine dropped the call")
+            respond(ApiJson.encodeToString(BaseItemDto.serializer(), m1), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+
+        h.manager.requestItem("m1") // the request's own lookup is the first call; the download's comes next
+        val done = h.await("m1", DownloadState.Done)
+
+        assertNull(done.error)
+        assertTrue(calls >= 3, "the dropped lookup was tried again")
+    }
+
+    @Test
     fun retriesStartOverAfterProgress() = runTest {
         val h = Harness(this)
         val range = h.serveMovie()
