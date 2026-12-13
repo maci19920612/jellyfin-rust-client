@@ -12,11 +12,23 @@ if [ "${1:-}" = "stop" ]; then
   SCRATCH="${2:-${TMPDIR:-/tmp}/jfr-dev}"
   if [ -f "$SCRATCH/server.pid" ]; then
     pid="$(cat "$SCRATCH/server.pid")"
-    kill "$pid" 2>/dev/null || true  # start.sh stops jf-server on TERM
+    # start.sh only handles TERM between its steps (a running cargo build delays it), so stop
+    # its children (trunk, cargo or jf-server) directly as well.
+    pkill -TERM -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
     for _ in $(seq 1 30); do
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.5
     done
+    if kill -0 "$pid" 2>/dev/null; then
+      pkill -KILL -P "$pid" 2>/dev/null || true
+      kill -KILL "$pid" 2>/dev/null || true
+      sleep 1
+    fi
+    if kill -0 "$pid" 2>/dev/null || curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+      echo "The server (pid $pid) is still running; server.pid kept." >&2
+      exit 1
+    fi
     rm -f "$SCRATCH/server.pid"
     echo "Stopped."
   else
@@ -26,9 +38,15 @@ if [ "${1:-}" = "stop" ]; then
 fi
 
 SCRATCH="${1:-${TMPDIR:-/tmp}/jfr-dev}"
-mkdir -p "$SCRATCH/data" "$SCRATCH/media"
-if [ -z "$(ls -A "$SCRATCH/media")" ]; then
-  "$HERE/make-test-media.sh" "$SCRATCH/media"
+mkdir -p "$SCRATCH/data"
+# Media is generated into a temporary folder and only moved into place once complete, so a
+# failed or interrupted run is redone next time instead of leaving a half-made library.
+if [ ! -f "$SCRATCH/media/.complete" ]; then
+  rm -rf "$SCRATCH/media.partial"
+  "$HERE/make-test-media.sh" "$SCRATCH/media.partial"
+  touch "$SCRATCH/media.partial/.complete"
+  rm -rf "$SCRATCH/media"
+  mv "$SCRATCH/media.partial" "$SCRATCH/media"
 fi
 
 if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
