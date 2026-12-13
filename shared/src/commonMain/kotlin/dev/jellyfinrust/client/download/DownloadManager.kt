@@ -400,8 +400,16 @@ class DownloadManager(
             if (session.value != s) return@withLock null
             val row = dao.get(o.serverId, o.userId, next.itemId)?.takeIf { it.state == DownloadState.Queued } ?: return@withLock null
             dao.updateState(o.serverId, o.userId, row.itemId, DownloadState.Downloading, null)
-            scope.launch(ioContext, CoroutineStart.LAZY) { download(s, o, row.itemId) }
-                .also { running = Running(o, row.itemId, it) }
+            scope.launch(ioContext, CoroutineStart.LAZY) {
+                try {
+                    download(s, o, row.itemId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Ends normally, so the check below marks the row failed instead of leaving it spinning.
+                    println("Download of ${row.itemId} stopped: $e")
+                }
+            }.also { running = Running(o, row.itemId, it) }
         } ?: return
         job.start()
         job.join()

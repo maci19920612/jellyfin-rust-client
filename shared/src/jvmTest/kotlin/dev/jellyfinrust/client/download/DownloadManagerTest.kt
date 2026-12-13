@@ -84,6 +84,17 @@ class DownloadManagerTest {
         var progressWrites = 0
         var failNextQueued = 0
 
+        /** The next state change to this state throws once. */
+        var failStateChangeTo: DownloadState? = null
+
+        override suspend fun updateState(serverId: String, userId: String, itemId: String, state: DownloadState, error: String?) {
+            if (state == failStateChangeTo) {
+                failStateChangeTo = null
+                throw IllegalStateException("disk I/O error")
+            }
+            real.updateState(serverId, userId, itemId, state, error)
+        }
+
         override suspend fun nextQueued(serverId: String, userId: String): DownloadEntity? {
             if (failNextQueued > 0) {
                 failNextQueued--
@@ -390,6 +401,18 @@ class DownloadManagerTest {
         h.await("m1", DownloadState.Done)
 
         assertEquals(0, h.dao.failNextQueued)
+    }
+
+    @Test
+    fun anErrorWhileRecordingAFailureStillEndsTheDownload() = runTest {
+        val h = Harness(this)
+        h.serveMovie().status = HttpStatusCode.NotFound
+        h.dao.failStateChangeTo = DownloadState.Failed // writing "Removed from the server" fails
+
+        h.manager.requestItem("m1")
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Download stopped unexpectedly", failed.error)
     }
 
     @Test
