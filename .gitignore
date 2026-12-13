@@ -28,3 +28,6 @@ desktopApp/mpv-dist/
 *.log
 *.hprof
 captures/
+
+# Worktrees made for parallel agents
+.claude/worktrees/
