@@ -13,10 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -30,7 +28,7 @@ import kotlinx.coroutines.launch
 class SidebarLibraries(
     private val source: suspend () -> List<BaseItemDto>,
     private val token: Flow<String?>,
-    private val online: Flow<Boolean>,
+    private val connection: Flow<ConnectionState>,
 ) {
     private val current = MutableStateFlow(emptyList<BaseItemDto>())
     val libraries: StateFlow<List<BaseItemDto>> = current.asStateFlow()
@@ -46,8 +44,14 @@ class SidebarLibraries(
                     var loaded = false
                     var wait = FIRST_RETRY_MS
                     var scheduled: Job? = null
-                    // Changes only: being online already at sign-in is covered by the first load.
-                    val comeBack = online.distinctUntilChanged().drop(1).filter { it }.map { }
+                    // Only a real return from Offline: Unknown -> Online is the first load succeeding.
+                    val comeBack = flow {
+                        var last: ConnectionState? = null
+                        connection.collect { state ->
+                            if (last == ConnectionState.Offline && state == ConnectionState.Online) emit(Unit)
+                            last = state
+                        }
+                    }
                     merge(flowOf(Unit), comeBack, retries.receiveAsFlow()).collect {
                         scheduled?.cancel()
                         try {

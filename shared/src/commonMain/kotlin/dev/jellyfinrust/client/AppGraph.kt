@@ -6,7 +6,6 @@ import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.authorizationHeader
 import dev.jellyfinrust.client.api.createHttpClient
-import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.SidebarLibraries
 import dev.jellyfinrust.client.data.isUnderServer
@@ -82,7 +81,7 @@ class AppGraph private constructor(
         sidebarLibraries = SidebarLibraries(
             source = { libraryRepository.libraries() },
             token = sessions.session.map { it?.token },
-            online = connectivity.state.map { it == ConnectionState.Online },
+            connection = connectivity.state,
         )
     }
 

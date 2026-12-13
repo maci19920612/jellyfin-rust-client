@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalCoroutinesApi::class)
 class SidebarLibrariesTest {
     private val token = MutableStateFlow<String?>(null)
-    private val online = MutableStateFlow(false)
+    private val connection = MutableStateFlow(ConnectionState.Unknown)
     private var fail = false
     private var calls = 0
     private val movies = listOf(library("l1", "Movies", "movies"))
@@ -24,7 +24,7 @@ class SidebarLibrariesTest {
     private fun TestScope.sidebar() = SidebarLibraries(
         source = { calls++; if (fail) throw ApiException.Network(IOException("x")) else movies },
         token = token,
-        online = online,
+        connection = connection,
     ).also { it.start(backgroundScope) }
 
     private fun SidebarLibraries.names() = libraries.value.map(BaseItemDto::name)
@@ -49,8 +49,10 @@ class SidebarLibrariesTest {
         token.value = "t1"
         runCurrent()
         assertEquals(emptyList(), s.names())
+        connection.value = ConnectionState.Offline
+        runCurrent()
         fail = false
-        online.value = true
+        connection.value = ConnectionState.Online
         runCurrent()
         assertEquals(listOf("Movies"), s.names())
     }
@@ -58,7 +60,7 @@ class SidebarLibrariesTest {
     @Test
     fun failedLoadIsRetriedOnRequest() = runTest {
         fail = true
-        online.value = true
+        connection.value = ConnectionState.Online
         val s = sidebar()
         token.value = "t1"
         runCurrent()
@@ -74,7 +76,7 @@ class SidebarLibrariesTest {
         val s = SidebarLibraries(
             source = { calls++; if (failures-- > 0) throw ApiException.Network(IOException("x")) else movies },
             token = token,
-            online = online,
+            connection = connection,
         ).also { it.start(backgroundScope) }
         s.retry() // Home's Retry, before the new session's load has started
         token.value = "t1"
@@ -85,11 +87,11 @@ class SidebarLibrariesTest {
     @Test
     fun serverErrorWhileOnlineIsRetriedLater() = runTest {
         var failures = 2
-        online.value = true
+        connection.value = ConnectionState.Online
         val s = SidebarLibraries(
             source = { calls++; if (failures-- > 0) throw ApiException.Http(500) else movies },
             token = token,
-            online = online,
+            connection = connection,
         ).also { it.start(backgroundScope) }
         token.value = "t1"
         runCurrent()
@@ -104,7 +106,7 @@ class SidebarLibrariesTest {
     @Test
     fun retryRefreshesALoadedList() = runTest {
         var list = movies
-        val s = SidebarLibraries(source = { calls++; list }, token = token, online = online).also { it.start(backgroundScope) }
+        val s = SidebarLibraries(source = { calls++; list }, token = token, connection = connection).also { it.start(backgroundScope) }
         token.value = "t1"
         runCurrent()
         list = movies + library("l2", "Documentaries", "movies") // added on the server
@@ -116,13 +118,25 @@ class SidebarLibrariesTest {
     @Test
     fun comingBackOnlineRefreshes() = runTest {
         var list = movies
-        val s = SidebarLibraries(source = { calls++; list }, token = token, online = online).also { it.start(backgroundScope) }
+        val s = SidebarLibraries(source = { calls++; list }, token = token, connection = connection).also { it.start(backgroundScope) }
         token.value = "t1"
         runCurrent()
+        connection.value = ConnectionState.Offline
+        runCurrent()
         list = emptyList() // removed on the server while we were offline
-        online.value = true
+        connection.value = ConnectionState.Online
         runCurrent()
         assertEquals(emptyList(), s.names())
+    }
+
+    @Test
+    fun theFirstLoadBringingTheAppOnlineIsNotACameBack() = runTest {
+        sidebar()
+        token.value = "t1"
+        runCurrent()
+        connection.value = ConnectionState.Online // what the first load's success reports
+        runCurrent()
+        assertEquals(1, calls)
     }
 
     @Test
