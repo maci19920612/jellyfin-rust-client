@@ -602,14 +602,36 @@ class DownloadManagerTest {
     }
 
     @Test
-    fun incompleteBodyDeletesThePart() = runTest {
+    fun cleanCloseBeforeTheEndResumes() = runTest {
         val h = Harness(this)
-        h.serveMovie().shortBy = 10
+        val range = h.serveMovie().apply { shortBy = 50_000 }
+        h.server.on("/Videos/m1/stream") { request ->
+            range.handle(this, request).also { range.shortBy = 0 } // only the first body ends early
+        }
+
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+
+        assertEquals(listOf(null, "bytes=150000-"), range.ranges)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun bodyLongerThanTheFileDeletesThePart() = runTest {
+        val h = Harness(this)
+        h.serveMovie().hideLength = true
+        h.server.json(
+            "/Users/u1/Items/m1",
+            ApiJson.encodeToString(
+                BaseItemDto.serializer(),
+                movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", movieBytes.size - 1_000L))),
+            ),
+        )
 
         h.manager.requestItem("m1")
         val failed = h.await("m1", DownloadState.Failed)
 
-        assertEquals("Download was incomplete", failed.error)
+        assertEquals("The file on the server changed. Retry to download it again.", failed.error)
         assertFalse(exists(dirs.partFile(owner, "m1", "mkv")))
         assertFalse(exists(dirs.mediaFile(owner, "m1", "mkv")))
     }

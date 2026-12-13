@@ -615,7 +615,7 @@ class DownloadManager(
         is ApiException.Network, is TransferException.Network -> "Network error"
         is ApiException.NotFound, is TransferException.NotFound -> "Removed from the server"
         is TransferException.DiskWrite, is IOException -> "Couldn't write the file. Is the disk full?"
-        is TransferException.SizeMismatch -> "Download was incomplete"
+        is TransferException.SizeMismatch -> "The file on the server changed. Retry to download it again."
         is TransferException.UnknownSize -> "The server didn't say how big the file is"
         is TransferException.Http -> "The server answered ${e.status}"
         is ApiException -> e.message ?: "The server refused the download"

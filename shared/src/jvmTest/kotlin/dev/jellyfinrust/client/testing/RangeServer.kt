@@ -73,17 +73,18 @@ class RangeServer(var content: ByteArray) {
             add(HttpHeaders.AcceptRanges to listOf("bytes"))
         }
         val body = ByteChannel()
+        // This request's settings, fixed now: a test may change them for the next request.
         val bytes = content
+        val end = size - shortBy
+        val drop = dropAt
         active++
         maxActive = maxOf(maxActive, active)
         // A fresh job: the writer must outlive the handler, which returns before the body is read.
         CoroutineScope(currentCoroutineContext().minusKey(Job)).launch {
             try {
                 var offset = start
-                val end = size - shortBy
                 while (offset < end) {
                     if (chunkDelayMs > 0) delay(chunkDelayMs)
-                    val drop = dropAt
                     var next = minOf(offset + chunkSize, end)
                     if (drop != null && drop in offset until next) next = drop
                     body.writeFully(bytes, offset.toInt(), next.toInt())

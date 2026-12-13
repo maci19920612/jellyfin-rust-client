@@ -102,13 +102,25 @@ class DownloadTransferTest {
     }
 
     @Test
-    fun sizeMismatch() = runTest {
-        server.shortBy = 1_000
+    fun cleanCloseBeforeTheEndKeepsThePartToResume() = runTest {
+        server.shortBy = 1_000 // a restarting server or a proxy ends the body early, without an error
 
-        val e = assertFailsWith<TransferException.SizeMismatch> { run() }
+        assertFailsWith<TransferException.Network> { run() }
+        assertContentEquals(source.copyOf(source.size - 1_000), readPart())
 
-        assertEquals(source.size.toLong(), e.expected)
-        assertEquals(source.size - 1_000L, e.actual)
+        server.shortBy = 0
+        run()
+        assertEquals("bytes=${source.size - 1_000}-", server.ranges.last())
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun bodyLongerThanExpectedIsAMismatch() = runTest {
+        server.hideLength = true
+
+        val e = assertFailsWith<TransferException.SizeMismatch> { run(expected = source.size - 1_000L) }
+
+        assertEquals(source.size - 1_000L, e.expected)
     }
 
     @Test

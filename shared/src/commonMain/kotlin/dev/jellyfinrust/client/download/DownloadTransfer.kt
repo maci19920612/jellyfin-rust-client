@@ -12,6 +12,7 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.io.EOFException
 import kotlinx.io.IOException
 import kotlinx.io.RawSink
 import kotlinx.io.buffered
@@ -21,7 +22,7 @@ import kotlinx.io.files.SystemFileSystem
 
 /** Why a transfer stopped. */
 sealed class TransferException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    /** The file on disk doesn't have the size it should; the part file can't be trusted. */
+    /** More bytes than the file has, or a different size than expected: the part file can't be trusted. */
     class SizeMismatch(val expected: Long, val actual: Long) : TransferException("Expected $expected bytes, got $actual")
     class Http(val status: Int) : TransferException("The server answered $status")
     class NotFound : TransferException("Not found on the server")
@@ -29,7 +30,7 @@ sealed class TransferException(message: String, cause: Throwable? = null) : Exce
     class Unauthorized : TransferException("The server rejected the session")
     class UnknownSize : TransferException("The server didn't say how big the file is")
     class DiskWrite(cause: Throwable) : TransferException("Couldn't write the file", cause)
-    /** The connection failed or dropped; the part file keeps what arrived, so a retry resumes. */
+    /** The connection failed, dropped or ended early; the part file keeps what arrived, so a retry resumes. */
     class Network(cause: Throwable) : TransferException("The connection failed", cause)
 }
 
@@ -127,6 +128,8 @@ class DownloadTransfer(
         val total = expectedBytes ?: serverTotal ?: throw TransferException.UnknownSize()
 
         val written = writeBody(response, part, append, start, total, onProgress)
+        // Ended early without an error (a restarting server, a proxy): what arrived is good, so resume later.
+        if (written < total) throw TransferException.Network(EOFException("The body ended after $written of $total bytes"))
         val onDisk = fs.metadataOrNull(part)?.size ?: written
         if (written != total || onDisk != total) throw TransferException.SizeMismatch(total, if (written != total) written else onDisk)
         return total
