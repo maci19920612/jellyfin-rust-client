@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.login
 import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.SignIn
 import dev.jellyfinrust.client.data.SignInError
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -20,14 +21,16 @@ class LoginModelTest {
     private val session = Session("http://h", "s", "u", "admin", "t")
 
     private fun TestScope.model(signIn: SignIn) = LoginModel(signIn, StandardTestDispatcher(testScheduler)).apply {
-        onServer("http://h"); onUsername("admin"); onPassword("pw")
+        form.server.setTextAndPlaceCursorAtEnd("http://h")
+        form.username.setTextAndPlaceCursorAtEnd("admin")
+        form.password.setTextAndPlaceCursorAtEnd("pw")
     }
 
     @Test
     fun blankUsernameShowsError() = runTest {
         var called = false
         val m = model { _, _, _ -> called = true; session }
-        m.onUsername("  ")
+        m.form.username.setTextAndPlaceCursorAtEnd("  ")
         m.submit()
         runCurrent()
         assertEquals("Enter your username.", m.state.value.error)
@@ -80,7 +83,7 @@ class LoginModelTest {
         val m = model { _, _, _ -> throw SignInError.InvalidCredentials() }
         m.submit()
         runCurrent()
-        m.onPassword("other")
+        m.clearError()
         assertNull(m.state.value.error)
     }
 }

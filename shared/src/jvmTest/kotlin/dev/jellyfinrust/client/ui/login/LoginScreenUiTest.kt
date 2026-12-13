@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.login
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
@@ -14,53 +15,72 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class LoginScreenUiTest {
+    private fun form(server: String = "") = LoginForm().apply { this.server.setTextAndPlaceCursorAtEnd(server) }
+
     @Test
     fun showsError() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(LoginState(error = "Wrong username or password."), {}, {}, {}, {}) } }
+        setContent { JellyfinTheme { LoginContent(form(), LoginState(error = "Wrong username or password."), {}, {}) } }
         onNodeWithTag("login.error").assertTextEquals("Wrong username or password.")
     }
 
     @Test
     fun warnsAboutPlainHttpToInternetHost() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(LoginState(server = "http://media.example.com"), {}, {}, {}, {}) } }
+        setContent { JellyfinTheme { LoginContent(form("http://media.example.com"), LoginState(), {}, {}) } }
+        onNodeWithTag("login.insecure").assertExists()
+    }
+
+    @Test
+    fun warningFollowsTheTypedAddress() = runComposeUiTest {
+        val f = form()
+        setContent { JellyfinTheme { LoginContent(f, LoginState(), {}, {}) } }
+        onNodeWithTag("login.insecure").assertDoesNotExist()
+        onNodeWithTag("login.server").performTextInput("http://media.example.com")
+        waitForIdle()
         onNodeWithTag("login.insecure").assertExists()
     }
 
     @Test
     fun noWarningForLocalServer() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(LoginState(server = "192.168.1.5:8096"), {}, {}, {}, {}) } }
+        setContent { JellyfinTheme { LoginContent(form("192.168.1.5:8096"), LoginState(), {}, {}) } }
         onNodeWithTag("login.insecure").assertDoesNotExist()
     }
 
     @Test
     fun submitDisabledWhileBusy() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(LoginState(busy = true), {}, {}, {}, {}) } }
+        setContent { JellyfinTheme { LoginContent(form(), LoginState(busy = true), {}, {}) } }
         onNodeWithTag("login.submit").assertIsNotEnabled()
     }
 
     @Test
-    fun typingCallsBack() = runComposeUiTest {
-        var server = ""
-        setContent { JellyfinTheme { LoginContent(LoginState(), { server = it }, {}, {}, {}) } }
+    fun typingGoesStraightIntoTheForm() = runComposeUiTest {
+        val f = form()
+        setContent { JellyfinTheme { LoginContent(f, LoginState(), {}, {}) } }
         onNodeWithTag("login.server").performTextInput("h:8096")
-        assertEquals("h:8096", server)
+        onNodeWithTag("login.username").performTextInput("admin")
+        onNodeWithTag("login.password").performTextInput("secret")
+        assertEquals("h:8096", f.server.text.toString())
+        assertEquals("admin", f.username.text.toString())
+        assertEquals("secret", f.password.text.toString())
     }
 
     @Test
-    fun typingPasswordCallsBack() = runComposeUiTest {
-        var password = ""
-        setContent { JellyfinTheme { LoginContent(LoginState(), {}, {}, { password = it }, {}) } }
-        onNodeWithTag("login.password").performTextInput("secret")
+    fun editingReportsAnEdit() = runComposeUiTest {
+        var edits = 0
+        val f = form()
+        setContent { JellyfinTheme { LoginContent(f, LoginState(error = "x"), { edits++ }, {}) } }
+        onNodeWithTag("login.username").performTextInput("a")
         waitForIdle()
-        assertEquals("secret", password)
+        assertTrue(edits >= 1)
     }
 
     @Test
     fun tabMovesToNextField() = runComposeUiTest {
-        setContent { JellyfinTheme { LoginContent(LoginState(), {}, {}, {}, {}) } }
+        val f = form()
+        setContent { JellyfinTheme { LoginContent(f, LoginState(), {}, {}) } }
         onNodeWithTag("login.server").performClick()
         onNodeWithTag("login.server").performKeyInput { pressKey(Key.Tab) }
         onNodeWithTag("login.username").assertIsFocused()
@@ -70,9 +90,9 @@ class LoginScreenUiTest {
 
     @Test
     fun enterRightAfterTypingSubmitsTypedPassword() = runComposeUiTest {
-        var password = ""
+        val f = form()
         var submittedWith: String? = null
-        setContent { JellyfinTheme { LoginContent(LoginState(), {}, {}, { password = it }, { submittedWith = password }) } }
+        setContent { JellyfinTheme { LoginContent(f, LoginState(), {}, { submittedWith = f.password.text.toString() }) } }
         onNodeWithTag("login.password").performClick()
         onNodeWithTag("login.password").performTextInput("secret")
         onNodeWithTag("login.password").performKeyInput { pressKey(Key.Enter) }
@@ -80,11 +100,12 @@ class LoginScreenUiTest {
     }
 
     @Test
-    fun enterInPasswordSubmits() = runComposeUiTest {
+    fun enterInServerFieldSubmits() = runComposeUiTest {
         var submitted = 0
-        setContent { JellyfinTheme { LoginContent(LoginState(password = "pw"), {}, {}, {}, { submitted++ }) } }
-        onNodeWithTag("login.password").performClick()
-        onNodeWithTag("login.password").performKeyInput { pressKey(Key.Enter) }
+        val f = form()
+        setContent { JellyfinTheme { LoginContent(f, LoginState(), {}, { submitted++ }) } }
+        onNodeWithTag("login.server").performClick()
+        onNodeWithTag("login.server").performKeyInput { pressKey(Key.Enter) }
         assertEquals(1, submitted)
     }
 }

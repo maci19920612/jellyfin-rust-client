@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.login
 
+import androidx.compose.foundation.text.input.TextFieldState
 import dev.jellyfinrust.client.data.SignIn
 import dev.jellyfinrust.client.data.SignInError
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
@@ -12,10 +13,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
 
+/**
+ * The form's text. The text fields edit it in place, so there is no copy that could lag behind
+ * fast typing, and submit always reads what is on screen.
+ */
+class LoginForm {
+    val server = TextFieldState()
+    val username = TextFieldState()
+    val password = TextFieldState()
+}
+
 data class LoginState(
-    val server: String = "",
-    val username: String = "",
-    val password: String = "",
     val busy: Boolean = false,
     val error: String? = null,
 )
@@ -25,24 +33,25 @@ class LoginModel(
     private val signIn: SignIn,
     context: CoroutineContext = Dispatchers.Main,
 ) : ScreenModel(context) {
+    val form = LoginForm()
     private val current = MutableStateFlow(LoginState())
     val state: StateFlow<LoginState> = current.asStateFlow()
 
-    fun onServer(value: String) = current.update { it.copy(server = value, error = null) }
-    fun onUsername(value: String) = current.update { it.copy(username = value, error = null) }
-    fun onPassword(value: String) = current.update { it.copy(password = value, error = null) }
+    fun clearError() = current.update { if (it.error == null) it else it.copy(error = null) }
 
     fun submit() {
-        val form = current.value
-        if (form.busy) return
-        if (form.username.isBlank()) {
+        if (current.value.busy) return
+        val server = form.server.text.toString()
+        val username = form.username.text.toString()
+        val password = form.password.text.toString()
+        if (username.isBlank()) {
             current.update { it.copy(error = "Enter your username.") }
             return
         }
         current.update { it.copy(busy = true, error = null) }
         scope.launch {
             val error = try {
-                signIn.signIn(form.server, form.username.trim(), form.password)
+                signIn.signIn(server, username.trim(), password)
                 null
             } catch (e: CancellationException) {
                 throw e
