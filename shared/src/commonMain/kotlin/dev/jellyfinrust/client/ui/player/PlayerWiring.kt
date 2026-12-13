@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.player
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
@@ -20,4 +21,12 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
         window = graph.platform.windowController,
         cleanup = graph.pendingScope, // libmpv is shut down properly even when the app quits during playback
     )
+}
+
+/**
+ * Waits, at most 5 s, for playback reports still on their way to the server, so a screen shown
+ * after the player reads the new position. Other pending work (a player shutting down) isn't waited for.
+ */
+suspend fun AppGraph.awaitPlaybackReports() {
+    withTimeoutOrNull(5_000) { playbackReports.flush() }
 }

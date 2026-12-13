@@ -45,6 +45,7 @@ import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.player.PlayerScreen
+import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import dev.jellyfinrust.client.ui.player.playerModel
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
@@ -114,7 +115,7 @@ fun App(graph: AppGraph) {
                                     HomeModel(
                                         graph.libraryRepository,
                                         onReload = graph.sidebarLibraries::retry,
-                                        beforeRefresh = { graph.finishPendingWork(5_000) },
+                                        beforeRefresh = graph::awaitPlaybackReports,
                                     )
                                 },
                                 posterFor, open,
@@ -129,7 +130,7 @@ fun App(graph: AppGraph) {
                             is Route.Movie -> MovieDetailsScreen(
                                 navigator.model(entry) {
                                     // Coming back from the player, the refresh waits for its stop report.
-                                    MovieDetailsModel(graph.libraryRepository, route.itemId, beforeRefresh = { graph.finishPendingWork(5_000) })
+                                    MovieDetailsModel(graph.libraryRepository, route.itemId, beforeRefresh = graph::awaitPlaybackReports)
                                 },
                                 backdropFor, detailsPosterFor, play,
                             ) {}

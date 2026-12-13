@@ -18,7 +18,9 @@ import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -63,6 +65,15 @@ class PlayerWiringTest {
         assertTrue(player.released, "the player was released before exit")
         val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
         assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
+        scope.cancel()
+    }
+
+    @Test
+    fun comingBackWaitsOnlyForThePlaybackReports() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))
+        graph.pendingScope.launch { awaitCancellation() } // a player release that takes long
+        withTimeout(1_000) { graph.awaitPlaybackReports() }
         scope.cancel()
     }
 }
