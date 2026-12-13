@@ -79,6 +79,20 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun onTotalSaysHowMuchOfThePartIsKept() = runTest {
+        val seen = mutableListOf<Pair<Long, Long>>()
+        prewrite(source.copyOf(100_000))
+        DownloadTransfer(http).run(URL, headers, part, source.size.toLong(), onTotal = { t, kept -> seen += t to kept }) {}
+
+        prewrite(source.copyOf(100_000))
+        server.ignoreRange = true // a 200 with the whole file: the part is written again from its start
+        DownloadTransfer(http).run(URL, headers, part, source.size.toLong(), onTotal = { t, kept -> seen += t to kept }) {}
+
+        val size = source.size.toLong()
+        assertEquals(listOf(size to 100_000L, size to 0L), seen)
+    }
+
+    @Test
     fun serverIgnoresRangeRestarts() = runTest {
         prewrite(source.copyOf(100_000))
         server.ignoreRange = true
@@ -159,7 +173,7 @@ class DownloadTransferTest {
     @Test
     fun reportsTheSizeItSettledOn() = runTest {
         var total: Long? = null
-        DownloadTransfer(http).run(URL, headers, part, source.size + 10L, onTotal = { total = it }) {}
+        DownloadTransfer(http).run(URL, headers, part, source.size + 10L, onTotal = { t, _ -> total = t }) {}
         assertEquals(source.size.toLong(), total)
     }
 
@@ -184,7 +198,7 @@ class DownloadTransferTest {
         server.hideLength = true // chunked: a clean end means the server sent it all
         var total: Long? = null
 
-        val size = DownloadTransfer(http).run(URL, headers, part, null, onTotal = { total = it }) {}
+        val size = DownloadTransfer(http).run(URL, headers, part, null, onTotal = { t, _ -> total = t }) {}
 
         assertEquals(source.size.toLong(), size)
         assertEquals(source.size.toLong(), total)
@@ -249,7 +263,7 @@ class DownloadTransferTest {
     fun anErrorFromTheCallersCallbacksReachesItAsItIs() = runTest {
         class Stop : Exception() // like the manager's "the session changed": not a network error to retry
 
-        assertFailsWith<Stop> { DownloadTransfer(http).run(URL, headers, part, source.size.toLong(), onTotal = { throw Stop() }) {} }
+        assertFailsWith<Stop> { DownloadTransfer(http).run(URL, headers, part, source.size.toLong(), onTotal = { _, _ -> throw Stop() }) {} }
         assertFailsWith<Stop> { DownloadTransfer(http).run(URL, headers, part, source.size.toLong()) { throw Stop() } }
     }
 

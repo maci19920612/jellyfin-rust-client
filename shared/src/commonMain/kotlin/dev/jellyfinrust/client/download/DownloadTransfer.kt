@@ -51,10 +51,11 @@ class DownloadTransfer(
     private val openSink: (Path, append: Boolean) -> RawSink = { path, append -> fs.sink(path, append) },
 ) {
     /**
-     * Downloads [url] into [part] and returns the file's total size. [onTotal] gets that size once the
-     * server has answered, before any byte is written, or at the end for a body without a length (keep
-     * it: a resume must be checked against it, not against item metadata that can be stale). [onProgress] gets the bytes on disk after every
-     * buffer. Throws [TransferException] on every failure of its own; what the callbacks throw reaches
+     * Downloads [url] into [part] and returns the file's total size. [onTotal] gets that size, and how
+     * many bytes of the part it keeps (the part's size on a resume, 0 when the server sends the file
+     * whole), once the server has answered and before any byte is written; for a body without a length,
+     * at the end. Keep the total: a resume must be checked against it, not against item metadata that
+     * can be stale. [onProgress] gets the bytes on disk after every buffer. Throws [TransferException] on every failure of its own; what the callbacks throw reaches
      * the caller as it is (a session that changed is not a network error to retry).
      */
     suspend fun run(
@@ -62,7 +63,7 @@ class DownloadTransfer(
         headers: Map<String, String>,
         part: Path,
         expectedBytes: Long?,
-        onTotal: suspend (Long) -> Unit = {},
+        onTotal: suspend (total: Long, kept: Long) -> Unit = { _, _ -> },
         onProgress: suspend (Long) -> Unit,
     ): Long {
         val existing = fs.metadataOrNull(part)?.takeIf { it.isRegularFile }?.size ?: 0L
@@ -89,7 +90,7 @@ class DownloadTransfer(
         part: Path,
         existing: Long,
         expectedBytes: Long?,
-        onTotal: suspend (Long) -> Unit,
+        onTotal: suspend (total: Long, kept: Long) -> Unit,
         onProgress: suspend (Long) -> Unit,
     ): Long {
         try {
@@ -119,7 +120,7 @@ class DownloadTransfer(
         part: Path,
         existing: Long,
         expectedBytes: Long?,
-        onTotal: suspend (Long) -> Unit,
+        onTotal: suspend (total: Long, kept: Long) -> Unit,
         onProgress: suspend (Long) -> Unit,
     ): Long {
         val range = parseContentRange(response.headers[HttpHeaders.ContentRange])
@@ -134,7 +135,7 @@ class DownloadTransfer(
             }
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
                 val total = range?.total ?: expectedBytes // the server's own size first: metadata can be stale
-                if (existing > 0 && existing == total) return existing.also { caller { onTotal(it) } }
+                if (existing > 0 && existing == total) return existing.also { caller { onTotal(it, it) } }
                 throw StartOver()
             }
             else -> throw TransferException.Http(response.status.value)
@@ -149,13 +150,13 @@ class DownloadTransfer(
         // A whole body without a length (chunked) is read to its end: a clean end means the server sent it all,
         // and stale metadata must not cut it short. Only a resumed part needs a size to check against.
         val total = serverTotal ?: if (append) expectedBytes ?: throw TransferException.UnknownSize() else null
-        if (total != null) caller { onTotal(total) }
+        if (total != null) caller { onTotal(total, start) }
 
         val written = writeBody(response, part, append, start, total, onProgress)
         val onDisk = fs.metadataOrNull(part)?.size ?: written
         if (total == null) {
             if (onDisk != written) throw TransferException.SizeMismatch(written, onDisk)
-            caller { onTotal(written) }
+            caller { onTotal(written, written) }
             return written
         }
         // Ended early without an error (a restarting server, a proxy): what arrived is good, so resume later.

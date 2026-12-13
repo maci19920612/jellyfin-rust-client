@@ -694,6 +694,7 @@ class DownloadManager(
         }
         val size = resumeSize ?: expected
         val existing = sizeOf(part)
+        // Before asking, a resume is assumed; onTotal checks again once the stream says what it sends.
         val left = (size ?: 0) - existing
         // A complete part (streamed in full, only waiting for its rename) needs no room, margin included.
         if ((size == null || left > 0) && freeBytes(dirs.root) < left + FREE_SPACE_MARGIN) throw NotEnoughSpace()
@@ -704,10 +705,12 @@ class DownloadManager(
             mapOf(HttpHeaders.Authorization to authorizationHeader(clientInfo, s.token)),
             part,
             size,
-            onTotal = { total ->
+            onTotal = { total, kept ->
                 // The stream's own size, before a byte is written: the check above went by metadata, which
-                // can be stale or say nothing. (At the end of a body without a length nothing is left to check.)
-                val left = total - sizeOf(part)
+                // can be stale or say nothing. Only the part's bytes the transfer keeps count: none when the
+                // server ignored the range and sends the file whole. (At the end of a body without a length
+                // nothing is left to check.)
+                val left = total - kept
                 if (left > 0 && freeBytes(dirs.root) < left + FREE_SPACE_MARGIN) throw NotEnoughSpace()
                 finish(s, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { dao.upsert(it.copy(expectedBytes = total)) } }
             },

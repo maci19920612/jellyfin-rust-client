@@ -861,6 +861,24 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aServerIgnoringTheRangeIsCheckedForSpaceForTheWholeFile() = runTest {
+        val h = Harness(this, start = false)
+        val range = h.serveMovie().apply { ignoreRange = true } // answers 200 with the whole file
+        val part = dirs.partFile(owner, "m1", "mkv")
+        SystemFileSystem.createDirectories(part.parent!!)
+        SystemFileSystem.sink(part).buffered().use { it.write(movieBytes.copyOf(150_000)) }
+        h.dao.upsert(downloadRow("m1", DownloadState.Queued, done = 150_000, total = movieBytes.size.toLong()))
+        h.free = DownloadManager.FREE_SPACE_MARGIN + 100_000 // room for the 50 000 bytes left, not for all 200 000
+
+        h.manager.start()
+        val failed = h.await("m1", DownloadState.Failed)
+
+        assertEquals("Not enough space", failed.error)
+        assertEquals(1, range.requestCount)
+        assertEquals(150_000L, SystemFileSystem.metadataOrNull(part)?.size, "the part keeps what it had")
+    }
+
+    @Test
     fun aStreamBiggerThanItsMetadataIsCheckedForSpaceOnceItSaysItsSize() = runTest {
         val h = Harness(this)
         val range = h.serveMovie()
