@@ -313,6 +313,43 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aSessionChangeDuringARequestQueuesNothing() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        val bob = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        val m1 = movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", movieBytes.size.toLong())))
+        h.server.on("/Users/u1/Items/m1") {
+            h.session.value = bob // alice signs out and bob signs in while her request is on the way
+            respond(ApiJson.encodeToString(BaseItemDto.serializer(), m1), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+
+        val failure = runCatching { h.manager.requestItem("m1") }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertNull(h.dao.get("srv1", "u1", "m1"))
+        assertNull(h.dao.get("srv1", "u2", "m1"))
+    }
+
+    @Test
+    fun aSessionChangeDuringASeriesRequestQueuesNothing() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        val bob = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        h.server.on("/Users/u1/Items/s1") {
+            h.session.value = bob // the rest of the request runs as bob
+            respond(ApiJson.encodeToString(BaseItemDto.serializer(), series("s1", "Test Show")), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+
+        val failure = runCatching { h.manager.requestSeries("s1") }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertTrue(h.manager.downloads().first().isEmpty(), "nothing for bob")
+        h.session.value = testSession
+        assertTrue(h.manager.downloads().first().isEmpty(), "nothing for alice")
+        assertTrue(h.manager.containers().first().isEmpty())
+    }
+
+    @Test
     fun anUnsafeIdQueuesNothingOfTheRequest() = runTest {
         val h = Harness(this, start = false)
         h.serveSeries()

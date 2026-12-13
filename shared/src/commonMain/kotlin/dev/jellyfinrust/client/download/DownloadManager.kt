@@ -173,8 +173,8 @@ class DownloadManager(
         val s = requireSession()
         val item = api.item(itemId)
         when (item.type) {
-            "Series" -> return@withContext requestSeries(itemId)
-            "Season" -> return@withContext requestSeason(item.seriesId ?: throw ApiException.NotFound(), itemId)
+            "Series" -> return@withContext queueSeries(s, itemId)
+            "Season" -> return@withContext queueSeason(s, item.seriesId ?: throw ApiException.NotFound(), itemId)
         }
         if (downloadable(listOf(item)).isEmpty()) throw NoMediaSource() // a missing episode: the row could only fail
         val o = s.owner()
@@ -189,25 +189,29 @@ class DownloadManager(
         } else {
             null
         }
-        queue(o, listOf(item), seriesId, plan)
+        queue(s, listOf(item), seriesId, plan)
     }
 
     /** Queues every episode the season has now. */
-    override suspend fun requestSeason(seriesId: String, seasonId: String): Unit = withContext(ioContext) {
-        val s = requireSession()
+    override suspend fun requestSeason(seriesId: String, seasonId: String): Unit =
+        withContext(ioContext) { queueSeason(requireSession(), seriesId, seasonId) }
+
+    /** Queues every episode the series has now. */
+    override suspend fun requestSeries(seriesId: String): Unit = withContext(ioContext) { queueSeries(requireSession(), seriesId) }
+
+    /** For the account of [s]: what the request started as, even if the session changes meanwhile. */
+    private suspend fun queueSeason(s: Session, seriesId: String, seasonId: String) {
         val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
         val seasons = api.seasons(seriesId)
         val episodes = downloadable(api.episodes(seriesId, seasonId, EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
-        queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
+        queue(s, episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
-    /** Queues every episode the series has now. */
-    override suspend fun requestSeries(seriesId: String): Unit = withContext(ioContext) {
-        val s = requireSession()
+    private suspend fun queueSeries(s: Session, seriesId: String) {
         val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
         val seasons = api.seasons(seriesId)
         val episodes = downloadable(api.episodes(seriesId, fields = EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
-        queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
+        queue(s, episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
     private fun requireSession(): Session = session.value ?: throw ApiException.Unauthorized()
@@ -269,13 +273,17 @@ class DownloadManager(
     }
 
     /** Adds rows for [items]; done, queued and running ones are left alone, paused and failed ones re-queued. */
-    private suspend fun queue(o: Owner, items: List<BaseItemDto>, seriesId: String?, plan: ContainerPlan?) {
+    private suspend fun queue(s: Session, items: List<BaseItemDto>, seriesId: String?, plan: ContainerPlan?) {
+        val o = s.owner()
         // Every id names a folder later: check them all first, so a bad one leaves nothing half-queued.
         val ids = items.flatMap { listOfNotNull(it.id, it.seriesId, it.seasonId) } + listOfNotNull(seriesId) +
             plan?.let { p -> listOf(p.seriesId) + (p.fetched + p.fallback).map { it.id } }.orEmpty()
         ids.forEach { AppDirs.safeId(it) }
         val now = clock()
         mutex.withLock {
+            // The calls above ran as whoever was signed in then: rows for an account that has gone (or
+            // with another account's answers) are never written.
+            if (session.value != s) throw AccountChanged()
             plan?.let { writeContainers(o, it, now) }
             for (item in items) {
                 val existing = dao.get(o.serverId, o.userId, item.id)
@@ -703,6 +711,7 @@ class DownloadManager(
 
     private class NotEnoughSpace : Exception("Not enough space")
     private class SessionChanged : Exception("Signed out, or another user signed in")
+    private class AccountChanged : Exception("The account changed before the download could start")
     private class NoMediaSource : Exception("This item has no file to download")
     private class NothingToDownload : Exception("There is nothing to download here")
 
