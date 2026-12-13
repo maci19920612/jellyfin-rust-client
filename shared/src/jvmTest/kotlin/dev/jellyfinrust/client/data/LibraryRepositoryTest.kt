@@ -87,6 +87,17 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun brokenContinueWatchingDoesNotHideTheRows() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"))))
+        server.on("/Users/u1/Items/Resume") { respond("", HttpStatusCode.InternalServerError) }
+        server.json("/Users/u1/Items/Latest", array(listOf(movie("m2"))))
+        val home = repo.home()
+        assertEquals(emptyList(), home.resume)
+        assertEquals(listOf("Movies"), home.latest.map { it.library.name })
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))

@@ -48,19 +48,19 @@ class LibraryRepository(
     }
 
     override suspend fun home(): HomeData = coroutineScope {
-        val resume = async { connectivity.guard { api.resume() } }
+        val resume = async { rowOrEmpty { connectivity.guard { api.resume() } } }
         val latest = libraries().map { library ->
-            async {
-                try {
-                    LatestRow(library, connectivity.guard { api.latest(library.id) })
-                } catch (e: ApiException) {
-                    // One broken library leaves out its own row; offline or signed out fails the screen.
-                    if (e is ApiException.Network || e is ApiException.Unauthorized) throw e
-                    LatestRow(library, emptyList())
-                }
-            }
+            async { LatestRow(library, rowOrEmpty { connectivity.guard { api.latest(library.id) } }) }
         }
         HomeData(resume.await(), latest.awaitAll().filter { it.items.isNotEmpty() })
+    }
+
+    /** One broken row is left out (empty); offline or signed out still fails the whole screen. */
+    private suspend fun rowOrEmpty(load: suspend () -> List<BaseItemDto>): List<BaseItemDto> = try {
+        load()
+    } catch (e: ApiException) {
+        if (e is ApiException.Network || e is ApiException.Unauthorized) throw e
+        emptyList()
     }
 
     override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =
