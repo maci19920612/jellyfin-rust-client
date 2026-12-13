@@ -55,7 +55,7 @@ class LibraryRepositoryTest {
         assertEquals(42, repo.episodeCount("s1"))
         val request = server.requests.last { it.url.encodedPath == "/Shows/s1/Episodes" }
         assertEquals("false", request.url.parameters["IsMissing"])
-        assertEquals("0", request.url.parameters["Limit"])
+        assertEquals("1", request.url.parameters["Limit"])
     }
 
     @Test

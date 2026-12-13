@@ -87,7 +87,11 @@ class JellyfinApiTest {
         val url = requests.single().url
         assertEquals("/Shows/s1/Episodes", url.encodedPath)
         assertEquals("false", url.parameters["IsMissing"])
-        assertEquals("0", url.parameters["Limit"])
+        // Jellyfin reads Limit=0 as no limit: ask for one bare item and read the total.
+        assertEquals("1", url.parameters["Limit"])
+        assertEquals("", url.parameters["Fields"])
+        assertEquals("false", url.parameters["EnableImages"])
+        assertEquals("false", url.parameters["EnableUserData"])
         assertEquals("u1", url.parameters["userId"])
     }
 
