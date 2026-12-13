@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
@@ -104,6 +105,16 @@ class AppGraph private constructor(
             clientInfo = clientInfo,
             clock = { Clock.System.now().toEpochMilliseconds() },
             onUnauthorized = { token -> sessions.onUnauthorized(token) },
+            waitForServer = {
+                // Reachable, or signed out (the session change stops the download): nothing to wait for.
+                if (probe() != false) {
+                    false
+                } else {
+                    connectivity.reportFailure()
+                    while (probe() == false) delay(SERVER_RETRY_MS)
+                    true
+                }
+            },
         )
     }
 
@@ -210,5 +221,8 @@ class AppGraph private constructor(
         }
 
         private const val DEVICE_ID_KEY = "device_id"
+
+        /** How often the download queue checks whether an unreachable server is back, like Connectivity. */
+        private const val SERVER_RETRY_MS = 30_000L
     }
 }

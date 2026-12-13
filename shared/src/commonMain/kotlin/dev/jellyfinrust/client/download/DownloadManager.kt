@@ -100,6 +100,11 @@ class DownloadManager(
     private val clock: () -> Long,
     /** The stream rejected this token (API calls report theirs through JellyfinApi): sign out. */
     private val onUnauthorized: suspend (token: String) -> Unit = {},
+    /**
+     * After a download's retries: false at once if the server answers (the problem is this download's),
+     * else waits until it answers again and returns true.
+     */
+    private val waitForServer: suspend () -> Boolean = { false },
     private val retryDelaysMs: List<Long> = listOf(2_000, 10_000, 30_000),
     private val progressIntervalMs: Long = 500,
     private val ioContext: CoroutineContext = Dispatchers.IO,
@@ -548,6 +553,15 @@ class DownloadManager(
                     delay(retryDelaysMs[attempt++])
                     continue
                 }
+                if (isRetryable(e)) {
+                    // The whole server may be gone: hold the queue until it is back, instead of failing every item in turn.
+                    finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, WAITING_FOR_SERVER) }
+                    if (waitForServer()) {
+                        finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Downloading, null) }
+                        attempt = 0
+                        continue
+                    }
+                }
                 if (e is TransferException.SizeMismatch) deletePart(o, itemId)
                 println("Download of $itemId failed: $e")
                 finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, messageFor(e)) }
@@ -671,6 +685,7 @@ class DownloadManager(
         private val EPISODE_FIELDS = listOf("Overview", "MediaSources")
         private const val ERROR_PAUSE_MS = 5_000L
         private const val MISSING_FILE = "File is missing"
+        private const val WAITING_FOR_SERVER = "Waiting for the server"
         private const val CANT_DELETE = "Couldn't delete the files. Close what uses them and try again."
         private val RETRYABLE_STATUS = setOf(502, 503, 504)
     }

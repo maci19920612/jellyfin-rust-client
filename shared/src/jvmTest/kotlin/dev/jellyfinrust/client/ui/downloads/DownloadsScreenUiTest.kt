@@ -116,6 +116,12 @@ class DownloadsScreenUiTest {
     }
 
     @Test
+    fun aQueuedDownloadSaysWhatItWaitsFor() = runComposeUiTest {
+        show(DownloadsState(active = listOf(downloadRow("m1", DownloadState.Queued, error = "Waiting for the server"))))
+        onNodeWithText("Waiting for the server").assertExists()
+    }
+
+    @Test
     fun inProgressShowsProgressAndActions() = runComposeUiTest {
         show(
             DownloadsState(

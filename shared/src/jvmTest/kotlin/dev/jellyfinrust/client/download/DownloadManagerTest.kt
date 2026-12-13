@@ -123,6 +123,8 @@ class DownloadManagerTest {
         val api = JellyfinApi(http, clientInfo) { session.value?.credentials() }
         val ranges = mutableMapOf<String, RangeServer>()
         val rejected = mutableListOf<String>()
+        /** Whether the server as a whole is unreachable (not just one stream failing). */
+        val serverDown = MutableStateFlow(false)
         val manager = DownloadManager(
             scope = test.backgroundScope,
             dao = dao,
@@ -138,6 +140,7 @@ class DownloadManagerTest {
             clock = { test.testScheduler.currentTime },
             // Like SessionRepository: a rejected token signs out.
             onUnauthorized = { token -> rejected += token; session.value = null },
+            waitForServer = { if (!serverDown.value) false else { serverDown.first { !it }; true } },
             ioContext = dispatcher,
         )
 
@@ -564,6 +567,31 @@ class DownloadManagerTest {
         assertEquals(DownloadState.Queued, h.row("m1")!!.state)
         assertEquals(DownloadState.Queued, h.row("m2")!!.state)
         assertEquals(0, second.requestCount)
+    }
+
+    @Test
+    fun unreachableServerHoldsTheQueueInsteadOfFailingIt() = runTest {
+        val h = Harness(this, start = false)
+        val range = h.serveMovie()
+        val second = h.serve(movie("m2"), movieBytes)
+        h.server.on("/Videos/m1/stream") { if (h.serverDown.value) throw IOException("network is down") else range.handle(this, it) }
+        h.serverDown.value = true
+        h.manager.requestItem("m1")
+        h.manager.requestItem("m2")
+
+        h.manager.start()
+        advanceTimeBy(60_000) // well past the 2 + 10 + 30 s of retries
+        runCurrent()
+
+        val waiting = h.row("m1")!!
+        assertEquals(DownloadState.Queued, waiting.state)
+        assertEquals("Waiting for the server", waiting.error)
+        assertEquals(DownloadState.Queued, h.row("m2")!!.state)
+        assertEquals(0, second.requestCount, "the rest of the queue waits too")
+
+        h.serverDown.value = false
+        h.await("m2", DownloadState.Done)
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
     }
 
     @Test

@@ -184,7 +184,7 @@ private fun ActiveRow(row: DownloadEntity, poster: Any?, button: @Composable (Do
                 if (row.expectedBytes > 0) append(" of ").append(formatBytes(row.expectedBytes))
             }
             val (status, isError) = when (row.state) {
-                DownloadState.Queued -> "Waiting" to false
+                DownloadState.Queued -> (row.error ?: "Waiting") to false
                 DownloadState.Downloading -> sizes to false
                 DownloadState.Paused -> "Paused · $sizes" to false
                 DownloadState.Failed -> (row.error ?: "Download failed") to true
