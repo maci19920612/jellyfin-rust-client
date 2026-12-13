@@ -4,7 +4,10 @@ package dev.jellyfinrust.client.data
  * Turns what a person types as a server address into a base URL: adds `http://` when there is no
  * scheme, and drops a trailing `/`, a `/web` page path, a query and a fragment.
  */
-fun normalizeServerUrl(input: String): String {
+fun normalizeServerUrl(input: String): String = normalize(input, rejectCredentials = true)
+
+/** [rejectCredentials] false drops a `user:pass@` part instead, for judging the host alone. */
+private fun normalize(input: String, rejectCredentials: Boolean): String {
     var url = input.trim().substringBefore('#').substringBefore('?')
     require(url.isNotEmpty()) { "Enter a server address" }
     if (!Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(url)) url = "http://$url"
@@ -13,8 +16,12 @@ fun normalizeServerUrl(input: String): String {
     // Scheme and host are case-insensitive; lowercase them so later checks can compare plainly.
     val authority = url.substring(schemeEnd, pathStart)
     val hostStart = authority.lastIndexOf('@') + 1
-    // Credentials typed into the address would be stored and copied into every image and stream URL: drop them.
-    val origin = url.substring(0, schemeEnd).lowercase() + authority.substring(hostStart).lowercase()
+    // Credentials in the address would be stored and copied into every image and stream URL; and
+    // dropping them quietly would leave a proxy that needs them answering "not a server". Say so instead.
+    require(hostStart == 0 || !rejectCredentials) { "Remove the user name and password from the address" }
+    val host = authority.substring(hostStart)
+    require(host.isNotEmpty() && !host.startsWith(':')) { "Enter a server address" }
+    val origin = url.substring(0, schemeEnd).lowercase() + host.lowercase()
     var path = url.substring(pathStart)
     val web = Regex("(?i)/web(/.*)?$").find(path)
     if (web != null) path = path.substring(0, web.range.first)
@@ -27,7 +34,7 @@ fun normalizeServerUrl(input: String): String {
  */
 fun sendsPasswordInClear(input: String): Boolean {
     val url = try {
-        normalizeServerUrl(input)
+        normalize(input, rejectCredentials = false) // sign-in refuses credentials, but the host still deserves a warning
     } catch (_: IllegalArgumentException) {
         return false
     }
