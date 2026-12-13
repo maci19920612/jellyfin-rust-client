@@ -26,6 +26,10 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Jellyfin Rust"
             packageVersion = providers.gradleProperty("app.version").get()
+            linux {
+                // Debian package names must be lowercase without spaces.
+                packageName = "jellyfin-rust"
+            }
         }
     }
 }
