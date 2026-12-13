@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.ui.theme.AppIcons
 
 /** Whole percent downloaded, or null when the size isn't known. */
@@ -99,7 +100,19 @@ fun DownloadButton(
                 if (!small) Status("Downloaded", Modifier.padding(start = 4.dp))
                 Action(Icons.Filled.Delete, "Delete download", "$tag.delete", onDelete)
             }
-            DownloadState.Failed -> {
+            DownloadState.Failed -> if (entity.error == DownloadManager.CANT_DELETE) {
+                // The user wants this gone: the way on is to delete again, never to download it again.
+                if (small) {
+                    if (status) Status("Not deleted", color = MaterialTheme.colorScheme.error)
+                    Action(Icons.Filled.Delete, "Delete again: ${entity.error}", "$tag.delete", onDelete)
+                } else {
+                    Text(
+                        entity.error, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(max = 260.dp),
+                    )
+                    TextButton(onClick = onDelete, modifier = Modifier.testTag("$tag.delete")) { Text("Delete again") }
+                }
+            } else {
                 val reason = entity.error ?: "Download failed"
                 if (small) {
                     if (status) Status("Failed", color = MaterialTheme.colorScheme.error)

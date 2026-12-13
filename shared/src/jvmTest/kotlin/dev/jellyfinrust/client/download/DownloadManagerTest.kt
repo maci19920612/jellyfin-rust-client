@@ -820,6 +820,11 @@ class DownloadManagerTest {
         assertEquals(DownloadState.Failed, row.state)
         assertEquals("Couldn't delete the files. Close what uses them and try again.", row.error)
 
+        h.manager.resume("m1") // must not download the file the user wants gone
+        runCurrent()
+        assertEquals(DownloadState.Failed, h.row("m1")!!.state)
+        assertEquals(1, h.ranges.getValue("m1").requestCount)
+
         h.manager.delete("m1")
         assertNull(h.row("m1"))
         assertFalse(exists(dirs.downloadDir(owner, "m1")))

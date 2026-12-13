@@ -10,6 +10,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.testing.downloadRow
 import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,6 +77,31 @@ class DownloadButtonUiTest {
         onNodeWithTag("download.m1.retry").performClick()
         onNodeWithTag("download.m1.cancel").performClick()
         assertEquals(listOf("resume", "delete"), calls)
+    }
+
+    @Test
+    fun aFailedDeleteOffersDeleteAgainNotRetry() = runComposeUiTest {
+        show(downloadRow("m1", DownloadState.Failed, error = DownloadManager.CANT_DELETE))
+        onNodeWithText(DownloadManager.CANT_DELETE).assertExists()
+        onNodeWithTag("download.m1.retry").assertDoesNotExist()
+        onNodeWithTag("download.m1.resume").assertDoesNotExist()
+        onNodeWithTag("download.m1.delete").performClick()
+        assertEquals(listOf("delete"), calls)
+    }
+
+    @Test
+    fun aFailedDeleteInAListOffersOnlyDeleteAgain() = runComposeUiTest {
+        setContent {
+            JellyfinTheme {
+                DownloadButton(
+                    "m1", downloadRow("m1", DownloadState.Failed, error = DownloadManager.CANT_DELETE),
+                    onDownload = {}, onPause = {}, onResume = { calls += "resume" }, onDelete = { calls += "delete" }, actionsOnly = true,
+                )
+            }
+        }
+        onNodeWithTag("download.m1.retry").assertDoesNotExist()
+        onNodeWithTag("download.m1.delete").performClick()
+        assertEquals(listOf("delete"), calls)
     }
 
     @Test

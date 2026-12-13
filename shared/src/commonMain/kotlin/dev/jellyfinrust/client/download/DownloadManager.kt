@@ -349,6 +349,7 @@ class DownloadManager(
         mutex.withLock {
             val row = dao.get(o.serverId, o.userId, itemId) ?: return@withContext
             if (row.state != DownloadState.Paused && row.state != DownloadState.Failed) return@withContext
+            if (row.error == CANT_DELETE) return@withContext // the user wants it gone, not downloaded again
             dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null)
         }
         wake.trySend(Unit)
@@ -735,7 +736,8 @@ class DownloadManager(
         private const val ERROR_PAUSE_MS = 5_000L
         private const val MISSING_FILE = "File is missing"
         private const val WAITING_FOR_SERVER = "Waiting for the server"
-        private const val CANT_DELETE = "Couldn't delete the files. Close what uses them and try again."
+        /** The error of a row whose delete couldn't remove its files: the way on is to delete again, never to download. */
+        const val CANT_DELETE = "Couldn't delete the files. Close what uses them and try again."
         private val RETRYABLE_STATUS = setOf(502, 503, 504)
     }
 }
