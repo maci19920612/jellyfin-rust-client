@@ -4,11 +4,15 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.player.exo.ExoVideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
@@ -24,8 +28,25 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
         return Room.databaseBuilder<AppDatabase>(context.applicationContext, dirs.database.toString())
     }
 
-    override fun createVideoPlayer(): VideoPlayer? = null
+    override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)
 
+    /** The picture and subtitles; the app draws its own controls on top. */
+    @OptIn(UnstableApi::class)
     @Composable
-    override fun VideoSurface(player: VideoPlayer, modifier: Modifier) = Unit
+    override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {
+        val exo = player as? ExoVideoPlayer ?: return
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    keepScreenOn = true
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                }
+            },
+            // The ExoPlayer is built on the main thread just after the player object: attach it once it exists.
+            update = { view -> if (view.player == null) view.post { view.player = exo.exo } },
+            onRelease = { view -> view.player = null },
+            modifier = modifier,
+        )
+    }
 }

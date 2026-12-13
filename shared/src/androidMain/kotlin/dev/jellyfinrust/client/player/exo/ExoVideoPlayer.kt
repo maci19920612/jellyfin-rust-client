@@ -1,0 +1,214 @@
+package dev.jellyfinrust.client.player.exo
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
+import dev.jellyfinrust.client.playback.ExternalSubtitle
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.Track
+import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.playback.exoStatus
+import dev.jellyfinrust.client.playback.subtitleMimeType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.io.File
+
+/**
+ * The Android player: Media3's ExoPlayer, bundled in the APK, decoding with the device's
+ * hardware codecs. ExoPlayer lives on the main thread, so every call is posted there and
+ * returns at once, as [VideoPlayer] asks.
+ */
+class ExoVideoPlayer(context: Context) : VideoPlayer {
+    private val main = Handler(Looper.getMainLooper())
+    private val current = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = current.asStateFlow()
+
+    /** Read only on the main thread; null once released. */
+    internal var exo: ExoPlayer? = null
+        private set
+    private var opened = false
+    private var loaded = false
+    private var volume = 100
+    private var muted = false
+
+    /** Audio and subtitle tracks by the ids handed out in [state]. */
+    private var audio: List<Pair<Tracks.Group, Int>> = emptyList()
+    private var text: List<Pair<Tracks.Group, Int>> = emptyList()
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = publish()
+
+        override fun onTracksChanged(tracks: Tracks) {
+            audio = trackRefs(tracks, C.TRACK_TYPE_AUDIO)
+            text = trackRefs(tracks, C.TRACK_TYPE_TEXT)
+            publish()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) = publish()
+
+        override fun onPlayerError(error: PlaybackException) {
+            current.update { it.copy(status = PlayerStatus.Error, error = "Playback failed: ${error.errorCodeName}") }
+        }
+    }
+
+    /** Position updates while playing, as mpv's time-pos events give on desktop. */
+    private val tick = object : Runnable {
+        override fun run() {
+            publish()
+            if (exo?.isPlaying == true) main.postDelayed(this, TICK_MS)
+        }
+    }
+
+    init {
+        main.post {
+            exo = ExoPlayer.Builder(context.applicationContext).build().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                    true, // pause for calls and other apps, as a video player should
+                )
+                setHandleAudioBecomingNoisy(true)
+                addListener(listener)
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        main.removeCallbacks(tick)
+                        if (isPlaying) main.post(tick)
+                    }
+                })
+            }
+        }
+    }
+
+    private fun onMain(block: ExoPlayer.() -> Unit) {
+        main.post { exo?.block() }
+    }
+
+    override fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long) = onMain {
+        val uri = when (source) {
+            is PlaybackSource.Local -> Uri.fromFile(File(source.path))
+            is PlaybackSource.Remote -> Uri.parse(source.url)
+        }
+        val sideloaded = subtitles.mapIndexedNotNull { i, sub ->
+            val mime = subtitleMimeType(sub.uri) ?: return@mapIndexedNotNull null
+            val subUri = if (sub.uri.contains("://")) Uri.parse(sub.uri) else Uri.fromFile(File(sub.uri))
+            MediaItem.SubtitleConfiguration.Builder(subUri)
+                .setId("$EXTERNAL$i")
+                .setMimeType(mime)
+                .setLanguage(sub.language)
+                .setLabel(sub.title)
+                .build()
+        }
+        opened = true
+        loaded = false
+        current.update { it.copy(status = PlayerStatus.Loading, error = null) }
+        setMediaItem(MediaItem.Builder().setUri(uri).setSubtitleConfigurations(sideloaded).build(), startPositionMs)
+        prepare()
+        playWhenReady = true
+    }
+
+    override fun setPaused(paused: Boolean) = onMain { playWhenReady = !paused }
+
+    override fun seekTo(ms: Long) = onMain { seekTo(ms.coerceAtLeast(0)) }
+
+    override fun seekBy(deltaMs: Long) = onMain {
+        val target = currentPosition + deltaMs
+        seekTo(if (duration > 0) target.coerceIn(0, duration) else target.coerceAtLeast(0))
+    }
+
+    override fun setVolume(percent: Int) = onMain {
+        this@ExoVideoPlayer.volume = percent.coerceIn(0, 100)
+        applyVolume()
+    }
+
+    override fun setMuted(muted: Boolean) = onMain {
+        this@ExoVideoPlayer.muted = muted
+        applyVolume()
+    }
+
+    private fun ExoPlayer.applyVolume() {
+        volume = if (muted) 0f else this@ExoVideoPlayer.volume / 100f
+        publish()
+    }
+
+    override fun selectAudio(id: Int) = onMain {
+        val (group, index) = audio.getOrNull(id) ?: return@onMain
+        trackSelectionParameters = trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            .build()
+    }
+
+    override fun selectSubtitle(id: Int?) = onMain {
+        val ref = id?.let { text.getOrNull(it) }
+        trackSelectionParameters = trackSelectionParameters.buildUpon().apply {
+            if (ref == null) {
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            } else {
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                setOverrideForType(TrackSelectionOverride(ref.first.mediaTrackGroup, ref.second))
+            }
+        }.build()
+    }
+
+    override fun stop() = onMain {
+        stop()
+        opened = false
+        publish()
+    }
+
+    override fun release() {
+        main.post {
+            main.removeCallbacks(tick)
+            exo?.release()
+            exo = null
+        }
+    }
+
+    private fun trackRefs(tracks: Tracks, type: Int): List<Pair<Tracks.Group, Int>> =
+        tracks.groups.filter { it.type == type }.flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group to it } }
+
+    private fun publish() {
+        val player = exo ?: return
+        if (current.value.status == PlayerStatus.Error) return
+        if (player.playbackState == Player.STATE_READY) loaded = true
+        fun list(refs: List<Pair<Tracks.Group, Int>>) = refs.mapIndexed { id, (group, index) ->
+            val format = group.getTrackFormat(index)
+            Track(
+                id = id,
+                title = format.label,
+                language = format.language,
+                codec = format.codecs ?: format.sampleMimeType?.substringAfter('/'),
+                selected = group.isTrackSelected(index),
+                external = format.id?.contains(EXTERNAL) == true,
+            )
+        }
+        current.value = PlayerState(
+            status = exoStatus(player.playbackState, player.playWhenReady, opened, loaded),
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            durationMs = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
+            volume = volume,
+            muted = muted,
+            audioTracks = list(audio),
+            subtitleTracks = list(text),
+            videoWidth = player.videoSize.width,
+            videoHeight = player.videoSize.height,
+        )
+    }
+
+    private companion object {
+        const val TICK_MS = 500L
+        const val EXTERNAL = "ext:"
+    }
+}
