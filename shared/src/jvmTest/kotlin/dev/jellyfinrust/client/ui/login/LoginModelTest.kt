@@ -78,12 +78,74 @@ class LoginModelTest {
         }
     }
 
+
     @Test
-    fun editingClearsError() = runTest {
-        val m = model { _, _, _ -> throw SignInError.InvalidCredentials() }
+    fun theLastErrorStaysUntilTheNextAttemptEnds() = runTest {
+        var gate = CompletableDeferred<Session>()
+        val m = model { _, _, _ -> gate.await() }
+        gate.completeExceptionally(SignInError.InvalidCredentials())
         m.submit()
         runCurrent()
-        m.clearError()
+        assertEquals("Wrong username or password.", m.state.value.error)
+        gate = CompletableDeferred()
+        m.submit()
+        runCurrent()
+        assertTrue(m.state.value.busy)
+        assertEquals("Wrong username or password.", m.state.value.error, "kept while the new attempt runs")
+        gate.complete(session)
+        runCurrent()
         assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun everyAttemptThatEndsIsCounted() = runTest {
+        // Even a repeat of the same message is a new state, so the screen shows and announces it again.
+        val m = model { _, _, _ -> throw SignInError.InvalidCredentials() }
+        m.form.username.setTextAndPlaceCursorAtEnd("")
+        m.submit()
+        m.submit()
+        runCurrent()
+        assertEquals(2, m.state.value.attempt)
+        m.form.username.setTextAndPlaceCursorAtEnd("admin")
+        m.submit()
+        runCurrent()
+        assertEquals(3, m.state.value.attempt)
+        assertEquals("Wrong username or password.", m.state.value.error)
+    }
+
+    @Test
+    fun eachErrorNamesTheFieldToFix() = runTest {
+        val cases = listOf(
+            SignInError.InvalidCredentials() to LoginField.Password,
+            SignInError.Refused(403) to LoginField.Username,
+            SignInError.ServerUnreachable() to LoginField.Server,
+            SignInError.NotAServer() to LoginField.Server,
+            SignInError.Other("Enter a server address") to LoginField.Server,
+        )
+        for ((error, field) in cases) {
+            val m = model { _, _, _ -> throw error }
+            m.submit()
+            runCurrent()
+            assertEquals(field, m.state.value.errorField, "$error")
+        }
+        val blank = model { _, _, _ -> session }
+        blank.form.username.setTextAndPlaceCursorAtEnd("")
+        blank.submit()
+        assertEquals(LoginField.Username, blank.state.value.errorField)
+        val ok = model { _, _, _ -> session }
+        ok.submit()
+        runCurrent()
+        assertNull(ok.state.value.errorField)
+    }
+
+    @Test
+    fun focusForALaterAttemptIsNotUndoneByAnEarlierOne() = runTest {
+        // Attempt 2 can end before the screen reports attempt 1's focus move: 2 must stay pending.
+        val m = model { _, _, _ -> error("not called") }
+        m.submit()
+        m.submit()
+        m.focusMoved(2)
+        m.focusMoved(1)
+        assertEquals(2, m.state.value.focusedAttempt)
     }
 }

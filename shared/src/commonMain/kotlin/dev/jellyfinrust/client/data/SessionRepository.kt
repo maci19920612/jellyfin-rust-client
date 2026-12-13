@@ -30,6 +30,14 @@ sealed class SignInError(message: String) : Exception(message) {
     class ServerUnreachable : SignInError("Can't reach the server. Check the address.")
     class NotAServer : SignInError("That address isn't a Jellyfin server.")
     class Other(message: String) : SignInError(message)
+    /** The address is right but the server turned the sign-in down (a disabled account, a 5xx). */
+    class Refused(status: Int) : SignInError(
+        when {
+            status == 429 -> "Too many sign-in attempts. Wait a minute, then try again."
+            status >= 500 -> "The server couldn't sign you in (error $status). Try again later."
+            else -> "This account isn't allowed to sign in. Ask the server's admin."
+        },
+    )
 }
 
 /** Signing in, for the sign-in screen. */
@@ -79,6 +87,13 @@ class SessionRepository(
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
                 is ApiException.Network -> SignInError.ServerUnreachable()
                 is ApiException.RedirectedElsewhere -> SignInError.Other("The server sent sign-in to another address. Sign-in stopped.")
+                // Turned down at a working address: a disabled account (403), too many tries, a 5xx.
+                is ApiException.Http -> if (e.status == 403 || e.status == 429 || e.status >= 500) {
+                    SignInError.Refused(e.status)
+                } else {
+                    SignInError.Other(e.message ?: "Sign-in failed.")
+                }
+                // No sign-in endpoint or an unreadable reply: something about the address.
                 else -> SignInError.Other(e.message ?: "Sign-in failed.")
             }
         }

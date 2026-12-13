@@ -60,6 +60,37 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun aRefusedSignInIsAboutTheAccountNotTheAddress() = runTest {
+        // Upstream answers 403 for a disabled account or one without remote access.
+        server.publicInfo(); server.auth(HttpStatusCode.Forbidden)
+        val error = assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
+        assertEquals("This account isn't allowed to sign in. Ask the server's admin.", error.message)
+        assertNull(repo.session.value)
+    }
+
+    @Test
+    fun overloadedOrFailingSignInIsRefusedToo() = runTest {
+        // Each says what to do, not only the status.
+        val expected = mapOf(
+            HttpStatusCode.TooManyRequests to "Too many sign-in attempts. Wait a minute, then try again.",
+            HttpStatusCode.InternalServerError to "The server couldn't sign you in (error 500). Try again later.",
+            HttpStatusCode.ServiceUnavailable to "The server couldn't sign you in (error 503). Try again later.",
+        )
+        for ((status, message) in expected) {
+            server.publicInfo(); server.auth(status)
+            val error = assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
+            assertEquals(message, error.message)
+        }
+    }
+
+    @Test
+    fun aMissingSignInEndpointIsAboutTheServer() = runTest {
+        // A proxy answering 404 for the sign-in call: the address, not the account, is the problem.
+        server.publicInfo(); server.auth(HttpStatusCode.NotFound)
+        assertFailsWith<SignInError.Other> { repo().signIn("http://h", "admin", "admin") }
+    }
+
+    @Test
     fun unreachableServer() = runTest {
         server.on("/System/Info/Public") { throw IOException("refused") }
         assertFailsWith<SignInError.ServerUnreachable> { repo().signIn("http://h", "admin", "admin") }

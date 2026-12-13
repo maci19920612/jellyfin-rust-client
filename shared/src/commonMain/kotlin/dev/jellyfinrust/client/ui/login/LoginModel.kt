@@ -23,9 +23,20 @@ class LoginForm {
     val password = TextFieldState()
 }
 
+/** The field a failed attempt asks the user to fix. */
+enum class LoginField { Server, Username, Password }
+
 data class LoginState(
     val busy: Boolean = false,
     val error: String? = null,
+    /** How many attempts have ended, failed checks included: each one is shown and announced afresh. */
+    val attempt: Int = 0,
+    val errorField: LoginField? = null,
+    /**
+     * The last attempt whose field has taken focus. The model outlives the screen, so a screen
+     * built again (Android recreates its Activity) must not move focus for an attempt already shown.
+     */
+    val focusedAttempt: Int = 0,
 )
 
 /** The sign-in form. On success the session changes and the app leaves this screen by itself. */
@@ -37,7 +48,10 @@ class LoginModel(
     private val current = MutableStateFlow(LoginState())
     val state: StateFlow<LoginState> = current.asStateFlow()
 
-    fun clearError() = current.update { if (it.error == null) it else it.copy(error = null) }
+    /** The screen moved focus to the field [attempt] asks to fix. */
+    fun focusMoved(attempt: Int) {
+        current.update { it.copy(focusedAttempt = maxOf(it.focusedAttempt, attempt)) }
+    }
 
     fun submit() {
         if (current.value.busy) return
@@ -45,22 +59,29 @@ class LoginModel(
         val username = form.username.text.toString()
         val password = form.password.text.toString()
         if (username.isBlank()) {
-            current.update { it.copy(error = "Enter your username.") }
+            current.update { it.copy(error = "Enter your username.", errorField = LoginField.Username, attempt = it.attempt + 1) }
             return
         }
-        current.update { it.copy(busy = true, error = null) }
+        // The last message stays until this attempt ends, as on the web, so the form doesn't jump.
+        current.update { it.copy(busy = true) }
         scope.launch {
-            val error = try {
+            val (error, field) = try {
                 signIn.signIn(server, username.trim(), password)
-                null
+                null to null
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SignInError.InvalidCredentials) {
+                e.message to LoginField.Password
+            } catch (e: SignInError.Refused) {
+                // The address works; the account was turned down (disabled, no remote access).
+                e.message to LoginField.Username
             } catch (e: SignInError) {
-                e.message
+                // Unreachable, not a server, no address, or a suggested address: all about the server.
+                e.message to LoginField.Server
             } catch (e: Exception) {
-                "Sign-in failed: ${e.message}"
+                "Sign-in failed: ${e.message}" to LoginField.Server
             }
-            current.update { it.copy(busy = false, error = error) }
+            current.update { it.copy(busy = false, error = error, errorField = field, attempt = it.attempt + 1) }
         }
     }
 }

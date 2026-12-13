@@ -54,7 +54,8 @@ internal val JfColorScheme = darkColorScheme(
     surfaceContainerHigh = JfColors.Paper,
     // Unfocused text fields and outlined buttons. Brighter than the web's #383838 (1.6:1 on the
     // background) so control edges reach 3:1; cards and dividers keep the faint web border.
-    outline = Color(0xFF666666),
+    // 3:1 on cards (#202020) too, where a field's border is its only edge.
+    outline = Color(0xFF6B6B6B),
     outlineVariant = JfColors.Border,
     // Bare error text and icons need a red that reads on the dark background; banners use Error and ErrorText.
     error = Color(0xFFEF5350),
