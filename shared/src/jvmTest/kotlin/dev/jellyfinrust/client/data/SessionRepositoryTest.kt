@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionRepositoryTest {
@@ -133,6 +134,31 @@ class SessionRepositoryTest {
 
         assertEquals("https://h", session.serverUrl)
         assertEquals("https://h/Users/AuthenticateByName", server.requests.last().url.toString())
+    }
+
+    @Test
+    fun missingServerIdFallsBackToPublicInfo() = runTest {
+        server.publicInfo()
+        server.json("/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok"}""")
+        assertEquals("srv1", repo().signIn("http://h", "admin", "admin").serverId)
+    }
+
+    @Test
+    fun redirectToPlainHttpInternetHostStopsSignIn() = runTest {
+        server.on("/System/Info/Public") { request ->
+            if (request.url.host == "192.168.1.5") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://media.example.com/System/Info/Public"))
+            } else {
+                respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        server.auth()
+        val error = assertFailsWith<SignInError.Other> { repo().signIn("http://192.168.1.5", "admin", "admin") }
+        assertEquals(
+            "The server sent sign-in to http://media.example.com, which would send your password unencrypted. Sign-in stopped.",
+            error.message,
+        )
+        assertTrue(server.requests.none { it.url.encodedPath == "/Users/AuthenticateByName" })
     }
 
     @Test

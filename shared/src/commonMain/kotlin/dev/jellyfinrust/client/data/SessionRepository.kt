@@ -61,6 +61,11 @@ class SessionRepository(
             }
         }
         val server = resolved.baseUrl
+        if (sendsPasswordInClear(server) && !sendsPasswordInClear(base)) {
+            throw SignInError.Other(
+                "The server sent sign-in to $server, which would send your password unencrypted. Sign-in stopped.",
+            )
+        }
         val result = try {
             api.authenticate(server, username, password)
         } catch (e: ApiException) {
@@ -70,7 +75,9 @@ class SessionRepository(
                 else -> SignInError.Other(e.message ?: "Sign-in failed.")
             }
         }
-        val session = Session(server, result.serverId, result.user.id, result.user.name, result.accessToken)
+        val serverId = result.serverId.ifEmpty { resolved.info.id }
+        if (serverId.isEmpty()) throw SignInError.NotAServer()
+        val session = Session(server, serverId, result.user.id, result.user.name, result.accessToken)
         dao.upsert(session.toEntity())
         current.value = session
         return session
