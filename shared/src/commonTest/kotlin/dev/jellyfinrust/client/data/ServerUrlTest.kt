@@ -77,5 +77,6 @@ class ServerUrlTest {
         assertTrue(sendsPasswordInClear("http://010.0.0.1:8096")) // octal to some resolvers: 8.0.0.1
         assertFalse(sendsPasswordInClear("http://10.0.0.1:8096"))
         assertFalse(sendsPasswordInClear("http://192.168.0.10"))
+        assertTrue(sendsPasswordInClear("http://0167772161")) // 10.0.0.1 in decimal, 1.212.0.113 in octal
     }
 }

@@ -48,6 +48,8 @@ private fun isLocalHost(host: String): Boolean {
         // A plain number is an IPv4 address in one piece (http://134744072 is 8.8.8.8).
         val number = when {
             host.startsWith("0x") -> host.drop(2).toLongOrNull(16)
+            // A leading 0 makes it octal to some resolvers: can't tell which address, so warn.
+            host.length > 1 && host.startsWith('0') && host.all { it.isDigit() } -> return false
             host.all { it.isDigit() } -> host.toLongOrNull()
             else -> return true // a single-label name only resolves on the local network
         }
