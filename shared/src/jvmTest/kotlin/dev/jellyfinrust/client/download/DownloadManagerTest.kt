@@ -292,6 +292,21 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aShowWithNothingToDownloadWritesNothing() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        val missing = listOf(episode("e4", number = 3), episode("e5", season = 2, number = 2)) // listed without a file
+        h.server.json("/Shows/s1/Episodes", ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(missing, missing.size)))
+
+        val series = runCatching { h.manager.requestSeries("s1") }.exceptionOrNull()
+        val season = runCatching { h.manager.requestSeason("s1", "season-1") }.exceptionOrNull()
+
+        assertEquals("There is nothing to download here", series?.message)
+        assertEquals("There is nothing to download here", season?.message)
+        assertTrue(h.manager.containers().first().isEmpty(), "no show or season rows nothing would ever clean up")
+    }
+
+    @Test
     fun anUnsafeIdQueuesNothingOfTheRequest() = runTest {
         val h = Harness(this, start = false)
         h.serveSeries()

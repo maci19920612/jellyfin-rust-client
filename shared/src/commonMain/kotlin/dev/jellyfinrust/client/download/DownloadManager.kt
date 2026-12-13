@@ -192,7 +192,7 @@ class DownloadManager(
         val s = requireSession()
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
-        val episodes = downloadable(api.episodes(seriesId, seasonId, EPISODE_FIELDS))
+        val episodes = downloadable(api.episodes(seriesId, seasonId, EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
         queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
@@ -201,7 +201,7 @@ class DownloadManager(
         val s = requireSession()
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
-        val episodes = downloadable(api.episodes(seriesId, fields = EPISODE_FIELDS))
+        val episodes = downloadable(api.episodes(seriesId, fields = EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
         queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
@@ -645,6 +645,7 @@ class DownloadManager(
 
     private class NotEnoughSpace : Exception("Not enough space")
     private class NoMediaSource : Exception("This item has no file to download")
+    private class NothingToDownload : Exception("There is nothing to download here")
 
     companion object {
         const val FREE_SPACE_MARGIN = 500L * 1024 * 1024
