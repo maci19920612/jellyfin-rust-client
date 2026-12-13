@@ -85,8 +85,10 @@ class AppUiTest {
         waitUntil { onAllNodes(hasText("Playback isn't supported on this device yet.")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("sidebar").assertDoesNotExist()
         onNodeWithTag("nav.back").assertDoesNotExist()
+        // Meanwhile the position moved (as it does after watching): the details show it on return.
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","UserData":{"PlaybackPositionTicks":300000000}}""")
         onNodeWithTag("player.close").performClick()
-        waitUntil { onAllNodes(hasTestTag("details.play")).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil { onAllNodes(hasText("Resume 0:30")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("screen.player").assertDoesNotExist()
     }
 

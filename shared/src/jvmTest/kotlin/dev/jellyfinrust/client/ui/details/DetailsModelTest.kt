@@ -45,6 +45,35 @@ class DetailsModelTest {
     }
 
     @Test
+    fun movieRefreshesQuietlyWhenShownAgain() = runTest {
+        var position = 0L
+        val m = MovieDetailsModel(ItemSource { movie(it, positionTicks = position) }, "m1", StandardTestDispatcher(testScheduler))
+        m.onShown() // the first showing is the initial load
+        runCurrent()
+        assertEquals(0, (m.state.value as Loadable.Ready).value.userData!!.playbackPositionTicks)
+        position = 300_000_000 // watched for 30 s in the player
+        m.onShown()
+        assertIs<Loadable.Ready<*>>(m.state.value) // no spinner while it reloads
+        runCurrent()
+        assertEquals(300_000_000, (m.state.value as Loadable.Ready).value.userData!!.playbackPositionTicks)
+    }
+
+    @Test
+    fun failedRefreshKeepsTheItem() = runTest {
+        var fail = false
+        val m = MovieDetailsModel(
+            ItemSource { if (fail) throw ApiException.Network(IOException("x")) else movie(it, "Test Movie") },
+            "m1", StandardTestDispatcher(testScheduler),
+        )
+        m.onShown()
+        runCurrent()
+        fail = true
+        m.onShown()
+        runCurrent()
+        assertEquals("Test Movie", (m.state.value as Loadable.Ready).value.name)
+    }
+
+    @Test
     fun seriesSelectsFirstSeasonAndLoadsEpisodes() = runTest {
         val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
         runCurrent()

@@ -12,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -30,6 +31,7 @@ fun MovieDetailsScreen(
     downloadSlot: @Composable (BaseItemDto) -> Unit,
 ) {
     val state by model.state.collectAsState()
+    LaunchedEffect(model) { model.onShown() }
     LoadableContent(state, model::reload) { item ->
         MovieDetailsContent(item, backdropModel(item), posterModel(item), { onPlay(item) }) { downloadSlot(item) }
     }

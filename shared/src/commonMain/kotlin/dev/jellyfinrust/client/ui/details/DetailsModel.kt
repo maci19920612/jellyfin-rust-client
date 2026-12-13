@@ -45,6 +45,28 @@ class MovieDetailsModel(
             }
         }
     }
+
+    private var shown = false
+
+    /**
+     * The screen is showing (again). Coming back, for example from the player, reloads the item
+     * quietly, so "Resume" shows the new position; the old content stays if that fails.
+     */
+    fun onShown() {
+        if (!shown) {
+            shown = true
+            return
+        }
+        if (current.value !is Loadable.Ready) return reload()
+        scope.launch {
+            try {
+                current.value = Loadable.Ready(source.item(itemId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
 }
 
 data class SeriesData(
