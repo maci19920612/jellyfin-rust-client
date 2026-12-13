@@ -77,7 +77,8 @@ class AppGraph private constructor(
 
     /** Signs out at once and tells the server in the background; see [finishPendingWork]. */
     fun signOut() {
-        pendingScope.launch { sessionRepository.signOut() }
+        val ended = sessionRepository.session.value // the one on screen now, not whatever is current later
+        pendingScope.launch { sessionRepository.signOut(ended) }
     }
 
     /** Waits up to [timeoutMs] for background work that must not be cut off at exit. */

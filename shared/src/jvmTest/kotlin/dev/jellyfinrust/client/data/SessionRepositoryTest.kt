@@ -91,6 +91,22 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun signingOutAnOlderSessionLeavesTheNewOneAlone() = runTest {
+        server.publicInfo(); server.auth()
+        val old = repo().signIn("http://h", "admin", "admin")
+        server.json("/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok2","ServerId":"srv1"}""")
+        repo.signIn("http://h", "admin", "admin")
+
+        repo.signOut(old) // clicked while the old session was shown; ran after the new sign-in
+
+        assertEquals("tok2", repo.session.value?.token)
+        assertEquals("tok2", db.sessionDao().get()?.token)
+        val logout = server.requests.last()
+        assertEquals("/Sessions/Logout", logout.url.encodedPath)
+        assertTrue(logout.headers[HttpHeaders.Authorization]!!.contains("Token=\"${old.token}\""))
+    }
+
+    @Test
     fun signOutClearsBeforeServerAnswers() = runTest {
         server.publicInfo(); server.auth()
         repo().signIn("http://h", "admin", "admin")
