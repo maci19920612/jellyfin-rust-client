@@ -91,4 +91,18 @@ class ServerUrlTest {
         assertFalse(sendsPasswordInClear("http://192.168.0.10"))
         assertTrue(sendsPasswordInClear("http://0167772161")) // 10.0.0.1 in decimal, 1.212.0.113 in octal
     }
+
+    @Test
+    fun underServerIgnoresDefaultPortAndHostCase() {
+        assertTrue(isUnderServer("https://media.example.com/Items/1/Images/Primary", "https://Media.Example.com:443"))
+        assertTrue(isUnderServer("http://h:8096/jf/Items/1", "http://h:8096/jf"))
+    }
+
+    @Test
+    fun underServerRejectsOtherPlaces() {
+        assertFalse(isUnderServer("http://other/Items/1", "http://h"))
+        assertFalse(isUnderServer("http://h:8097/Items/1", "http://h:8096"))
+        assertFalse(isUnderServer("http://h/jfx/Items/1", "http://h/jf"))
+        assertFalse(isUnderServer("https://h/Items/1", "http://h"))
+    }
 }

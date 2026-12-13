@@ -96,3 +96,14 @@ fun sameOrigin(a: String, b: String): Boolean {
     val x = origin(a) ?: return false
     return x == origin(b)
 }
+
+/** Whether [url] points at [serverUrl] or below it: same origin, and its path inside the server's path. */
+fun isUnderServer(url: String, serverUrl: String): Boolean {
+    if (!sameOrigin(url, serverUrl)) return false
+    return try {
+        val base = io.ktor.http.Url(serverUrl).encodedPath.trimEnd('/')
+        io.ktor.http.Url(url).encodedPath.startsWith("$base/")
+    } catch (e: Exception) {
+        false
+    }
+}
