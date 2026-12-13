@@ -8,32 +8,43 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SERVER_DIR="$(cd "$HERE/../../rust-impl" && pwd)"
 PORT="${JFR_PORT:-8150}"
 
+# Prints a process and all its descendants, children first.
+tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do tree "$child"; done
+  echo "$1"
+}
+
 if [ "${1:-}" = "stop" ]; then
   SCRATCH="${2:-${TMPDIR:-/tmp}/jfr-dev}"
-  if [ -f "$SCRATCH/server.pid" ]; then
-    pid="$(cat "$SCRATCH/server.pid")"
-    # start.sh only handles TERM between its steps (a running cargo build delays it), so stop
-    # its children (trunk, cargo or jf-server) directly as well.
-    pkill -TERM -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 30); do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.5
-    done
-    if kill -0 "$pid" 2>/dev/null; then
-      pkill -KILL -P "$pid" 2>/dev/null || true
-      kill -KILL "$pid" 2>/dev/null || true
-      sleep 1
-    fi
-    if kill -0 "$pid" 2>/dev/null || curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
-      echo "The server (pid $pid) is still running; server.pid kept." >&2
-      exit 1
-    fi
-    rm -f "$SCRATCH/server.pid"
-    echo "Stopped."
-  else
+  if [ ! -f "$SCRATCH/server.pid" ]; then
     echo "No server.pid in $SCRATCH"
+    exit 0
   fi
+  pid="$(cat "$SCRATCH/server.pid")"
+  # After a crash or reboot the pid may belong to something else: only touch our start.sh.
+  if ! ps -p "$pid" -o command= 2>/dev/null | grep -q "start.sh"; then
+    echo "server.pid ($pid) is not a running start.sh; removing the stale file."
+    rm -f "$SCRATCH/server.pid"
+    exit 0
+  fi
+  # start.sh handles TERM only between its steps, so signal its whole process tree (trunk,
+  # cargo, rustc or jf-server) directly.
+  pids="$(tree "$pid")"
+  kill $pids 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    alive=""
+    for p in $pids; do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
+    [ -z "$alive" ] && break
+    sleep 0.5
+  done
+  [ -n "$alive" ] && kill -KILL $alive 2>/dev/null && sleep 1
+  if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+    echo "Something still answers on port $PORT; server.pid kept." >&2
+    exit 1
+  fi
+  rm -f "$SCRATCH/server.pid"
+  echo "Stopped."
   exit 0
 fi
 
