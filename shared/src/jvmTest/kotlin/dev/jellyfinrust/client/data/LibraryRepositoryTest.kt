@@ -70,6 +70,23 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun oneBrokenLibraryDoesNotHideTheRest() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l3", "Shows", "tvshows"))))
+        server.json("/Users/u1/Items/Resume", items(listOf(movie("m1"))))
+        server.on("/Users/u1/Items/Latest") { request ->
+            if (request.url.parameters["ParentId"] == "l1") {
+                respond(array(listOf(movie("m2"))), HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
+            } else {
+                respond("", HttpStatusCode.InternalServerError)
+            }
+        }
+        val home = repo.home()
+        assertEquals(listOf("m1"), home.resume.map { it.id })
+        assertEquals(listOf("Movies"), home.latest.map { it.library.name })
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))

@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.data
 
+import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.Fields
 import dev.jellyfinrust.client.api.ItemsResult
@@ -49,7 +50,15 @@ class LibraryRepository(
     override suspend fun home(): HomeData = coroutineScope {
         val resume = async { connectivity.guard { api.resume() } }
         val latest = libraries().map { library ->
-            async { LatestRow(library, connectivity.guard { api.latest(library.id) }) }
+            async {
+                try {
+                    LatestRow(library, connectivity.guard { api.latest(library.id) })
+                } catch (e: ApiException) {
+                    // One broken library leaves out its own row; offline or signed out fails the screen.
+                    if (e is ApiException.Network || e is ApiException.Unauthorized) throw e
+                    LatestRow(library, emptyList())
+                }
+            }
         }
         HomeData(resume.await(), latest.awaitAll().filter { it.items.isNotEmpty() })
     }
