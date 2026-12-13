@@ -31,7 +31,7 @@ import kotlinx.serialization.serializer
 class JellyfinApi(
     private val http: HttpClient,
     private val clientInfo: ClientInfo,
-    private val onUnauthorized: suspend () -> Unit = {},
+    private val onUnauthorized: suspend (rejected: Credentials) -> Unit = {},
     private val credentials: () -> Credentials?,
 ) {
     suspend fun publicInfo(baseUrl: String): PublicSystemInfo = resolveServer(baseUrl).info
@@ -42,7 +42,7 @@ class JellyfinApi(
      */
     suspend fun resolveServer(baseUrl: String): ResolvedServer {
         var finalUrl: Url? = null
-        val info = call(PublicSystemInfo.serializer(), authenticated = false) {
+        val info = call(PublicSystemInfo.serializer(), rejected = null) {
             http.get("$baseUrl/System/Info/Public") {
                 auth(null)
                 timeout { requestTimeoutMillis = 5_000 }
@@ -57,7 +57,8 @@ class JellyfinApi(
         val path = final.encodedPath.trimEnd('/')
         val endpoint = "/System/Info/Public"
         val origin = buildString {
-            append(final.protocol.name).append("://").append(final.host)
+            val host = final.host
+            append(final.protocol.name).append("://").append(if (":" in host && !host.startsWith("[")) "[$host]" else host)
             if (final.port != final.protocol.defaultPort) append(':').append(final.port)
         }
         return if (path.endsWith(endpoint, ignoreCase = true)) {
@@ -69,7 +70,7 @@ class JellyfinApi(
     }
 
     suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult =
-        call(serializer(), authenticated = false) {
+        call(serializer(), rejected = null) {
             http.post("$baseUrl/Users/AuthenticateByName") {
                 auth(null)
                 jsonBody(ApiJson.encodeToString(AuthenticateRequest(username, password)))
@@ -78,7 +79,7 @@ class JellyfinApi(
 
     suspend fun userViews(): List<BaseItemDto> {
         val c = creds()
-        return call(ItemsResult.serializer()) {
+        return call(ItemsResult.serializer(), c) {
             http.get("${c.baseUrl}/UserViews") {
                 auth(c.token)
                 parameter("userId", c.userId)
@@ -94,7 +95,7 @@ class JellyfinApi(
         fields: List<String>,
     ): ItemsResult {
         val c = creds()
-        return call(serializer()) {
+        return call(serializer(), c) {
             http.get("${c.baseUrl}/Users/${c.userId.path()}/Items") {
                 auth(c.token)
                 parameter("ParentId", parentId)
@@ -113,14 +114,14 @@ class JellyfinApi(
 
     suspend fun item(itemId: String): BaseItemDto {
         val c = creds()
-        return call(serializer()) {
+        return call(serializer(), c) {
             http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/${itemId.path()}") { auth(c.token) }
         }
     }
 
     suspend fun seasons(seriesId: String): List<BaseItemDto> {
         val c = creds()
-        return call(ItemsResult.serializer()) {
+        return call(ItemsResult.serializer(), c) {
             http.get("${c.baseUrl}/Shows/${seriesId.path()}/Seasons") {
                 auth(c.token)
                 parameter("userId", c.userId)
@@ -134,7 +135,7 @@ class JellyfinApi(
         fields: List<String> = listOf("Overview", "MediaSources"),
     ): List<BaseItemDto> {
         val c = creds()
-        return call(ItemsResult.serializer()) {
+        return call(ItemsResult.serializer(), c) {
             http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
                 auth(c.token)
                 parameter("userId", c.userId)
@@ -146,7 +147,7 @@ class JellyfinApi(
 
     suspend fun resume(limit: Int = 12): List<BaseItemDto> {
         val c = creds()
-        return call(ItemsResult.serializer()) {
+        return call(ItemsResult.serializer(), c) {
             http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/Resume") {
                 auth(c.token)
                 parameter("Limit", limit)
@@ -158,7 +159,7 @@ class JellyfinApi(
 
     suspend fun latest(parentId: String, limit: Int = 16): List<BaseItemDto> {
         val c = creds()
-        return call(ListSerializer(BaseItemDto.serializer())) {
+        return call(ListSerializer(BaseItemDto.serializer()), c) {
             http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/Latest") {
                 auth(c.token)
                 parameter("ParentId", parentId)
@@ -178,7 +179,7 @@ class JellyfinApi(
     suspend fun logout(session: Credentials? = credentials()) {
         val c = session ?: return
         try {
-            send(authenticated = false) {
+            send(rejected = null) {
                 http.post("${c.baseUrl}/Sessions/Logout") {
                     auth(c.token)
                     timeout { requestTimeoutMillis = 5_000 }
@@ -190,7 +191,7 @@ class JellyfinApi(
 
     private suspend fun report(path: String, report: PlaybackReport) {
         val c = creds()
-        send {
+        send(c) {
             http.post("${c.baseUrl}$path") {
                 auth(c.token)
                 jsonBody(ApiJson.encodeToString(PlaybackReport.serializer(), report))
@@ -212,10 +213,10 @@ class JellyfinApi(
 
     private suspend fun <T> call(
         deserializer: KSerializer<T>,
-        authenticated: Boolean = true,
+        rejected: Credentials? = credentials(),
         request: suspend () -> HttpResponse,
     ): T {
-        val text = send(authenticated, request)
+        val text = send(rejected, request)
         return try {
             ApiJson.decodeFromString(deserializer, text)
         } catch (e: SerializationException) {
@@ -225,8 +226,11 @@ class JellyfinApi(
         }
     }
 
-    /** Sends the request, maps failures to [ApiException], and returns the body text. */
-    private suspend fun send(authenticated: Boolean = true, request: suspend () -> HttpResponse): String {
+    /**
+     * Sends the request, maps failures to [ApiException], and returns the body text. [rejected] is
+     * the session the request authenticated with, reported to [onUnauthorized] on a 401.
+     */
+    private suspend fun send(rejected: Credentials?, request: suspend () -> HttpResponse): String {
         val response = try {
             request()
         } catch (e: CancellationException) {
@@ -239,7 +243,7 @@ class JellyfinApi(
         }
         when {
             response.status == HttpStatusCode.Unauthorized -> {
-                if (authenticated) onUnauthorized()
+                if (rejected != null) onUnauthorized(rejected)
                 throw ApiException.Unauthorized()
             }
             response.status == HttpStatusCode.NotFound -> throw ApiException.NotFound()

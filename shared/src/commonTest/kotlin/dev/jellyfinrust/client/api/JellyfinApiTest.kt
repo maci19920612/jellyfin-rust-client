@@ -23,7 +23,7 @@ class JellyfinApiTest {
     private val requests = mutableListOf<HttpRequestData>()
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
 
-    private var unauthorizedCalls = 0
+    private val rejected = mutableListOf<String>()
 
     private fun api(
         credentials: Credentials? = Credentials("http://s:8096", "u1", "tok"),
@@ -33,7 +33,7 @@ class JellyfinApiTest {
             requests += request
             handler(request)
         }
-        return JellyfinApi(createHttpClient(engine), ClientInfo("Mac", "dev1"), onUnauthorized = { unauthorizedCalls++ }) {
+        return JellyfinApi(createHttpClient(engine), ClientInfo("Mac", "dev1"), onUnauthorized = { rejected += it.token }) {
             credentials
         }
     }
@@ -127,14 +127,14 @@ class JellyfinApiTest {
     fun rejectedTokenCallsTheHook() = runTest {
         val api = api { respond("", HttpStatusCode.Unauthorized) }
         assertFailsWith<ApiException.Unauthorized> { api.item("i1") }
-        assertEquals(1, unauthorizedCalls)
+        assertEquals(listOf("tok"), rejected)
     }
 
     @Test
     fun wrongPasswordDoesNotCallTheHook() = runTest {
         val api = api(credentials = null) { respond("", HttpStatusCode.Unauthorized) }
         assertFailsWith<ApiException.Unauthorized> { api.authenticate("http://s", "a", "b") }
-        assertEquals(0, unauthorizedCalls)
+        assertTrue(rejected.isEmpty())
     }
 
     @Test
@@ -147,6 +147,12 @@ class JellyfinApiTest {
             }
         }
         assertEquals("https://s/jf", api.resolveServer("http://s/jf").baseUrl)
+    }
+
+    @Test
+    fun ipv6BaseKeepsBrackets() = runTest {
+        val api = api(credentials = null) { respond("""{"Id":"srv"}""", HttpStatusCode.OK, json) }
+        assertEquals("http://[::1]:8096", api.resolveServer("http://[::1]:8096").baseUrl)
     }
 
     @Test

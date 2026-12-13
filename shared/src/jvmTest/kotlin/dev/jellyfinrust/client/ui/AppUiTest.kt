@@ -40,7 +40,7 @@ class AppUiTest {
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { App(graph) }
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
-        runBlocking { graph.sessionRepository.onUnauthorized() }
+        runBlocking { graph.sessionRepository.onUnauthorized("tok") }
         waitUntil { onAllNodes(hasTestTag("login.submit")).fetchSemanticsNodes().isNotEmpty() }
     }
 }

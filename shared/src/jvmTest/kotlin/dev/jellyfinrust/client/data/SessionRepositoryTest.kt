@@ -141,11 +141,32 @@ class SessionRepositoryTest {
         repo().signIn("http://h", "admin", "admin")
         val before = server.requests.size
 
-        repo.onUnauthorized()
+        repo.onUnauthorized(rejectedToken = "tok")
 
         assertNull(repo.session.value)
         assertNull(db.sessionDao().get())
         assertEquals(before, server.requests.size)
+    }
+
+    @Test
+    fun staleRejectionKeepsNewerSession() = runTest {
+        server.publicInfo(); server.auth()
+        repo().signIn("http://h", "admin", "admin")
+        repo.onUnauthorized(rejectedToken = "an-older-token")
+        assertEquals("tok", repo.session.value?.token)
+    }
+
+    @Test
+    fun rejectionSurvivesStorageFailure() = runTest {
+        server.publicInfo(); server.auth()
+        repo().signIn("http://h", "admin", "admin")
+        val failing = object : SessionDao by db.sessionDao() {
+            override suspend fun clear() = throw IllegalStateException("locked")
+        }
+        val repo2 = SessionRepository(failing, JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) { null })
+        repo2.load()
+        repo2.onUnauthorized(rejectedToken = "tok")
+        assertNull(repo2.session.value)
     }
 
     @Test

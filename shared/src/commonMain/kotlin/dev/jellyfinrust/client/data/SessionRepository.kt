@@ -90,8 +90,20 @@ class SessionRepository(
         api.logout(ended)
     }
 
-    /** The server rejected the token: forget the session without calling the server again. */
-    suspend fun onUnauthorized() = clear()
+    /**
+     * The server rejected [rejectedToken]: forget the session without calling the server again,
+     * unless a newer session has replaced it since the request was sent.
+     */
+    suspend fun onUnauthorized(rejectedToken: String) {
+        if (current.value?.token != rejectedToken) return
+        try {
+            clear()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            println("Couldn't clear the stored session: ${e.message}")
+        }
+    }
 
     private suspend fun clear() {
         current.value = null
