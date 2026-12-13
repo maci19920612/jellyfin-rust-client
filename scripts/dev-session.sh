@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Signs in to the dev server through the API and stores the session in a scratch app data folder,
 # so an on-screen test can start signed in. (UI automation can't type into password fields.)
-# Usage: scripts/dev-session.sh <app-data-dir> [user] [password]   — run while the app is closed.
+# Usage: [JFR_PASS=<password>] scripts/dev-session.sh <app-data-dir> [user]   — run while the app is closed.
+# The password comes from JFR_PASS (default admin), never an argument, so ps never shows it.
 set -euo pipefail
 
-DATA="${1:?usage: dev-session.sh <app-data-dir> [user] [password]}"
+DATA="${1:?usage: [JFR_PASS=<password>] dev-session.sh <app-data-dir> [user]}"
 USER_NAME="${2:-admin}"
-PASSWORD="${3:-admin}"
+PASSWORD="${JFR_PASS:-admin}"
 BASE="http://127.0.0.1:${JFR_PORT:-8150}"
 DB="$DATA/db/app.db"
 [ -f "$DB" ] || { echo "No database at $DB: start the app once with -Pjfr.dataDir=$DATA first." >&2; exit 1; }
