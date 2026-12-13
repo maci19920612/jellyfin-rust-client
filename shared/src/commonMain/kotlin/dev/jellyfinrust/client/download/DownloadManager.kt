@@ -694,7 +694,9 @@ class DownloadManager(
         }
         val size = resumeSize ?: expected
         val existing = sizeOf(part)
-        if (freeBytes(dirs.root) < (size ?: 0) - existing + FREE_SPACE_MARGIN) throw NotEnoughSpace()
+        val left = (size ?: 0) - existing
+        // A complete part (streamed in full, only waiting for its rename) needs no room, margin included.
+        if ((size == null || left > 0) && freeBytes(dirs.root) < left + FREE_SPACE_MARGIN) throw NotEnoughSpace()
 
         var lastWrite = clock()
         val total = transfer.run(

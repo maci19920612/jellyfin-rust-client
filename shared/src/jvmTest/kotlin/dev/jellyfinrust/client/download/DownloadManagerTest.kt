@@ -843,6 +843,24 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aCompletePartFinishesWithoutRoomToSpare() = runTest {
+        val h = Harness(this, start = false)
+        val range = h.serveMovie()
+        // Streamed in full before a pause or a quit, and only waiting for its rename; the disk filled up since.
+        val part = dirs.partFile(owner, "m1", "mkv")
+        SystemFileSystem.createDirectories(part.parent!!)
+        SystemFileSystem.sink(part).buffered().use { it.write(movieBytes) }
+        h.dao.upsert(downloadRow("m1", DownloadState.Queued, done = movieBytes.size.toLong(), total = movieBytes.size.toLong()))
+        h.free = 400L * 1024 * 1024 // under the 500 MB margin, but nothing is left to write
+
+        h.manager.start()
+        h.await("m1", DownloadState.Done)
+
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+        assertEquals(listOf<String?>("bytes=${movieBytes.size}-"), range.ranges, "asked only for what was left: nothing")
+    }
+
+    @Test
     fun aStreamBiggerThanItsMetadataIsCheckedForSpaceOnceItSaysItsSize() = runTest {
         val h = Harness(this)
         val range = h.serveMovie()
