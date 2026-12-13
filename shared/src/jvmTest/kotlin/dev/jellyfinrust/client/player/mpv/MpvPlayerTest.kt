@@ -1,5 +1,8 @@
 package dev.jellyfinrust.client.player.mpv
 
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Pointer
 import com.sun.net.httpserver.HttpServer
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
@@ -8,6 +11,7 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -119,6 +123,26 @@ class MpvPlayerTest {
         p.open(PlaybackSource.Local("/does/not/exist.mkv"), emptyList(), 0)
         val failed = p.awaitState { it.status == PlayerStatus.Error }
         assertEquals("Couldn't play this file.", failed.error)
+    }
+
+    @Test
+    fun startsAgainAfterSomethingChangedTheNumberLocale() {
+        val api = MpvLibraryLoader.load(listOf(MpvTestSupport.libraryDirOrSkip()))
+        MpvPlayer(api, mpvOptions() + ("ao" to "null")).release()
+        val category = MpvLibraryLoader.lcNumeric(System.getProperty("os.name"))
+        assumeTrue("no numeric locale check on this OS", category != null)
+        val libc = Native.load("c", TestLibC::class.java)
+        // GTK or an input method can switch the process to the user's locale after the first player.
+        assumeTrue("de_DE.UTF-8 isn't installed", libc.setlocale(category!!, "de_DE.UTF-8") != null)
+        try {
+            newPlayer() // must not throw
+        } finally {
+            libc.setlocale(category, "C")
+        }
+    }
+
+    private interface TestLibC : Library {
+        fun setlocale(category: Int, locale: String?): Pointer?
     }
 
     @Test

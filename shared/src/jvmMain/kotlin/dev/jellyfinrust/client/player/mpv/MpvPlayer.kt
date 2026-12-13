@@ -23,7 +23,10 @@ class MpvPlayer(
     private val api: MpvApi,
     options: List<Pair<String, String>> = mpvOptions(),
 ) : VideoPlayer {
-    private val handle: Pointer = api.mpv_create() ?: throw MpvUnavailableException("The video player couldn't start.")
+    private val handle: Pointer = run {
+        MpvLibraryLoader.useCNumericLocale()
+        api.mpv_create() ?: throw MpvUnavailableException("The video player couldn't start.")
+    }
     private val reducer = MpvStateReducer()
     private val current = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = current.asStateFlow()

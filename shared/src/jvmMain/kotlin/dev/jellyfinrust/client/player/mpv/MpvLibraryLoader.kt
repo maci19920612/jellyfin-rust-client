@@ -41,7 +41,7 @@ object MpvLibraryLoader {
         loaded?.let { return it }
         synchronized(this) {
             loaded?.let { return it }
-            lcNumeric(osName)?.let(::useCNumericLocale)
+            useCNumericLocale(osName)
             val api = try {
                 Native.load(file.absolutePath, MpvApi::class.java, mapOf(Library.OPTION_STRING_ENCODING to "UTF-8"))
             } catch (e: UnsatisfiedLinkError) {
@@ -52,14 +52,20 @@ object MpvLibraryLoader {
         }
     }
 
-    /** mpv refuses to start unless numbers are formatted the C way. */
-    private fun useCNumericLocale(category: Int) {
+    /**
+     * mpv refuses to start unless numbers are formatted the C way. Call it before every
+     * `mpv_create`: other code in the process (GTK, input methods) may switch the locale back.
+     */
+    fun useCNumericLocale(osName: String = System.getProperty("os.name")) {
+        val category = lcNumeric(osName) ?: return
         try {
-            Native.load("c", LibC::class.java).setlocale(category, "C")
+            libc.setlocale(category, "C")
         } catch (e: UnsatisfiedLinkError) {
             throw MpvUnavailableException("Couldn't set the number format mpv needs: ${e.message}", e)
         }
     }
+
+    private val libc: LibC by lazy { Native.load("c", LibC::class.java) }
 
     private interface LibC : Library {
         fun setlocale(category: Int, locale: String?): Pointer?
