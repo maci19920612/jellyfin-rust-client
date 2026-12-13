@@ -1,0 +1,67 @@
+package dev.jellyfinrust.client.ui.player
+
+import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.PlaybackReport
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.ConnectionState
+import dev.jellyfinrust.client.pendingWorkShutdownHook
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.testing.FakePlatformServices
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.MockServer
+import dev.jellyfinrust.client.ui.navigation.Route
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class PlayerWiringTest {
+    @Test
+    fun quittingWhilePlayingWaitsForTheStopReport() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        val stopped = AtomicBoolean(false)
+        server.on("/Sessions/Playing/Stopped") {
+            delay(300)
+            stopped.set(true)
+            respond("", HttpStatusCode.NoContent)
+        }
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 30_000, durationMs = 60_000)
+        withTimeout(2_000) { model.ui.first { it.player.status == PlayerStatus.Playing } }
+
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() } // what closing the window does
+        pendingWorkShutdownHook(graph, timeoutMs = 2_000).run() // what the JVM runs on exit
+
+        assertTrue(stopped.get(), "the stop report finished before exit")
+        val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
+        assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
+        scope.cancel()
+    }
+}

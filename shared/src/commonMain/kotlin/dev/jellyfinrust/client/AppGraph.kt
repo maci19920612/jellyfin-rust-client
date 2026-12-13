@@ -95,7 +95,9 @@ class AppGraph private constructor(
 
     /** Work that must finish before the process exits, such as telling the server about a sign-out. */
     private val pendingWork = SupervisorJob(scope.coroutineContext[Job])
-    private val pendingScope = CoroutineScope(scope.coroutineContext + pendingWork)
+
+    /** For work that must not be cut off at exit (a sign-out, a playback stop report); [finishPendingWork] waits for it. */
+    val pendingScope = CoroutineScope(scope.coroutineContext + pendingWork)
 
     /** Signs out at once and tells the server in the background; see [finishPendingWork]. */
     fun signOut() {
