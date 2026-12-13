@@ -11,6 +11,8 @@ import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
 import dev.jellyfinrust.client.platform.PlatformServices
+import dev.jellyfinrust.client.ui.navigation.Navigator
+import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,14 @@ class AppGraph private constructor(
                 false
             }
         })
+    }
+
+    /**
+     * The back stack, kept for the life of the process so a re-created window (an Android
+     * rotation, a new iOS scene) shows the same screens. Read it only after [start].
+     */
+    val navigator: Navigator by lazy {
+        Navigator(if (sessionRepository.session.value == null) Route.Login else Route.Home)
     }
 
     /** Loads the stored session and starts watching the server. */
