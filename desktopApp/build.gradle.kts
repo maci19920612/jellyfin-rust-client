@@ -61,6 +61,11 @@ compose.desktop {
         buildTypes.release.aot {
             mode = AotMode.AppCdsAuto
         }
+        // No ProGuard: JNA (libmpv), Room and kotlinx.serialization find classes by reflection, and
+        // the size it would save matters less than a release that behaves like the tested build.
+        buildTypes.release.proguard {
+            isEnabled = false
+        }
     }
 }
 
