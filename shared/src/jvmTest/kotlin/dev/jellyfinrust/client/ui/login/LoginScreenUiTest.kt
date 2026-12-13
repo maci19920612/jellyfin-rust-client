@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
@@ -144,6 +146,44 @@ class LoginScreenUiTest {
     fun formFitsANarrowPhone() = runComposeUiTest {
         val f = form()
         setContent { JellyfinTheme { Box(Modifier.width(300.dp)) { LoginContent(f, LoginState(), {}, {}) } } }
-        onNodeWithTag("login.submit").assertWidthIsEqualTo(268.dp).assertLeftPositionInRootIsEqualTo(16.dp)
+        onNodeWithTag("login.card").assertWidthIsEqualTo(268.dp).assertLeftPositionInRootIsEqualTo(16.dp)
+        onNodeWithTag("login.submit").assertWidthIsEqualTo(212.dp).assertLeftPositionInRootIsEqualTo(44.dp)
+    }
+
+    @Test
+    fun signInIsTheWebClientsCard() = runComposeUiTest {
+        setContent { JellyfinTheme { LoginContent(form(), LoginState(), {}, {}) } }
+        onNodeWithTag("login.card").assertIsDisplayed()
+        onNodeWithText("Jellyfin Rust").assertIsDisplayed()
+        onNodeWithText("Please Sign In").assertIsDisplayed()
+        onNodeWithTag("login.submit").assertTextEquals("Sign In")
+        // The card is at most 400dp wide, like the web's.
+        val width = onNodeWithTag("login.card").fetchSemanticsNode().let { it.size.width / it.layoutInfo.density.density }
+        assertTrue(width <= 400f, "card is $width dp wide")
+    }
+
+    @Test
+    fun fieldsAreNamedByTheLabelsAboveThem() = runComposeUiTest {
+        setContent { JellyfinTheme { LoginContent(form(), LoginState(), {}, {}) } }
+        for ((tag, label) in listOf("login.server" to "Server", "login.username" to "Username", "login.password" to "Password")) {
+            onNodeWithTag(tag).assertContentDescriptionContains(label)
+            val labelTop = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+            assertTrue(labelTop < onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top, "$label sits above its field")
+        }
+    }
+
+    @Test
+    fun allFieldsAreTheSameHeightWithOrWithoutAPlaceholder() = runComposeUiTest {
+        setContent { JellyfinTheme { LoginContent(form(), LoginState(), {}, {}) } }
+        val heights = listOf("login.server", "login.username", "login.password").map { onNodeWithTag(it).fetchSemanticsNode().size.height }
+        assertEquals(1, heights.distinct().size, "field heights $heights")
+    }
+
+    @Test
+    fun errorShowsInABannerAboveTheFields() = runComposeUiTest {
+        setContent { JellyfinTheme { LoginContent(form(), LoginState(error = "Wrong username or password."), {}, {}) } }
+        val error = onNodeWithTag("login.error").fetchSemanticsNode().boundsInRoot
+        val server = onNodeWithTag("login.server").fetchSemanticsNode().boundsInRoot
+        assertTrue(error.bottom <= server.top, "the error banner comes before the fields")
     }
 }

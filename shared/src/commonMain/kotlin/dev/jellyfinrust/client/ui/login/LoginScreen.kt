@@ -1,6 +1,30 @@
 package dev.jellyfinrust.client.ui.login
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.jellyfinrust.client.ui.theme.AppIcons
+import dev.jellyfinrust.client.ui.theme.JfColors
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,8 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.drop
@@ -75,56 +97,138 @@ fun LoginContent(
     Box(Modifier.fillMaxSize().testTag("screen.login"), contentAlignment = Alignment.Center) {
         // Scrolls when the keyboard leaves too little room; the focused field is brought into view.
         Column(
-            Modifier.widthIn(max = 392.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(AppInfo.NAME, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-            Text("Sign in to your server", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
-                state = form.server,
-                label = { Text("Server") },
-                placeholder = { Text("http://192.168.1.10:8096") },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().testTag("login.server").then(nextOnEnter),
-            )
-            if (sendsPasswordInClear(form.server.text.toString())) {
-                Text(
-                    "This address uses plain http:// over the internet, so your password is sent unencrypted.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("login.insecure"),
-                )
-            }
-            OutlinedTextField(
-                state = form.username,
-                label = { Text("Username") },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().testTag("login.username").then(nextOnEnter),
-            )
-            OutlinedSecureTextField(
-                state = form.password,
-                label = { Text("Password") },
-                onKeyboardAction = { onSubmit() },
-                modifier = Modifier.fillMaxWidth().testTag("login.password").then(submitOnEnter),
-            )
-            if (state.error != null) {
-                Text(state.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("login.error"))
-            }
-            Button(
-                onClick = onSubmit,
-                enabled = !state.busy,
-                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("login.submit"),
+            // The web client's sign-in card (jf-web styles.css .jf-auth-card).
+            Column(
+                Modifier.widthIn(max = 400.dp).fillMaxWidth().testTag("login.card")
+                    .background(JfColors.Paper, RoundedCornerShape(8.dp))
+                    .border(1.dp, JfColors.Border, RoundedCornerShape(8.dp))
+                    .padding(28.dp),
             ) {
-                if (state.busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Text("Sign in")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(AppIcons.Logo, contentDescription = null, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(AppInfo.NAME, style = MaterialTheme.typography.headlineSmall, color = Color.White)
                 }
+                Spacer(Modifier.height(10.dp))
+                Text("Please Sign In", fontSize = 13.sp, color = JfColors.TextMuted)
+                Spacer(Modifier.height(20.dp))
+                if (state.error != null) {
+                    ErrorBanner(state.error)
+                    Spacer(Modifier.height(14.dp))
+                }
+                LabeledField("Server") {
+                    BasicTextField(
+                        state = form.server,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                        textStyle = fieldText,
+                        cursorBrush = SolidColor(JfColors.Accent),
+                        decorator = fieldDecorator(it, placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
+                        interactionSource = it,
+                        modifier = fieldModifier("Server").testTag("login.server").then(nextOnEnter),
+                    )
+                }
+                if (sendsPasswordInClear(form.server.text.toString())) {
+                    Text(
+                        "This address uses plain http:// over the internet, so your password is sent unencrypted.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp).testTag("login.insecure"),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                LabeledField("Username") {
+                    BasicTextField(
+                        state = form.username,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                        textStyle = fieldText,
+                        cursorBrush = SolidColor(JfColors.Accent),
+                        decorator = fieldDecorator(it),
+                        interactionSource = it,
+                        modifier = fieldModifier("Username").testTag("login.username").then(nextOnEnter),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                LabeledField("Password") {
+                    BasicSecureTextField(
+                        state = form.password,
+                        textStyle = fieldText,
+                        cursorBrush = SolidColor(JfColors.Accent),
+                        decorator = fieldDecorator(it),
+                        interactionSource = it,
+                        onKeyboardAction = { onSubmit() },
+                        modifier = fieldModifier("Password").testTag("login.password").then(submitOnEnter),
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                SignInButton(busy = state.busy, onClick = onSubmit)
             }
+        }
+    }
+}
+
+private val fieldText = TextStyle(color = Color.White, fontSize = 14.sp)
+
+/** The field's accessible name is its label, which is drawn above it (and not read a second time). */
+private fun fieldModifier(label: String) = Modifier.fillMaxWidth().semantics { contentDescription = label }
+
+@Composable
+private fun LabeledField(label: String, field: @Composable (MutableInteractionSource) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Column {
+        Text(label, fontSize = 12.sp, color = JfColors.TextMuted, modifier = Modifier.padding(bottom = 5.dp).semantics { hideFromAccessibility() })
+        field(interaction)
+    }
+}
+
+/** `#141414`, a 1dp border that turns accent on focus, radius 4, padding 10×12, as the web's inputs. */
+private fun fieldDecorator(interaction: MutableInteractionSource, placeholder: String? = null, empty: Boolean = false) =
+    TextFieldDecorator { inner ->
+        val focused by interaction.collectIsFocusedAsState()
+        Box(
+            Modifier.fillMaxWidth()
+                .background(Color(0xFF141414), RoundedCornerShape(4.dp))
+                .border(1.dp, if (focused) JfColors.Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            if (placeholder != null && empty) Text(placeholder, style = fieldText.copy(color = JfColors.TextMuted.copy(alpha = 0.6f)))
+            inner()
+        }
+    }
+
+@Composable
+private fun ErrorBanner(message: String) {
+    Box(
+        Modifier.fillMaxWidth()
+            .background(JfColors.Error.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
+            .border(1.dp, JfColors.Error.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(message, fontSize = 13.sp, color = JfColors.ErrorText, modifier = Modifier.testTag("login.error"))
+    }
+}
+
+@Composable
+private fun SignInButton(busy: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Button(
+        onClick = onClick,
+        enabled = !busy,
+        shape = RoundedCornerShape(4.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = if (hovered) JfColors.AccentHover else JfColors.Accent, contentColor = Color.White),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth().height(40.dp).testTag("login.submit"),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+        } else {
+            Text("Sign In", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
