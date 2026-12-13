@@ -103,8 +103,11 @@ fun isUnderServer(url: String, serverUrl: String): Boolean {
     return try {
         val base = io.ktor.http.Url(serverUrl).encodedPath.trimEnd('/')
         val path = io.ktor.http.Url(url).encodedPath
-        // "/jellyfin/../other-app" starts with the base but leaves it once a proxy resolves the dots.
-        if (path.replace("%2e", ".", ignoreCase = true).split('/').any { it == ".." }) return false
+        // "/jellyfin/../other-app" starts with the base but leaves it once a proxy resolves the dots,
+        // and a proxy may read an encoded slash or a backslash as a separator first.
+        val segments = path.replace("%2e", ".", ignoreCase = true).replace("%2f", "/", ignoreCase = true)
+            .replace("%5c", "/", ignoreCase = true).replace('\\', '/').split('/')
+        if (segments.any { it == ".." }) return false
         path.startsWith("$base/")
     } catch (e: Exception) {
         false
