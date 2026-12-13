@@ -207,18 +207,36 @@ class JellyfinApi(
         }.items
     }
 
-    /** How many episodes with a file a series (or one season of it) has, missing ones left out, without loading any. */
-    suspend fun episodeCount(seriesId: String, seasonId: String? = null): Int {
+    /** How many episodes with a file a series has (missing ones left out), without loading any. */
+    suspend fun episodeCount(seriesId: String): Int {
         val c = creds()
         return call(ItemsResult.serializer(), c) {
             http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
                 auth(c.token)
                 parameter("userId", c.userId)
-                if (seasonId != null) parameter("seasonId", seasonId)
                 parameter("IsMissing", false)
                 parameter("Limit", 0)
             }
         }.totalRecordCount
+    }
+
+    /**
+     * The ids of the episodes with a file the server lists for a season, which can include specials
+     * from another season. Only ids: no extra fields, images or user data.
+     */
+    suspend fun seasonEpisodeIds(seriesId: String, seasonId: String): Set<String> {
+        val c = creds()
+        return call(ItemsResult.serializer(), c) {
+            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
+                auth(c.token)
+                parameter("userId", c.userId)
+                parameter("seasonId", seasonId)
+                parameter("IsMissing", false)
+                parameter("Fields", "")
+                parameter("EnableImages", false)
+                parameter("EnableUserData", false)
+            }
+        }.items.mapTo(mutableSetOf()) { it.id }
     }
 
     suspend fun resume(limit: Int = 12): List<BaseItemDto> {

@@ -51,7 +51,7 @@ class DownloadSlotsUiTest {
     @Test
     fun seasonSlotCountsTheSelectedSeason() = runComposeUiTest {
         val rows = listOf(ep("e1", "season-1"), ep("e3", "season-2"))
-        setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> 2 } } }
+        setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> setOf("e1", "e2") } } }
         waitUntil { onAllNodes(androidx.compose.ui.test.hasText("1/2 downloaded")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("download.season.start").assertTextContains("Download season").performClick()
         assertEquals(listOf("season s1 season-1"), controls.calls)
@@ -60,7 +60,7 @@ class DownloadSlotsUiTest {
     @Test
     fun completeSeasonDeletesItsEpisodes() = runComposeUiTest {
         val rows = listOf(ep("e1", "season-1"), ep("e2", "season-1"), ep("e3", "season-2"))
-        setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> 2 } } }
+        setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> setOf("e1", "e2") } } }
         waitUntil { onAllNodes(androidx.compose.ui.test.hasTestTag("download.season.delete")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("download.season.delete").performClick()
         assertEquals(listOf("delete e1", "delete e2"), controls.calls)
@@ -72,10 +72,21 @@ class DownloadSlotsUiTest {
         val listed = data.copy(episodes = Loadable.Ready(listOf(episode("e1"), episode("e2", number = 2), episode("e4", number = 3))))
         val asked = mutableListOf<Pair<String, String>>()
         val rows = listOf(ep("e1", "season-1"), ep("e2", "season-1"))
-        setContent { JellyfinTheme { SeasonDownloadSlot(listed, rows, actions) { series, season -> asked += series to season; 2 } } }
+        setContent { JellyfinTheme { SeasonDownloadSlot(listed, rows, actions) { series, season -> asked += series to season; setOf("e1", "e2") } } }
 
         waitUntil { onAllNodes(androidx.compose.ui.test.hasTestTag("download.season.delete")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf("s1" to "season-1"), asked)
+    }
+
+    @Test
+    fun seasonCountsTheSpecialsListedInIt() = runComposeUiTest {
+        // The server lists a special (in the Specials season) within season 1; Download season queued it too.
+        val rows = listOf(ep("e1", "season-1"), ep("e2", "season-1"), ep("sp1", "season-specials"), ep("e3", "season-2"))
+        setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> setOf("e1", "e2", "sp1") } } }
+
+        waitUntil { onAllNodes(androidx.compose.ui.test.hasTestTag("download.season.delete")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("download.season.delete").performClick()
+        assertEquals(listOf("delete e1", "delete e2", "delete sp1"), controls.calls)
     }
 
     @Test

@@ -39,19 +39,31 @@ fun ItemDownloadSlot(item: BaseItemDto, downloads: Map<String, DownloadEntity>, 
 }
 
 /**
- * "Download season" for the selected season, counted against the server's count of its episodes
- * with a file: the loaded list can hold missing episodes, which are never queued.
+ * "Download season" for the selected season, counted against the episodes with a file the server
+ * lists for it ([seasonEpisodes], the list "Download season" queues): not the loaded list, which can
+ * hold missing episodes, and not the season id, since a season can list specials from another.
  */
 @Composable
 fun SeasonDownloadSlot(
     data: SeriesData,
     rows: List<DownloadEntity>,
     actions: DownloadActions,
-    episodeCount: suspend (seriesId: String, seasonId: String) -> Int,
+    seasonEpisodes: suspend (seriesId: String, seasonId: String) -> Set<String>,
 ) {
     val seasonId = data.selectedSeasonId ?: return
-    val entities = rows.filter { it.seasonId == seasonId }
-    val total = rememberEpisodeTotal(seasonId, entities) { episodeCount(data.series.id, seasonId) }
+    val listed by produceState<Set<String>?>(null, data.series.id, seasonId) {
+        value = try {
+            seasonEpisodes(data.series.id, seasonId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val ids = listed
+    val entities = if (ids != null) rows.filter { it.itemId in ids } else rows.filter { it.seasonId == seasonId }
+    // Until the list is in, or if it can't be had, 0: the season never looks complete.
+    val total = ids?.let { maxOf(it.size, entities.size) } ?: 0
     GroupDownloadButton(
         "Download season", entities, total,
         onDownloadAll = { actions.downloadSeason(data.series.id, seasonId) },

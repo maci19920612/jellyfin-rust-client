@@ -89,16 +89,18 @@ class JellyfinApiTest {
         assertEquals("false", url.parameters["IsMissing"])
         assertEquals("0", url.parameters["Limit"])
         assertEquals("u1", url.parameters["userId"])
-        assertEquals(null, url.parameters["seasonId"])
     }
 
     @Test
-    fun episodeCountOfASeason() = runTest {
-        val api = api { respond("""{"Items":[],"TotalRecordCount":8}""", HttpStatusCode.OK, json) }
+    fun seasonEpisodeIdsLeavesOutMissingEpisodes() = runTest {
+        val api = api { respond("""{"Items":[{"Id":"e1"},{"Id":"sp1"}],"TotalRecordCount":2}""", HttpStatusCode.OK, json) }
 
-        assertEquals(8, api.episodeCount("s1", "season-2"))
+        assertEquals(setOf("e1", "sp1"), api.seasonEpisodeIds("s1", "season-1"))
 
-        assertEquals("season-2", requests.single().url.parameters["seasonId"])
+        val url = requests.single().url
+        assertEquals("/Shows/s1/Episodes", url.encodedPath)
+        assertEquals("season-1", url.parameters["seasonId"])
+        assertEquals("false", url.parameters["IsMissing"])
     }
 
     @Test
