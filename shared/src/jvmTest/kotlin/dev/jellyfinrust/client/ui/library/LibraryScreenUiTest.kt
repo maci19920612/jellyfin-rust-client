@@ -5,6 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import kotlin.test.assertEquals
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -62,5 +66,19 @@ class LibraryScreenUiTest {
         state = LibraryState(items = (0 until 6).map { movie("m$it") })
         waitForIdle()
         assertTrue(calls.size > before, "calls $calls")
+    }
+
+    @Test
+    fun anItemThatCannotBeOpenedIsGreyedAndTapsDoNothing() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        val state = LibraryState(items = listOf(movie("m1", "Here"), movie("m2", "Not here")), endReached = true)
+        setContent {
+            JellyfinTheme {
+                LibraryContent("Movies", state, LazyGridState(), { null }, { opened += it.id }, {}, {}, available = { it.id == "m1" })
+            }
+        }
+        onNodeWithTag("poster.Not here").assertIsNotEnabled().performClick()
+        onNodeWithTag("poster.Here").assertIsEnabled().performClick()
+        assertEquals(listOf("m1"), opened)
     }
 }

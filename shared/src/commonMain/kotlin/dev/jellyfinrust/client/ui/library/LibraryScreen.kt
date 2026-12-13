@@ -43,10 +43,11 @@ fun LibraryScreen(
     posterModel: (BaseItemDto) -> Any?,
     onOpen: (BaseItemDto) -> Unit,
     downloaded: (BaseItemDto) -> Boolean = { false },
+    available: (BaseItemDto) -> Boolean = { true },
 ) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.onShown() }
-    LibraryContent(name, state, model.gridState, posterModel, onOpen, model::loadMoreIfNeeded, model::retry, downloaded)
+    LibraryContent(name, state, model.gridState, posterModel, onOpen, model::loadMoreIfNeeded, model::retry, downloaded, available)
 }
 
 @Composable
@@ -59,6 +60,8 @@ fun LibraryContent(
     onNearEnd: (lastVisibleIndex: Int) -> Unit,
     onRetry: () -> Unit,
     downloaded: (BaseItemDto) -> Boolean = { false },
+    /** Whether an item can be opened now; the rest are greyed (offline, not downloaded). */
+    available: (BaseItemDto) -> Boolean = { true },
 ) {
     when {
         state.items.isEmpty() && state.error != null -> return ErrorView(state.error, onRetry)
@@ -85,7 +88,7 @@ fun LibraryContent(
             modifier = Modifier.fillMaxSize().testTag("library.grid"),
         ) {
             items(state.items, key = { it.id }) { item ->
-                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = downloaded(item)) { onOpen(item) }
+                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = downloaded(item), enabled = available(item)) { onOpen(item) }
             }
             if (state.loadingMore || state.error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

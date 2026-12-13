@@ -51,10 +51,11 @@ fun HomeScreen(
     landscapeModel: (BaseItemDto) -> Any? = { null },
     libraryModel: (BaseItemDto) -> Any? = { null },
     onOpenLibrary: (BaseItemDto) -> Unit = {},
+    available: (BaseItemDto) -> Boolean = { true },
 ) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.onShown() }
-    HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary)
+    HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary, available)
 }
 
 @Composable
@@ -67,6 +68,8 @@ fun HomeContent(
     landscapeModel: (BaseItemDto) -> Any? = { null },
     libraryModel: (BaseItemDto) -> Any? = { null },
     onOpenLibrary: (BaseItemDto) -> Unit = {},
+    /** Whether an item can be opened now; the rest are greyed (offline, not downloaded). Libraries always open. */
+    available: (BaseItemDto) -> Boolean = { true },
 ) {
     Box(Modifier.fillMaxSize().testTag("screen.home")) {
         LoadableContent(state, onRetry) { data ->
@@ -88,10 +91,10 @@ fun HomeContent(
                     }
                 }
                 if (data.resume.isNotEmpty()) {
-                    item(key = "resume") { LandscapeRow("Continue Watching", data.resume, landscapeModel, onOpen, downloaded) }
+                    item(key = "resume") { LandscapeRow("Continue Watching", data.resume, landscapeModel, onOpen, downloaded, available) }
                 }
                 if (data.nextUp.isNotEmpty()) {
-                    item(key = "nextUp") { LandscapeRow("Next Up", data.nextUp, landscapeModel, onOpen, downloaded) }
+                    item(key = "nextUp") { LandscapeRow("Next Up", data.nextUp, landscapeModel, onOpen, downloaded, available) }
                 }
                 items(data.latest, key = { "latest-${it.library.id}" }) { row ->
                     Section("Recently Added in ${row.library.name}") {
@@ -102,6 +105,7 @@ fun HomeContent(
                                 imageModel = posterModel(item),
                                 progress = watchedFraction(item),
                                 downloaded = downloaded(item),
+                                enabled = available(item),
                             ) { onOpen(item) }
                         }
                     }
@@ -127,6 +131,7 @@ private fun LandscapeRow(
     landscapeModel: (BaseItemDto) -> Any?,
     onOpen: (BaseItemDto) -> Unit,
     downloaded: (BaseItemDto) -> Boolean,
+    available: (BaseItemDto) -> Boolean,
 ) {
     Section(title) {
         items(items, key = { it.id }) { item ->
@@ -140,6 +145,7 @@ private fun LandscapeRow(
                 width = LandscapeWidth,
                 aspect = 16f / 9f,
                 tag = "poster.${item.name}",
+                enabled = available(item),
             ) { onOpen(item) }
         }
     }

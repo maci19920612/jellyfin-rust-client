@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -118,10 +119,13 @@ fun PosterCard(
     /** 2:3 for posters, 16:9 for the web's landscape cards (Continue Watching, Next Up). */
     aspect: Float = 2f / 3f,
     tag: String = "poster.$title",
+    /** False for what can't be opened now (offline and not downloaded): greyed, and taps do nothing. */
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Column(
-        Modifier.width(width).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onClick)
+        Modifier.width(width).alpha(if (enabled) 1f else UnavailableAlpha).clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             // Read as the title with a downloaded state: the badge must not replace the card's name.
             .semantics { if (downloaded) stateDescription = "Downloaded" }
             .testTag(tag),
@@ -151,6 +155,9 @@ fun PosterCard(
         }
     }
 }
+
+/** How faint something is drawn that can't be opened now. */
+const val UnavailableAlpha = 0.35f
 
 /** The line under a poster: the year, or the episode number. */
 fun posterSubtitle(item: BaseItemDto): String? = when (item.type) {

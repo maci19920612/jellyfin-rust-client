@@ -28,6 +28,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import dev.jellyfinrust.client.ui.components.UnavailableAlpha
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -50,6 +52,7 @@ fun SeriesDetailsScreen(
     seriesDownloadSlot: @Composable (SeriesData) -> Unit = {},
     seasonDownloadSlot: @Composable (SeriesData) -> Unit = {},
     episodeDownloadSlot: @Composable (BaseItemDto) -> Unit = {},
+    available: (BaseItemDto) -> Boolean = { true },
 ) {
     val state by model.state.collectAsState()
     LoadableContent(state, model::reload) { data ->
@@ -58,6 +61,7 @@ fun SeriesDetailsScreen(
             backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
             seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
             episodeDownloadSlot = episodeDownloadSlot,
+            available = available,
         )
     }
 }
@@ -75,6 +79,8 @@ fun SeriesDetailsContent(
     seriesDownloadSlot: @Composable () -> Unit = {},
     seasonDownloadSlot: @Composable () -> Unit = {},
     episodeDownloadSlot: @Composable (BaseItemDto) -> Unit = {},
+    /** Whether an episode can be played now; the rest are greyed (offline, not downloaded). */
+    available: (BaseItemDto) -> Boolean = { true },
 ) {
     LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = PaddingValues(bottom = 32.dp)) {
         item(key = "header") { DetailsHeader(data.series, backdropModel, posterModel) { seriesDownloadSlot() } }
@@ -106,7 +112,7 @@ fun SeriesDetailsContent(
                 }
             } else {
                 items(episodes.value, key = { it.id }) { episode ->
-                    EpisodeRow(episode, thumbModel(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
+                    EpisodeRow(episode, thumbModel(episode), available(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
                 }
                 if (data.moreEpisodes) {
                     // Composed only when scrolled near: asks for the next page then.
@@ -127,9 +133,9 @@ fun SeriesDetailsContent(
 }
 
 @Composable
-private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, onPlay: () -> Unit, downloadSlot: @Composable () -> Unit) {
+private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPlay: () -> Unit, downloadSlot: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onPlay)
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else UnavailableAlpha).clickable(enabled = enabled, role = Role.Button, onClick = onPlay)
             .padding(horizontal = 32.dp, vertical = 10.dp).testTag("episode.${episode.id}"),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,

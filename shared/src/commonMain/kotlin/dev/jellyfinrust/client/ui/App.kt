@@ -32,6 +32,8 @@ import dev.jellyfinrust.client.ui.downloads.ItemDownloadSlot
 import dev.jellyfinrust.client.ui.downloads.SeasonDownloadSlot
 import dev.jellyfinrust.client.ui.downloads.SeriesDownloadSlot
 import dev.jellyfinrust.client.ui.downloads.downloadedIds
+import dev.jellyfinrust.client.ui.downloads.canOpen
+import dev.jellyfinrust.client.data.ConnectionState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.ui.components.BackButton
@@ -85,6 +87,9 @@ fun App(graph: AppGraph) {
         derivedStateOf { downloadRows.value.count { it.state == DownloadState.Queued || it.state == DownloadState.Downloading } }
     }
     val isDownloaded: (BaseItemDto) -> Boolean = { it.id in downloadedIds.value }
+    // Offline, what isn't downloaded is greyed and can't be opened; the saved library still shows it.
+    val connection = graph.connectivity.state.collectAsState()
+    val available: (BaseItemDto) -> Boolean = { canOpen(it, connection.value == ConnectionState.Offline, downloadedIds.value) }
     val posterWidth = posterWidthPx()
     val downloadsPosterWidth = posterWidthPx(48.dp)
     val detailsPosterWidth = posterWidthPx(200.dp)
@@ -151,6 +156,7 @@ fun App(graph: AppGraph) {
                                 landscapeModel = landscapeFor,
                                 libraryModel = libraryImageFor,
                                 onOpenLibrary = { library -> navigator.push(Route.Library(library.id, library.name, library.collectionType)) },
+                                available = available,
                             )
                             Route.Downloads -> DownloadsScreen(
                                 navigator.model(entry) { DownloadsModel(graph.downloadManager) },
@@ -177,6 +183,7 @@ fun App(graph: AppGraph) {
                                 posterFor,
                                 open,
                                 isDownloaded,
+                                available,
                             )
                             is Route.Movie -> MovieDetailsScreen(
                                 navigator.model(entry) {
@@ -195,6 +202,7 @@ fun App(graph: AppGraph) {
                                     SeasonDownloadSlot(data, downloadRows.value, downloadActions, graph.libraryRepository::seasonEpisodeIds)
                                 },
                                 episodeDownloadSlot = { episode -> ItemDownloadSlot(episode, downloadsById.value, downloadActions, compact = true) },
+                                available = available,
                             )
                             is Route.Player -> PlayerScreen(
                                 navigator.model(entry) { playerModel(graph, route.itemId) },

@@ -1,6 +1,8 @@
 package dev.jellyfinrust.client.ui.home
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -88,5 +90,17 @@ class HomeScreenUiTest {
     fun emptyLibraryShowsMessage() = runComposeUiTest {
         setContent { JellyfinTheme { HomeContent(Loadable.Ready(HomeData(emptyList(), emptyList())), { null }, {}, {}) } }
         onNodeWithText("Nothing here yet. Add media to a library on the server.").assertExists()
+    }
+
+    @Test
+    fun cardsThatCannotBeOpenedAreGreyedAndTapsDoNothing() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, { opened += it.id }, {}, available = { it.id == "m1" }) } }
+        onNodeWithTag("poster.Pilot").assertIsNotEnabled().performClick()
+        onNodeWithTag("poster.Second").assertIsNotEnabled()
+        onNodeWithTag("home.library.Movies").assertIsEnabled() // libraries stay open to browse
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3)
+        onNodeWithTag("poster.Test Movie").assertIsEnabled().performClick()
+        assertEquals(listOf("m1"), opened)
     }
 }

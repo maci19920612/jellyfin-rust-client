@@ -1,6 +1,8 @@
 package dev.jellyfinrust.client.ui.details
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -79,5 +81,14 @@ class SeriesDetailsUiTest {
         }
         onNodeWithText("Retry").performClick()
         assertEquals(1, asked)
+    }
+
+    @Test
+    fun anEpisodeThatCannotBePlayedIsGreyedAndTapsDoNothing() = runComposeUiTest {
+        val played = mutableListOf<String>()
+        setContent { JellyfinTheme { SeriesDetailsContent(data, { null }, {}, { played += it.id }, available = { it.id == "e2" }) } }
+        onNodeWithTag("episode.e1").assertIsNotEnabled().performClick()
+        onNodeWithTag("episode.e2").assertIsEnabled().performClick()
+        assertEquals(listOf("e2"), played)
     }
 }

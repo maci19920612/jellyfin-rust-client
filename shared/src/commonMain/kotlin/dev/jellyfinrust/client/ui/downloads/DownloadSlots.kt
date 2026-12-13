@@ -25,6 +25,12 @@ fun downloadedIds(rows: List<DownloadEntity>): Set<String> = buildSet {
     }
 }
 
+/**
+ * Whether [item] can be opened now. Online, everything can; offline, only what is downloaded
+ * (see [downloadedIds]): a finished movie or episode, or a show with a finished episode.
+ */
+fun canOpen(item: BaseItemDto, offline: Boolean, downloaded: Set<String>): Boolean = !offline || item.id in downloaded
+
 /** The download button of a movie or an episode. */
 @Composable
 fun ItemDownloadSlot(item: BaseItemDto, downloads: Map<String, DownloadEntity>, actions: DownloadActions, compact: Boolean = false) {
