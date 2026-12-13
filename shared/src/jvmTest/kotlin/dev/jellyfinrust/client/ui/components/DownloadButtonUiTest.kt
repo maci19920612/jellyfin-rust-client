@@ -94,6 +94,21 @@ class DownloadButtonUiTest {
     }
 
     @Test
+    fun actionsOnlyLeavesOutTheStatus() = runComposeUiTest {
+        setContent {
+            JellyfinTheme {
+                DownloadButton(
+                    "m1", downloadRow("m1", DownloadState.Paused, done = 450),
+                    onDownload = {}, onPause = {}, onResume = { calls += "resume" }, onDelete = {}, actionsOnly = true,
+                )
+            }
+        }
+        onNodeWithText("Paused", substring = true).assertDoesNotExist()
+        onNodeWithTag("download.m1.resume").performClick()
+        assertEquals(listOf("resume"), calls)
+    }
+
+    @Test
     fun unknownSizeShowsNoPercent() = runComposeUiTest {
         show(downloadRow("m1", DownloadState.Downloading, done = 450, total = 0))
         onNodeWithText("Downloading").assertExists()

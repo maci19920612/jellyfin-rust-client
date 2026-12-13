@@ -104,7 +104,8 @@ class DownloadsScreenUiTest {
             ),
         )
         onNodeWithText("In progress").assertExists()
-        onNodeWithText("45%").assertExists()
+        onNodeWithText("45% · 450 B of 1.0 KB").assertExists()
+        onNodeWithText("Paused · 10% · 100 B of 1.0 KB").assertExists()
         onNodeWithTag("downloads.active.m1.bar").assertExists()
         onNodeWithText("S1:E2 · Second").assertExists()
         onNodeWithText("Network error").assertExists()

@@ -35,7 +35,8 @@ fun downloadPercent(entity: DownloadEntity): Int? =
 
 /**
  * One item's download control: Download, then Queued, a progress ring with pause, Paused, and
- * Downloaded with delete; a failure shows its reason with Retry. [compact] fits an episode row.
+ * Downloaded with delete; a failure shows its reason with Retry. [compact] fits an episode row;
+ * [actionsOnly] leaves out the status, for lists that show it themselves.
  * Tagged `download.<itemId>`, with `.start`, `.pause`, `.resume`, `.retry`, `.cancel` and `.delete`.
  */
 @Composable
@@ -47,16 +48,19 @@ fun DownloadButton(
     onResume: () -> Unit,
     onDelete: () -> Unit,
     compact: Boolean = false,
+    actionsOnly: Boolean = false,
 ) {
     val tag = "download.$itemId"
+    val small = compact || actionsOnly
+    val status = !actionsOnly
     Row(
         Modifier.testTag(tag),
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (small) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val percent = entity?.let(::downloadPercent)
         when (entity?.state) {
-            null -> if (compact) {
+            null -> if (small) {
                 Action(AppIcons.Download, "Download", "$tag.start", onDownload)
             } else {
                 FilledTonalButton(onClick = onDownload, modifier = Modifier.testTag("$tag.start")) {
@@ -65,11 +69,13 @@ fun DownloadButton(
                 }
             }
             DownloadState.Queued -> {
-                Status("Queued")
+                if (status) Status("Queued")
                 Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
             }
             DownloadState.Downloading -> {
-                if (percent != null) {
+                if (!status) {
+                    // the list shows the progress
+                } else if (percent != null) {
                     CircularProgressIndicator(
                         progress = { percent / 100f },
                         modifier = Modifier.size(18.dp).testTag("$tag.progress"),
@@ -84,19 +90,19 @@ fun DownloadButton(
                 Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
             }
             DownloadState.Paused -> {
-                Status(if (compact || percent == null) "Paused" else "Paused $percent%")
+                if (status) Status(if (compact || percent == null) "Paused" else "Paused $percent%")
                 Action(AppIcons.Download, "Resume download", "$tag.resume", onResume)
                 Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
             }
             DownloadState.Done -> {
-                Icon(AppIcons.DownloadDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                if (!compact) Status("Downloaded", Modifier.padding(start = 4.dp))
+                if (status) Icon(AppIcons.DownloadDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                if (!small) Status("Downloaded", Modifier.padding(start = 4.dp))
                 Action(Icons.Filled.Delete, "Delete download", "$tag.delete", onDelete)
             }
             DownloadState.Failed -> {
                 val reason = entity.error ?: "Download failed"
-                if (compact) {
-                    Status("Failed", color = MaterialTheme.colorScheme.error)
+                if (small) {
+                    if (status) Status("Failed", color = MaterialTheme.colorScheme.error)
                     Action(Icons.Filled.Refresh, "Retry download: $reason", "$tag.retry", onResume)
                 } else {
                     Text(

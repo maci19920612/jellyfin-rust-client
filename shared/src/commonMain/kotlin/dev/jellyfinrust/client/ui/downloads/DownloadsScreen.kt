@@ -92,7 +92,10 @@ fun DownloadsContent(
         return
     }
     val button: @Composable (DownloadEntity) -> Unit = { row ->
-        DownloadButton(row.itemId, row, onDownload = {}, onPause = { onPause(row.itemId) }, onResume = { onResume(row.itemId) }, onDelete = { onDelete(row.itemId) }, compact = true)
+        DownloadButton(
+            row.itemId, row, onDownload = {}, onPause = { onPause(row.itemId) }, onResume = { onResume(row.itemId) },
+            onDelete = { onDelete(row.itemId) }, actionsOnly = true,
+        )
     }
     LazyColumn(
         Modifier.fillMaxSize().testTag("screen.downloads"),
@@ -173,7 +176,12 @@ private fun ActiveRow(row: DownloadEntity, poster: Any?, button: @Composable (Do
         Thumb(poster, row.title, wide = false)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(episodeLabel(row), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sizes = if (row.expectedBytes > 0) "${formatBytes(row.downloadedBytes)} of ${formatBytes(row.expectedBytes)}" else formatBytes(row.downloadedBytes)
+            val percent = downloadPercent(row)
+            val sizes = buildString {
+                if (percent != null) append(percent).append("% · ")
+                append(formatBytes(row.downloadedBytes))
+                if (row.expectedBytes > 0) append(" of ").append(formatBytes(row.expectedBytes))
+            }
             val (status, isError) = when (row.state) {
                 DownloadState.Queued -> "Waiting" to false
                 DownloadState.Downloading -> sizes to false
@@ -185,7 +193,6 @@ private fun ActiveRow(row: DownloadEntity, poster: Any?, button: @Composable (Do
                 status, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                 color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val percent = downloadPercent(row)
             if (row.state == DownloadState.Downloading || row.state == DownloadState.Paused) {
                 val bar = Modifier.fillMaxWidth().height(4.dp).testTag("downloads.active.${row.itemId}.bar")
                 if (percent != null) LinearProgressIndicator(progress = { percent / 100f }, modifier = bar) else LinearProgressIndicator(bar)
