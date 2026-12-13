@@ -407,12 +407,23 @@ class DownloadManager(
     override suspend fun deleteSeries(seriesId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         if (seriesId.isBlank()) return@withContext
-        for (row in dao.forSeries(o.serverId, o.userId, seriesId)) delete(row.itemId)
+        // One episode whose files can't go (open in a player) must not keep the others on disk.
+        val failures = mutableListOf<Exception>()
+        for (row in dao.forSeries(o.serverId, o.userId, seriesId)) {
+            try {
+                delete(row.itemId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += e
+            }
+        }
         mutex.withLock {
             if (dao.forSeries(o.serverId, o.userId, seriesId).isEmpty()) {
                 for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
             }
         }
+        if (failures.isNotEmpty()) throw DeleteFailed(failures)
     }
 
     /** Call under the lock. */
@@ -712,6 +723,8 @@ class DownloadManager(
     private class NotEnoughSpace : Exception("Not enough space")
     private class SessionChanged : Exception("Signed out, or another user signed in")
     private class AccountChanged : Exception("The account changed before the download could start")
+    private class DeleteFailed(failures: List<Exception>) :
+        Exception("Couldn't delete ${failures.size} of the episodes: ${failures.first().message}", failures.first())
     private class NoMediaSource : Exception("This item has no file to download")
     private class NothingToDownload : Exception("There is nothing to download here")
 

@@ -23,7 +23,24 @@ class DownloadActions(private val controls: DownloadControls, private val scope:
     fun pause(itemId: String) = run("Couldn't pause the download") { controls.pause(itemId) }
     fun resume(itemId: String) = run("Couldn't resume the download") { controls.resume(itemId) }
     fun delete(itemId: String) = run(DELETE) { controls.delete(itemId) }
-    fun deleteAll(itemIds: List<String>) = run(DELETE) { itemIds.forEach { controls.delete(it) } }
+    /** Deletes each of [itemIds], going on past one that fails, and reports the failures once. */
+    fun deleteAll(itemIds: List<String>) {
+        scope.launch {
+            val errors = itemIds.mapNotNull { id ->
+                try {
+                    controls.delete(id)
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+            }
+            if (errors.isNotEmpty()) {
+                failures.tryEmit("Couldn't delete ${errors.size} of ${itemIds.size} downloads: ${errors.first().message ?: errors.first()}")
+            }
+        }
+    }
     fun deleteSeries(seriesId: String) = run(DELETE) { controls.deleteSeries(seriesId) }
 
     private fun run(failure: String, block: suspend () -> Unit) {

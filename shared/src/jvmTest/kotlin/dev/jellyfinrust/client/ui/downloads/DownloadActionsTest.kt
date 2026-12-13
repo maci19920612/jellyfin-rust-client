@@ -5,6 +5,7 @@ import dev.jellyfinrust.client.download.DownloadControls
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -15,6 +16,7 @@ import kotlin.test.assertEquals
 class FakeControls : DownloadControls {
     val calls = mutableListOf<String>()
     var fail: Exception? = null
+    var failDeleteOf = emptySet<String>()
     override suspend fun requestItem(itemId: String) {
         fail?.let { throw it }
         calls += "item $itemId"
@@ -23,7 +25,10 @@ class FakeControls : DownloadControls {
     override suspend fun requestSeries(seriesId: String) { calls += "series $seriesId" }
     override suspend fun pause(itemId: String) { calls += "pause $itemId" }
     override suspend fun resume(itemId: String) { calls += "resume $itemId" }
-    override suspend fun delete(itemId: String) { calls += "delete $itemId" }
+    override suspend fun delete(itemId: String) {
+        calls += "delete $itemId"
+        if (itemId in failDeleteOf) throw kotlinx.io.IOException("$itemId is in use")
+    }
     override suspend fun deleteSeries(seriesId: String) { calls += "deleteSeries $seriesId" }
 }
 
@@ -48,6 +53,21 @@ class DownloadActionsTest {
             listOf("item m1", "season s1 season-1", "series s1", "pause m1", "resume m1", "delete m1", "delete e1", "delete e2", "deleteSeries s1"),
             controls.calls,
         )
+    }
+
+    @Test
+    fun deleteAllKeepsGoingAndReportsOnce() = runTest {
+        val controls = FakeControls().apply { failDeleteOf = setOf("e1") }
+        val actions = DownloadActions(controls, backgroundScope)
+        val errors = mutableListOf<String>()
+        backgroundScope.launch { actions.errors.collect { errors += it } }
+        runCurrent()
+
+        actions.deleteAll(listOf("e1", "e2", "e3"))
+        runCurrent()
+
+        assertEquals(listOf("delete e1", "delete e2", "delete e3"), controls.calls)
+        assertEquals(listOf("Couldn't delete 1 of 3 downloads: e1 is in use"), errors)
     }
 
     @Test

@@ -827,6 +827,28 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun deleteSeriesKeepsGoingPastAFileItCantRemove() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+        val stuck = java.io.File(dirs.downloadDir(owner, "e1").toString())
+
+        stuck.setWritable(false)
+        val failure = try {
+            runCatching { h.manager.deleteSeries("s1") }.exceptionOrNull()
+        } finally {
+            stuck.setWritable(true)
+        }
+
+        assertNotNull(failure, "one combined error")
+        assertEquals(listOf("e1"), h.manager.downloads().first().map { it.itemId }, "the others are gone")
+        assertFalse(exists(dirs.downloadDir(owner, "e2")))
+        assertFalse(exists(dirs.downloadDir(owner, "e3")))
+        assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet(), "rows e1 still needs")
+    }
+
+    @Test
     fun deleteSeriesRemovesEverything() = runTest {
         val h = Harness(this)
         h.serveSeries()
