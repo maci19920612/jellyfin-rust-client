@@ -24,7 +24,7 @@ H=(-H "Authorization: $AUTH, Token=\"$TOKEN\"")
 
 existing="$(curl -sf "$BASE/Library/VirtualFolders" "${H[@]}")"
 add_library() { # add_library <name> <collectionType> <folder>
-  if echo "$existing" | grep -q "\"Name\":\"$1\""; then
+  if echo "$existing" | python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in [f.get("Name") for f in json.load(sys.stdin)] else 1)' "$1"; then
     echo "Library $1 exists."
     return
   fi
