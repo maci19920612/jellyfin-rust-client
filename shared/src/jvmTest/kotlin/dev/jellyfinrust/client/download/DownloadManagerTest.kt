@@ -914,14 +914,33 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aServerIgnoringTheRangeCountsThePartItRewritesAsRoom() = runTest {
+        val h = Harness(this, start = false)
+        h.serveMovie().apply { ignoreRange = true } // answers 200 with the whole file: the part is rewritten from 0
+        val part = dirs.partFile(owner, "m1", "mkv")
+        SystemFileSystem.createDirectories(part.parent!!)
+        SystemFileSystem.sink(part).buffered().use { it.write(movieBytes.copyOf(150_000)) }
+        h.dao.upsert(downloadRow("m1", DownloadState.Queued, done = 150_000, total = movieBytes.size.toLong()))
+        // 60 000 free beside the margin, plus the part's 150 000 once it is rewritten: room for all 200 000.
+        h.free = DownloadManager.FREE_SPACE_MARGIN + 60_000
+
+        h.manager.start()
+        h.await("m1", DownloadState.Done)
+
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
     fun aServerIgnoringTheRangeIsCheckedForSpaceForTheWholeFile() = runTest {
         val h = Harness(this, start = false)
         val range = h.serveMovie().apply { ignoreRange = true } // answers 200 with the whole file
         val part = dirs.partFile(owner, "m1", "mkv")
         SystemFileSystem.createDirectories(part.parent!!)
         SystemFileSystem.sink(part).buffered().use { it.write(movieBytes.copyOf(150_000)) }
-        h.dao.upsert(downloadRow("m1", DownloadState.Queued, done = 150_000, total = movieBytes.size.toLong()))
-        h.free = DownloadManager.FREE_SPACE_MARGIN + 100_000 // room for the 50 000 bytes left, not for all 200 000
+        // The row says 160 000 (10 000 left to resume); the server sends all of a file now 200 000 bytes.
+        h.dao.upsert(downloadRow("m1", DownloadState.Queued, done = 150_000, total = 160_000))
+        // Room for the 10 000 a resume needs, but not for 200 000, even with the part's 150 000 rewritten.
+        h.free = DownloadManager.FREE_SPACE_MARGIN + 20_000
 
         h.manager.start()
         val failed = h.await("m1", DownloadState.Failed)

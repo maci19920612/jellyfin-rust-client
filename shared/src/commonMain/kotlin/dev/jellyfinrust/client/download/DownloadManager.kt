@@ -726,11 +726,13 @@ class DownloadManager(
             size,
             onTotal = { total, kept ->
                 // The stream's own size, before a byte is written: the check above went by metadata, which
-                // can be stale or say nothing. Only the part's bytes the transfer keeps count: none when the
-                // server ignored the range and sends the file whole. (At the end of a body without a length
-                // nothing is left to check.)
+                // can be stale or say nothing. Only the part's bytes the transfer keeps count as done: none when
+                // the server ignored the range and sends the file whole. The rest of the part is still on disk
+                // but is about to be rewritten from its start, so its room counts as free. (At the end of a body
+                // without a length nothing is left to check.)
                 val left = total - kept
-                if (left > 0 && freeBytes(dirs.root) < left + FREE_SPACE_MARGIN) throw NotEnoughSpace()
+                val rewritten = (sizeOf(part) - kept).coerceAtLeast(0)
+                if (left > 0 && freeBytes(dirs.root) + rewritten < left + FREE_SPACE_MARGIN) throw NotEnoughSpace()
                 finish(s, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { dao.upsert(it.copy(expectedBytes = total)) } }
             },
         ) { bytes ->
