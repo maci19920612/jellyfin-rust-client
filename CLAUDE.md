@@ -1,0 +1,28 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+A Kotlin Multiplatform + Compose Multiplatform client for the Jellyfin-compatible server in
+`../rust-impl` (it speaks the Jellyfin API, so upstream Jellyfin should work too). Targets:
+Desktop (macOS, Windows, Linux), Android and iOS. **The current goal is the desktop client.**
+Android and iOS must keep compiling, but they cannot be run or tested on this machine yet.
+
+## Working rules
+
+- **Test every change manually.** Unit and UI tests are not enough. Run the desktop app
+  against a real server and check the behaviour on screen. Start the server from
+  `../rust-impl` with your own port, data and media folders so you never touch a running
+  instance:
+  `./start.sh --host 127.0.0.1 --port 8150 --data-dir <scratch>/data --media <scratch>/media`.
+- **Every change comes with UI tests and unit tests.** Logic gets unit tests; every screen or
+  component you add or change gets Compose UI tests.
+- **Review loop for every feature.** When a feature is implemented, review it, fix every
+  finding, and review again until a review comes back clean. Only then is the feature done.
+- **Commit every change.** Make a commit after each small, coherent change, on the exact tree
+  that passed the gates below.
+- **Performance matters: the app must run on low-end devices.** Request images at the size
+  they are shown, page long lists, never hold a whole download in memory, and keep work off
+  the UI thread.
+- **Everything is bundled.** Users install nothing: the packaged app ships its own Java
+  runtime and libmpv. Never add a runtime dependency on something installed on the system.
+- **Downloads stay in the app's private data folder** and nowhere else.
