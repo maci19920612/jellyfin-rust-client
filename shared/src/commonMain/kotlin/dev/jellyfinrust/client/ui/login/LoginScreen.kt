@@ -38,7 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.onFocusChanged
-import kotlinx.coroutines.delay
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.text
@@ -108,16 +109,44 @@ fun LoginContent(
     fun tracksFocus(field: LoginField) = Modifier.onFocusChanged {
         if (it.isFocused) focusedField = field else if (focusedField == field) focusedField = null
     }
+    // The message takes focus only for that step, so it is never a Tab stop.
+    var stepping by remember { mutableStateOf(false) }
+    var bannerFocused by remember { mutableStateOf(false) }
     LaunchedEffect(state.attempt) {
         val field = state.errorField
         if (state.attempt == 0 || state.busy || field == null) return@LaunchedEffect
-        if (announceByRefocus && focusedField == field) {
-            // Already there, so no focus change to hear: step to the message and back.
+        val target = requesters.getValue(field)
+        if (!announceByRefocus || focusedField != field) {
+            target.requestFocus()
+            return@LaunchedEffect
+        }
+        // Already there, so no focus change to hear: step to the message and back. A click or Tab
+        // elsewhere meanwhile wins, and a key pressed on the message hands focus straight back.
+        try {
+            stepping = true
             withFrameNanos { }
             bannerRequester.requestFocus()
-            delay(REFOCUS_MS)
+            repeat(REFOCUS_FRAMES) { withFrameNanos { } }
+            if (bannerFocused) target.requestFocus()
+        } finally {
+            stepping = false
+        }
+    }
+    fun textOf(field: LoginField) = when (field) {
+        LoginField.Server -> form.server
+        LoginField.Username -> form.username
+        LoginField.Password -> form.password
+    }
+    // A key that lands on the message during the step: focus goes back to the field at once, so
+    // typed characters (delivered after the key press) reach it; Backspace is applied here.
+    val keyOnBanner = Modifier.onPreviewKeyEvent { event ->
+        val field = state.errorField ?: return@onPreviewKeyEvent false
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        if (event.key == Key.Backspace) {
+            textOf(field).edit { if (selection.collapsed && length > 0) delete(length - 1, length) else delete(selection.start, selection.end) }
         }
         requesters.getValue(field).requestFocus()
+        event.key == Key.Backspace
     }
     // Left out while an attempt runs, so the message coming back is a change screen readers hear.
     fun messageFor(field: LoginField) = state.error?.takeIf { !state.busy && state.errorField == field }
@@ -148,7 +177,16 @@ fun LoginContent(
                 Column(Modifier.testTag("login.errorRegion").semantics { liveRegion = LiveRegionMode.Polite }) {
                     if (state.error != null) {
                         // A new message for every attempt that ends, even with the same words.
-                        key(state.attempt) { ErrorBanner(state.error, bannerRequester) }
+                        key(state.attempt) {
+                            ErrorBanner(
+                                state.error,
+                                Modifier.focusRequester(bannerRequester)
+                                    .focusProperties { canFocus = stepping }
+                                    .onFocusChanged { bannerFocused = it.isFocused }
+                                    .then(keyOnBanner)
+                                    .focusable(),
+                            )
+                        }
                         Spacer(Modifier.height(14.dp))
                     }
                 }
@@ -201,8 +239,11 @@ fun LoginContent(
     }
 }
 
-/** Long enough for the desktop accessibility bridge to see focus leave before it comes back. */
-private const val REFOCUS_MS = 300L
+/**
+ * Frames focus stays on the message: Compose Desktop's accessibility bridge syncs on every
+ * semantics change, so a few frames let it see focus leave before it comes back.
+ */
+private const val REFOCUS_FRAMES = 3
 
 private val fieldText = TextStyle(color = Color.White, fontSize = 14.sp)
 
@@ -242,11 +283,11 @@ private fun fieldDecorator(
 
 /** Scrolled into view when it appears: on a phone with the keyboard up the top of the card is often off screen. */
 @Composable
-private fun ErrorBanner(message: String, requester: FocusRequester) {
+private fun ErrorBanner(message: String, focus: Modifier) {
     val scrollTo = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) { scrollTo.bringIntoView() }
     Box(
-        Modifier.testTag("login.banner").fillMaxWidth().bringIntoViewRequester(scrollTo).focusRequester(requester).focusable()
+        Modifier.testTag("login.banner").fillMaxWidth().bringIntoViewRequester(scrollTo).then(focus)
             .background(JfColors.Error.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
             .border(1.dp, JfColors.Error.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),

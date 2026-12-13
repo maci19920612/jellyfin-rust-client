@@ -79,7 +79,14 @@ class SessionRepository(
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
                 is ApiException.Network -> SignInError.ServerUnreachable()
                 is ApiException.RedirectedElsewhere -> SignInError.Other("The server sent sign-in to another address. Sign-in stopped.")
-                else -> SignInError.Refused(e.message ?: "Sign-in failed.")
+                // Turned down at a working address: a disabled account (403), too many tries, a 5xx.
+                is ApiException.Http -> if (e.status == 403 || e.status == 429 || e.status >= 500) {
+                    SignInError.Refused(e.message ?: "Sign-in failed.")
+                } else {
+                    SignInError.Other(e.message ?: "Sign-in failed.")
+                }
+                // No sign-in endpoint or an unreadable reply: something about the address.
+                else -> SignInError.Other(e.message ?: "Sign-in failed.")
             }
         }
         val result = authenticated.result

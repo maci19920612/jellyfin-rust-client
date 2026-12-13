@@ -66,6 +66,21 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun overloadedOrFailingSignInIsRefusedToo() = runTest {
+        for (status in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.InternalServerError)) {
+            server.publicInfo(); server.auth(status)
+            assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
+        }
+    }
+
+    @Test
+    fun aMissingSignInEndpointIsAboutTheServer() = runTest {
+        // A proxy answering 404 for the sign-in call: the address, not the account, is the problem.
+        server.publicInfo(); server.auth(HttpStatusCode.NotFound)
+        assertFailsWith<SignInError.Other> { repo().signIn("http://h", "admin", "admin") }
+    }
+
+    @Test
     fun unreachableServer() = runTest {
         server.on("/System/Info/Public") { throw IOException("refused") }
         assertFailsWith<SignInError.ServerUnreachable> { repo().signIn("http://h", "admin", "admin") }

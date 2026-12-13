@@ -39,6 +39,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.assertTextContains
 import kotlin.test.assertNotEquals
@@ -343,5 +345,52 @@ class LoginScreenUiTest {
         onNodeWithTag("login.banner").assertIsFocused()
         mainClock.advanceTimeBy(500)
         onNodeWithTag("login.password").assertIsFocused()
+    }
+
+    private fun ComposeUiTest.failWhileTheFieldHasFocus(f: LoginForm, field: LoginField, tag: String): (LoginState) -> Unit {
+        var state by mutableStateOf(LoginState())
+        setContent { JellyfinTheme { LoginContent(f, state, {}) } }
+        onNodeWithTag(tag).performClick()
+        mainClock.autoAdvance = false
+        state = LoginState(error = "Wrong username or password.", errorField = field, attempt = 1)
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag("login.banner").assertIsFocused()
+        return { state = it }
+    }
+
+    @Test
+    fun aClickDuringTheStepIsNotUndone() = runComposeUiTest {
+        failWhileTheFieldHasFocus(form(), LoginField.Password, "login.password")
+        onNodeWithTag("login.username").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithTag("login.username").assertIsFocused()
+    }
+
+    @Test
+    fun aKeyDuringTheStepGoesBackToTheField() = runComposeUiTest {
+        val f = form().apply { password.setTextAndPlaceCursorAtEnd("secrex") }
+        failWhileTheFieldHasFocus(f, LoginField.Password, "login.password")
+        onNodeWithTag("login.banner").performKeyInput { pressKey(Key.Backspace) }
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag("login.password").assertIsFocused()
+        assertEquals("secre", f.password.text.toString())
+    }
+
+    @Test
+    fun theStepIsOverWithinAFewFrames() = runComposeUiTest {
+        failWhileTheFieldHasFocus(form(), LoginField.Password, "login.password")
+        mainClock.advanceTimeBy(100)
+        onNodeWithTag("login.password").assertIsFocused()
+    }
+
+    @Test
+    fun theMessageIsNoTabStop() = runComposeUiTest {
+        setContent {
+            JellyfinTheme { LoginContent(form(), LoginState(error = "Can't reach the server.", errorField = LoginField.Server, attempt = 1), {}) }
+        }
+        onNodeWithTag("login.server").assertIsFocused()
+        onNodeWithTag("login.server").performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Tab); keyUp(Key.ShiftLeft) }
+        onNodeWithTag("login.banner").assertIsNotFocused()
     }
 }
