@@ -71,4 +71,11 @@ class ServerUrlTest {
         assertTrue(sendsPasswordInClear("http://99999999999")) // not an address at all: warn
         assertFalse(sendsPasswordInClear("http://nas:8096"))
     }
+
+    @Test
+    fun zeroPaddedOctetsAreNotTrusted() {
+        assertTrue(sendsPasswordInClear("http://010.0.0.1:8096")) // octal to some resolvers: 8.0.0.1
+        assertFalse(sendsPasswordInClear("http://10.0.0.1:8096"))
+        assertFalse(sendsPasswordInClear("http://192.168.0.10"))
+    }
 }

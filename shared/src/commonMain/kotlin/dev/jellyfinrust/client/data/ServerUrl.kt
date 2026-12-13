@@ -54,7 +54,10 @@ private fun isLocalHost(host: String): Boolean {
         if (number == null || number !in 0..0xFFFFFFFFL) return false // can't tell: warn
         return isLocalIpv4((number shr 24).toInt() and 0xFF, (number shr 16).toInt() and 0xFF)
     }
-    val octets = host.split('.').map { it.toIntOrNull() }
+    val parts = host.split('.')
+    // "010" is octal (8) to some resolvers: a padded octet can't be trusted, so warn.
+    if (parts.any { it.length > 1 && it.startsWith('0') && it.all(Char::isDigit) }) return false
+    val octets = parts.map { it.toIntOrNull() }
     if (octets.size != 4 || octets.any { it == null || it !in 0..255 }) return false // a domain name
     return isLocalIpv4(octets[0]!!, octets[1]!!)
 }
