@@ -37,6 +37,10 @@ class ServerUrlTest {
         assertTrue(sendsPasswordInClear("http://media.example.com:8096"))
         assertTrue(sendsPasswordInClear("example.com"))
         assertTrue(sendsPasswordInClear("http://8.8.8.8"))
+        assertTrue(sendsPasswordInClear("http://bob@media.example.com"))
+        assertTrue(sendsPasswordInClear("http://bob:pw@media.example.com:8096"))
+        assertTrue(sendsPasswordInClear("http://[::ffff:8.8.8.8]"))
+        assertTrue(sendsPasswordInClear("http://[2001:db8::1]"))
     }
 
     @Test
@@ -44,7 +48,8 @@ class ServerUrlTest {
         for (ok in listOf(
             "https://media.example.com", "192.168.1.5:8096", "http://10.0.0.2", "http://172.20.1.1",
             "http://127.0.0.1:8150", "http://localhost:8096", "http://nas.local", "http://nas",
-            "http://[::1]:8096", "http://[fd00::5]", "http://100.101.102.103", "", "  ",
+            "http://[::1]:8096", "http://[fd00::5]", "http://[febf::1]", "http://[::ffff:192.168.1.2]",
+            "http://100.101.102.103", "", "  ",
         )) {
             assertFalse(sendsPasswordInClear(ok), ok)
         }

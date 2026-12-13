@@ -28,18 +28,31 @@ fun sendsPasswordInClear(input: String): Boolean {
         return false
     }
     if (!url.startsWith("http://", ignoreCase = true)) return false
-    val authority = url.substringAfter("://").substringBefore('/')
+    val authority = url.substringAfter("://").substringBefore('/').substringAfterLast('@')
     val host = if (authority.startsWith("[")) {
-        authority.substringAfter('[').substringBefore(']').lowercase()
+        authority.substringAfter('[').substringBefore(']')
     } else {
-        authority.substringBeforeLast(':').takeIf { ':' in authority } ?: authority
+        authority.substringBefore(':')
     }.lowercase()
-    if (host.isEmpty() || host == "localhost" || host.endsWith(".local") || '.' !in host && ':' !in host) return false
-    if (':' in host) return !(host == "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80"))
+    return !isLocalHost(host)
+}
+
+private fun isLocalHost(host: String): Boolean {
+    if (host.isEmpty() || host == "localhost" || host.endsWith(".local")) return true
+    if (':' in host) return isLocalIpv6(host)
+    if ('.' !in host) return true // a single-label name only resolves on the local network
     val octets = host.split('.').map { it.toIntOrNull() }
-    if (octets.size != 4 || octets.any { it == null || it !in 0..255 }) return true // a domain name
-    val (a, b) = octets[0]!! to octets[1]!!
-    val private = a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+    if (octets.size != 4 || octets.any { it == null || it !in 0..255 }) return false // a domain name
+    val a = octets[0]!!
+    val b = octets[1]!!
+    return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
         (a == 169 && b == 254) || (a == 100 && b in 64..127)
-    return !private
+}
+
+private fun isLocalIpv6(host: String): Boolean {
+    if (host == "::1") return true
+    if (host.startsWith("::ffff:") && '.' in host) return isLocalHost(host.removePrefix("::ffff:"))
+    val first = host.substringBefore(':').padStart(4, '0').toIntOrNull(16) ?: return false
+    return first and 0xFE00 == 0xFC00 || // unique local, fc00::/7
+        first and 0xFFC0 == 0xFE80 // link-local, fe80::/10
 }
