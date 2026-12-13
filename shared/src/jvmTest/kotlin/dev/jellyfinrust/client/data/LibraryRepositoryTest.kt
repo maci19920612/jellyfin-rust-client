@@ -137,6 +137,17 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun repeatedItemsInARowAreShownOnce() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"))))
+        server.json("/Users/u1/Items/Resume", items(listOf(movie("m1"), movie("m1"))))
+        server.json("/Users/u1/Items/Latest", array(listOf(movie("m2"), movie("m2"), movie("m3"))))
+        val home = repo.home()
+        assertEquals(listOf("m1"), home.resume.map { it.id })
+        assertEquals(listOf("m2", "m3"), home.latest.single().items.map { it.id })
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))

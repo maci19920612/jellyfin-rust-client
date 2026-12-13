@@ -56,9 +56,11 @@ class LibraryRepository(
             async { library to attempt { connectivity.guard { api.latest(library.id) } } }
         }.awaitAll()
         val resumeResult = resume.await()
+        // Rows key on item ids, so an item the server lists twice is shown once.
         val home = HomeData(
-            resumeResult.getOrDefault(emptyList()),
-            latest.map { (library, items) -> LatestRow(library, items.getOrDefault(emptyList())) }.filter { it.items.isNotEmpty() },
+            resumeResult.getOrDefault(emptyList()).distinctBy { it.id },
+            latest.map { (library, items) -> LatestRow(library, items.getOrDefault(emptyList()).distinctBy { it.id }) }
+                .filter { it.items.isNotEmpty() },
         )
         // Nothing to show because calls failed is an error with Retry, not an empty server.
         val failure = (listOf(resumeResult, libraries) + latest.map { it.second }).firstNotNullOfOrNull { it.exceptionOrNull() }
