@@ -41,4 +41,12 @@ class FormattingTest {
         assertEquals("2.0 MB", formatBytes(1_981_887))
         assertEquals("4.3 GB", formatBytes(4_294_967_296))
     }
+
+    @Test
+    fun bytesThatRoundUpTo1000MoveToTheNextUnit() {
+        assertEquals("1.0 MB", formatBytes(999_999)) // 999.999 KB rounds to 1000.0 KB
+        assertEquals("1.0 GB", formatBytes(999_960_000)) // 999.96 MB
+        assertEquals("999.9 KB", formatBytes(999_940)) // stays when it rounds below 1000
+        assertEquals("1000.0 TB", formatBytes(999_999_999_999_999)) // no unit past TB
+    }
 }

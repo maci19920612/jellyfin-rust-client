@@ -46,6 +46,11 @@ fun formatBytes(bytes: Long): String {
         unit++
     }
     if (unit == 0) return "${bytes.coerceAtLeast(0)} B"
-    val tenths = (value * 10).roundToLong()
+    var tenths = (value * 10).roundToLong()
+    // 999.96 rounds to 1000.0, which is the next unit's 1.0.
+    if (tenths >= 10_000 && unit < units.lastIndex) {
+        unit++
+        tenths = (value / 1000 * 10).roundToLong()
+    }
     return "${tenths / 10}.${tenths % 10} ${units[unit]}"
 }
