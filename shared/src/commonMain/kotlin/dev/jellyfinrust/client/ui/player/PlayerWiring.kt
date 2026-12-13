@@ -18,5 +18,6 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
             queue = graph.playbackReports, // pending work, so quitting right after closing the player still sends the stop report
         ),
         window = graph.platform.windowController,
+        cleanup = graph.pendingScope, // libmpv is shut down properly even when the app quits during playback
     )
 }

@@ -41,7 +41,7 @@ class PlayerWiringTest {
             stopped.set(true)
             respond("", HttpStatusCode.NoContent)
         }
-        val player = FakeVideoPlayer()
+        val player = FakeVideoPlayer(releaseDelayMs = 600) // mpv shutting down takes a moment
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
         graph.start()
@@ -60,6 +60,7 @@ class PlayerWiringTest {
         pendingWorkShutdownHook(graph, timeoutMs = 2_000).run() // what the JVM runs on exit
 
         assertTrue(stopped.get(), "the stop report finished before exit")
+        assertTrue(player.released, "the player was released before exit")
         val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
         assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
         scope.cancel()

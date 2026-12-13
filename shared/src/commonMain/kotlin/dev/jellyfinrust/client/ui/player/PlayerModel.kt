@@ -48,6 +48,8 @@ class PlayerModel(
     private val window: WindowController = NoWindowController,
     context: CoroutineContext = Dispatchers.Main,
     private val io: CoroutineContext = Dispatchers.IO,
+    /** Where the player is released after the screen closes; the app passes work it waits for at exit. */
+    private val cleanup: CoroutineScope = CoroutineScope(io),
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -257,7 +259,7 @@ class PlayerModel(
         endReport(latestPlayerState(), ended = false)
         leaveFullscreenIfMine()
         super.dispose()
-        CoroutineScope(io).launch {
+        cleanup.launch(io) {
             val player = try {
                 creation.await()
             } catch (_: Throwable) {
