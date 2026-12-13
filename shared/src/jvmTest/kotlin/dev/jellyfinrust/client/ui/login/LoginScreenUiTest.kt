@@ -393,4 +393,20 @@ class LoginScreenUiTest {
         onNodeWithTag("login.server").performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Tab); keyUp(Key.ShiftLeft) }
         onNodeWithTag("login.banner").assertIsNotFocused()
     }
+
+    @Test
+    fun backspaceDuringTheStepDeletesBeforeTheCursor() = runComposeUiTest {
+        val f = form("http://hoxst:8096")
+        var state by mutableStateOf(LoginState())
+        setContent { JellyfinTheme { LoginContent(f, state, {}) } }
+        onNodeWithTag("login.server").performClick()
+        f.server.edit { placeCursorBeforeCharAt(10) } // just after the stray "x"
+        mainClock.autoAdvance = false
+        state = LoginState(error = "Can't reach the server.", errorField = LoginField.Server, attempt = 1)
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag("login.banner").assertIsFocused().performKeyInput { pressKey(Key.Backspace) }
+        mainClock.advanceTimeByFrame()
+        assertEquals("http://host:8096", f.server.text.toString())
+    }
 }

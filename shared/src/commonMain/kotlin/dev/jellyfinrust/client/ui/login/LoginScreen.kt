@@ -143,7 +143,13 @@ fun LoginContent(
         val field = state.errorField ?: return@onPreviewKeyEvent false
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         if (event.key == Key.Backspace) {
-            textOf(field).edit { if (selection.collapsed && length > 0) delete(length - 1, length) else delete(selection.start, selection.end) }
+            // As in the field: the selection, else the character before the cursor.
+            textOf(field).edit {
+                when {
+                    !selection.collapsed -> delete(selection.min, selection.max)
+                    selection.start > 0 -> delete(selection.start - 1, selection.start)
+                }
+            }
         }
         requesters.getValue(field).requestFocus()
         event.key == Key.Backspace
