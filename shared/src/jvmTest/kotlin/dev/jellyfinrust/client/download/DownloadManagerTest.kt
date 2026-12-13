@@ -17,6 +17,7 @@ import dev.jellyfinrust.client.storage.AppDirs
 import dev.jellyfinrust.client.storage.Owner
 import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.RangeServer
+import dev.jellyfinrust.client.testing.downloadRow
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.inMemoryDb
 import dev.jellyfinrust.client.testing.movie
@@ -108,6 +109,14 @@ class DownloadManagerTest {
         override suspend fun updateProgress(serverId: String, userId: String, itemId: String, bytes: Long) {
             progressWrites++
             real.updateProgress(serverId, userId, itemId, bytes)
+        }
+
+        /** Runs after each row delete. */
+        var afterDelete: (itemId: String) -> Unit = {}
+
+        override suspend fun delete(serverId: String, userId: String, itemId: String) {
+            real.delete(serverId, userId, itemId)
+            afterDelete(itemId)
         }
     }
 
@@ -972,6 +981,26 @@ class DownloadManagerTest {
         assertFalse(exists(dirs.downloadDir(owner, "e2")))
         assertFalse(exists(dirs.downloadDir(owner, "e3")))
         assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet(), "rows e1 still needs")
+    }
+
+    @Test
+    fun anAccountChangeDuringDeleteSeriesLeavesTheNewAccountsDownloadsAlone() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+        val bob = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        for (id in listOf("e1", "e2", "e3")) {
+            h.dao.upsert(downloadRow(id, DownloadState.Done, kind = "Episode", seriesId = "s1", seasonId = "season-1").copy(userId = "u2"))
+        }
+        // Alice signs out and bob signs in while her show is being deleted.
+        h.dao.afterDelete = { h.session.value = bob }
+
+        h.manager.deleteSeries("s1")
+
+        assertEquals(listOf("e1", "e2", "e3"), listOf("e1", "e2", "e3").filter { h.dao.get("srv1", "u2", it) != null }, "bob's stay")
+        assertTrue(listOf("e1", "e2", "e3").all { h.dao.get("srv1", "u1", it) == null }, "alice's are all gone")
+        assertFalse(exists(dirs.downloadDir(owner, "e3")))
     }
 
     @Test

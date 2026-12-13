@@ -367,7 +367,11 @@ class DownloadManager(
      * If the files can't be removed, the row stays (failed) so the delete can be tried again.
      */
     override suspend fun delete(itemId: String): Unit = withContext(ioContext) {
-        val o = currentOwner() ?: return@withContext
+        deleteItem(currentOwner() ?: return@withContext, itemId)
+    }
+
+    /** [delete] for [o], whoever is signed in by now. */
+    private suspend fun deleteItem(o: Owner, itemId: String) {
         AppDirs.safeId(itemId)
         val key = ItemKey(o, itemId)
         val job = mutex.withLock {
@@ -419,7 +423,7 @@ class DownloadManager(
         val failures = mutableListOf<Exception>()
         for (row in dao.forSeries(o.serverId, o.userId, seriesId)) {
             try {
-                delete(row.itemId)
+                deleteItem(o, row.itemId) // the account that asked, even if another signs in meanwhile
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
