@@ -24,6 +24,18 @@ class LoginScreenUiTest {
     }
 
     @Test
+    fun warnsAboutPlainHttpToInternetHost() = runComposeUiTest {
+        setContent { JellyfinTheme { LoginContent(LoginState(server = "http://media.example.com"), {}, {}, {}, {}) } }
+        onNodeWithTag("login.insecure").assertExists()
+    }
+
+    @Test
+    fun noWarningForLocalServer() = runComposeUiTest {
+        setContent { JellyfinTheme { LoginContent(LoginState(server = "192.168.1.5:8096"), {}, {}, {}, {}) } }
+        onNodeWithTag("login.insecure").assertDoesNotExist()
+    }
+
+    @Test
     fun submitDisabledWhileBusy() = runComposeUiTest {
         setContent { JellyfinTheme { LoginContent(LoginState(busy = true), {}, {}, {}, {}) } }
         onNodeWithTag("login.submit").assertIsNotEnabled()

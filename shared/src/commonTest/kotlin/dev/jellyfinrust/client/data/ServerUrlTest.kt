@@ -3,6 +3,8 @@ package dev.jellyfinrust.client.data
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ServerUrlTest {
     @Test
@@ -28,5 +30,23 @@ class ServerUrlTest {
     fun blankThrows() {
         val e = assertFailsWith<IllegalArgumentException> { normalizeServerUrl("   ") }
         assertEquals("Enter a server address", e.message)
+    }
+
+    @Test
+    fun plainHttpToInternetHostIsInsecure() {
+        assertTrue(sendsPasswordInClear("http://media.example.com:8096"))
+        assertTrue(sendsPasswordInClear("example.com"))
+        assertTrue(sendsPasswordInClear("http://8.8.8.8"))
+    }
+
+    @Test
+    fun localOrHttpsIsNotFlagged() {
+        for (ok in listOf(
+            "https://media.example.com", "192.168.1.5:8096", "http://10.0.0.2", "http://172.20.1.1",
+            "http://127.0.0.1:8150", "http://localhost:8096", "http://nas.local", "http://nas",
+            "http://[::1]:8096", "http://[fd00::5]", "http://100.101.102.103", "", "  ",
+        )) {
+            assertFalse(sendsPasswordInClear(ok), ok)
+        }
     }
 }

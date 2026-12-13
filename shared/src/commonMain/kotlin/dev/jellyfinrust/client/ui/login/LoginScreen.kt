@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.AppInfo
+import dev.jellyfinrust.client.data.sendsPasswordInClear
 
 @Composable
 fun LoginScreen(model: LoginModel) {
@@ -77,6 +78,14 @@ fun LoginContent(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth().testTag("login.server").then(submitOnEnter),
             )
+            if (sendsPasswordInClear(state.server)) {
+                Text(
+                    "This address uses plain http:// over the internet, so your password is sent unencrypted.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("login.insecure"),
+                )
+            }
             OutlinedTextField(
                 value = state.username,
                 onValueChange = onUsername,
