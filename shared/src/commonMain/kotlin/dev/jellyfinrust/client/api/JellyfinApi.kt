@@ -277,7 +277,7 @@ class JellyfinApi(
                 if (rejected != null) {
                     // A redirect to another server drops the token, so its 401 says nothing about the session.
                     val landed = response.call.request.url
-                    if (!isUnder(landed, rejected.baseUrl)) throw ApiException.ServerMoved(originOf(landed))
+                    if (!sameOrigin(landed.toString(), rejected.baseUrl)) throw ApiException.ServerMoved(originOf(landed))
                     onUnauthorized(rejected)
                 }
                 throw ApiException.Unauthorized()
@@ -292,12 +292,6 @@ class JellyfinApi(
         } catch (e: IOException) {
             throw ApiException.Network(e)
         }
-    }
-
-    private fun isUnder(url: Url, base: String): Boolean {
-        if (!sameOrigin(url.toString(), base)) return false
-        val basePath = try { Url(base).encodedPath.trimEnd('/') } catch (e: Exception) { return false }
-        return url.encodedPath.startsWith("$basePath/")
     }
 
     private companion object {

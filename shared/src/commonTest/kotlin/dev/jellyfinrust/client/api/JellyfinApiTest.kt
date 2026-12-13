@@ -165,6 +165,19 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun expiredTokenSentToALoginPageOnTheSameServerSignsOut() = runTest {
+        val api = api(credentials = Credentials("http://s:8096/jellyfin", "u1", "tok")) { request ->
+            if (request.url.encodedPath.startsWith("/jellyfin/")) {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/login"))
+            } else {
+                respond("", HttpStatusCode.Unauthorized)
+            }
+        }
+        assertFailsWith<ApiException.Unauthorized> { api.item("i1") }
+        assertEquals(listOf("tok"), rejected)
+    }
+
+    @Test
     fun wrongPasswordDoesNotCallTheHook() = runTest {
         val api = api(credentials = null) { respond("", HttpStatusCode.Unauthorized) }
         assertFailsWith<ApiException.Unauthorized> { api.authenticate("http://s", "a", "b") }
