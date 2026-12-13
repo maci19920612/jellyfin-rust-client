@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,7 +25,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -58,18 +60,23 @@ fun LoginContent(
             .drop(1)
             .collect { onEdit() }
     }
-    val submitOnEnter = Modifier.onPreviewKeyEvent {
+    // Enter works like the keyboard's own action: next field, and sign in from the password.
+    val focus = LocalFocusManager.current
+    fun onEnter(action: () -> Unit) = Modifier.onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
-            onSubmit()
+            action()
             true
         } else {
             false
         }
     }
+    val nextOnEnter = onEnter { focus.moveFocus(FocusDirection.Next) }
+    val submitOnEnter = onEnter(onSubmit)
     Box(Modifier.fillMaxSize().testTag("screen.login"), contentAlignment = Alignment.Center) {
         // Scrolls when the keyboard leaves too little room; the focused field is brought into view.
         Column(
-            Modifier.width(360.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            Modifier.widthIn(max = 392.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(AppInfo.NAME, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
@@ -81,7 +88,7 @@ fun LoginContent(
                 placeholder = { Text("http://192.168.1.10:8096") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().testTag("login.server").then(submitOnEnter),
+                modifier = Modifier.fillMaxWidth().testTag("login.server").then(nextOnEnter),
             )
             if (sendsPasswordInClear(form.server.text.toString())) {
                 Text(
@@ -96,7 +103,7 @@ fun LoginContent(
                 label = { Text("Username") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().testTag("login.username").then(submitOnEnter),
+                modifier = Modifier.fillMaxWidth().testTag("login.username").then(nextOnEnter),
             )
             OutlinedSecureTextField(
                 state = form.password,

@@ -3,6 +3,9 @@ package dev.jellyfinrust.client.ui.login
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
@@ -107,12 +110,17 @@ class LoginScreenUiTest {
     }
 
     @Test
-    fun enterInServerFieldSubmits() = runComposeUiTest {
+    fun enterInServerAndUsernameMovesOnAndEnterInPasswordSubmits() = runComposeUiTest {
         var submitted = 0
         val f = form()
         setContent { JellyfinTheme { LoginContent(f, LoginState(), {}, { submitted++ }) } }
         onNodeWithTag("login.server").performClick()
         onNodeWithTag("login.server").performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag("login.username").assertIsFocused()
+        onNodeWithTag("login.username").performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag("login.password").assertIsFocused()
+        assertEquals(0, submitted)
+        onNodeWithTag("login.password").performKeyInput { pressKey(Key.Enter) }
         assertEquals(1, submitted)
     }
 
@@ -130,5 +138,12 @@ class LoginScreenUiTest {
         onNodeWithTag("login.server").performClick()
         onNodeWithTag("login.server").performImeAction()
         onNodeWithTag("login.username").assertIsFocused()
+    }
+
+    @Test
+    fun formFitsANarrowPhone() = runComposeUiTest {
+        val f = form()
+        setContent { JellyfinTheme { Box(Modifier.width(300.dp)) { LoginContent(f, LoginState(), {}, {}) } } }
+        onNodeWithTag("login.submit").assertWidthIsEqualTo(268.dp).assertLeftPositionInRootIsEqualTo(16.dp)
     }
 }
