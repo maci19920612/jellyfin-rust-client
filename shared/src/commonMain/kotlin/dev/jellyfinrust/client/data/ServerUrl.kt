@@ -10,6 +10,11 @@ fun normalizeServerUrl(input: String): String {
     if (!Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(url)) url = "http://$url"
     val schemeEnd = url.indexOf("://") + 3
     val pathStart = url.indexOf('/', schemeEnd).takeIf { it >= 0 } ?: url.length
+    // Scheme and host are case-insensitive; lowercase them so later checks can compare plainly.
+    val authority = url.substring(schemeEnd, pathStart)
+    val hostStart = authority.lastIndexOf('@') + 1
+    url = url.substring(0, schemeEnd).lowercase() + authority.substring(0, hostStart) +
+        authority.substring(hostStart).lowercase() + url.substring(pathStart)
     var path = url.substring(pathStart)
     val web = Regex("(?i)/web(/.*)?$").find(path)
     if (web != null) path = path.substring(0, web.range.first)

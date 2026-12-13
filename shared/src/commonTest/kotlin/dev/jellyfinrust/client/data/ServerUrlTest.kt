@@ -31,6 +31,10 @@ class ServerUrlTest {
         assertEquals("http://192.168.1.10:8096", normalizeServerUrl("192.168.1.10:8096/web/index.html?redirect=http://x"))
 
     @Test
+    fun schemeAndHostAreLowercased() =
+        assertEquals("https://media.example.com:8920/Jellyfin", normalizeServerUrl("HTTPS://Media.Example.COM:8920/Jellyfin"))
+
+    @Test
     fun blankThrows() {
         val e = assertFailsWith<IllegalArgumentException> { normalizeServerUrl("   ") }
         assertEquals("Enter a server address", e.message)
