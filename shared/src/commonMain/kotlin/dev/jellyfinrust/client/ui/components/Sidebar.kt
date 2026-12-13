@@ -1,0 +1,93 @@
+package dev.jellyfinrust.client.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.AppInfo
+import dev.jellyfinrust.client.ui.theme.AppIcons
+
+/**
+ * The navigation column on the left. [libraries] fills the space between Home and Downloads.
+ */
+@Composable
+fun Sidebar(
+    homeSelected: Boolean,
+    downloadsSelected: Boolean,
+    downloadsBadge: Int,
+    onHome: () -> Unit,
+    onDownloads: () -> Unit,
+    onSignOut: () -> Unit,
+    showHome: Boolean = true,
+    libraries: @Composable ColumnScope.() -> Unit = {},
+) {
+    Column(
+        modifier = Modifier.width(220.dp).fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(12.dp)
+            .testTag("sidebar"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            AppInfo.NAME,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+        )
+        if (showHome) SidebarItem(Icons.Filled.Home, "Home", homeSelected, onHome, "nav.home")
+        libraries()
+        SidebarItem(
+            AppIcons.Download,
+            if (downloadsBadge > 0) "Downloads ($downloadsBadge)" else "Downloads",
+            downloadsSelected,
+            onDownloads,
+            "nav.downloads",
+        )
+        Spacer(Modifier.weight(1f))
+        SidebarItem(Icons.AutoMirrored.Filled.ExitToApp, "Sign out", false, onSignOut, "nav.signOut")
+    }
+}
+
+@Composable
+fun SidebarItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, tag: String) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) colors.surfaceVariant else colors.surfaceContainer)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (selected) colors.primary else colors.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selected) colors.onSurface else colors.onSurfaceVariant)
+    }
+}

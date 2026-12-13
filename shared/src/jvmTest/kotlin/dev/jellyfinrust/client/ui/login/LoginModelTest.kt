@@ -1,0 +1,86 @@
+package dev.jellyfinrust.client.ui.login
+
+import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.SignIn
+import dev.jellyfinrust.client.data.SignInError
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LoginModelTest {
+    private val session = Session("http://h", "s", "u", "admin", "t")
+
+    private fun TestScope.model(signIn: SignIn) = LoginModel(signIn, StandardTestDispatcher(testScheduler)).apply {
+        onServer("http://h"); onUsername("admin"); onPassword("pw")
+    }
+
+    @Test
+    fun blankUsernameShowsError() = runTest {
+        var called = false
+        val m = model { _, _, _ -> called = true; session }
+        m.onUsername("  ")
+        m.submit()
+        runCurrent()
+        assertEquals("Enter your username.", m.state.value.error)
+        assertFalse(called)
+    }
+
+    @Test
+    fun passesFieldsAndClearsBusyOnSuccess() = runTest {
+        var args: List<String>? = null
+        val m = model { s, u, p -> args = listOf(s, u, p); session }
+        m.submit()
+        runCurrent()
+        assertEquals(listOf("http://h", "admin", "pw"), args)
+        assertFalse(m.state.value.busy)
+        assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun busyWhileSigningIn() = runTest {
+        val gate = CompletableDeferred<Session>()
+        val m = model { _, _, _ -> gate.await() }
+        m.submit()
+        runCurrent()
+        assertTrue(m.state.value.busy)
+        m.submit() // ignored while busy
+        gate.complete(session)
+        runCurrent()
+        assertFalse(m.state.value.busy)
+    }
+
+    @Test
+    fun errorsAreShownWithTheirCopy() = runTest {
+        val cases = listOf(
+            SignInError.InvalidCredentials() to "Wrong username or password.",
+            SignInError.ServerUnreachable() to "Can't reach the server. Check the address.",
+            SignInError.NotAServer() to "That address isn't a Jellyfin server.",
+            SignInError.Other("Enter a server address") to "Enter a server address",
+        )
+        for ((error, copy) in cases) {
+            val m = model { _, _, _ -> throw error }
+            m.submit()
+            runCurrent()
+            assertEquals(copy, m.state.value.error)
+            assertFalse(m.state.value.busy)
+        }
+    }
+
+    @Test
+    fun editingClearsError() = runTest {
+        val m = model { _, _, _ -> throw SignInError.InvalidCredentials() }
+        m.submit()
+        runCurrent()
+        m.onPassword("other")
+        assertNull(m.state.value.error)
+    }
+}

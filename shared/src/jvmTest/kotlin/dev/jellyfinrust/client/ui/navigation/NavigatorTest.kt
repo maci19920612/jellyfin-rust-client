@@ -1,0 +1,72 @@
+package dev.jellyfinrust.client.ui.navigation
+
+import kotlinx.coroutines.Dispatchers
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class NavigatorTest {
+    private class Model : ScreenModel(Dispatchers.Unconfined) {
+        var disposed = false
+        override fun dispose() {
+            disposed = true
+            super.dispose()
+        }
+    }
+
+    @Test
+    fun pushPop() {
+        val nav = Navigator(Route.Home)
+        nav.push(Route.Movie("m1"))
+        assertEquals(Route.Movie("m1"), nav.current.route)
+        assertTrue(nav.pop())
+        assertEquals(Route.Home, nav.current.route)
+    }
+
+    @Test
+    fun popOnRootReturnsFalse() {
+        val nav = Navigator(Route.Home)
+        assertFalse(nav.pop())
+        assertEquals(Route.Home, nav.current.route)
+    }
+
+    @Test
+    fun modelIsReusedForSameEntry() {
+        val nav = Navigator(Route.Home)
+        val first = nav.model(nav.current) { Model() }
+        val second = nav.model(nav.current) { Model() }
+        assertSame(first, second)
+    }
+
+    @Test
+    fun popDisposesModel() {
+        val nav = Navigator(Route.Home)
+        nav.push(Route.Movie("m1"))
+        val model = nav.model(nav.current) { Model() }
+        nav.pop()
+        assertTrue(model.disposed)
+    }
+
+    @Test
+    fun resetToDisposesModels() {
+        val nav = Navigator(Route.Home)
+        val home = nav.model(nav.current) { Model() }
+        nav.push(Route.Movie("m1"))
+        val movie = nav.model(nav.current) { Model() }
+        nav.resetTo(Route.Login)
+        assertTrue(home.disposed && movie.disposed)
+        assertEquals(listOf<Route>(Route.Login), nav.entries.map { it.route })
+    }
+
+    @Test
+    fun sameRouteTwiceGetsSeparateModels() {
+        val nav = Navigator(Route.Home)
+        nav.push(Route.Movie("m1"))
+        val a = nav.model(nav.current) { Model() }
+        nav.push(Route.Movie("m1"))
+        val b = nav.model(nav.current) { Model() }
+        assertFalse(a === b)
+    }
+}

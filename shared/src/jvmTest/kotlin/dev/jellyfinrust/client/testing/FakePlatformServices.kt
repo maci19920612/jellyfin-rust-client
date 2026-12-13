@@ -1,0 +1,28 @@
+package dev.jellyfinrust.client.testing
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import dev.jellyfinrust.client.api.platformEngine
+import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.platform.PlatformServices
+import dev.jellyfinrust.client.storage.AppDirs
+import io.ktor.client.engine.HttpClientEngineFactory
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemTemporaryDirectory
+
+/** Platform services for tests: an in-memory database and a temp data folder. */
+class FakePlatformServices(
+    override val dirs: AppDirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-test-${System.nanoTime()}")),
+    private val player: VideoPlayer? = null,
+) : PlatformServices {
+    override val deviceName = "Test"
+    override val httpEngine: HttpClientEngineFactory<*> = platformEngine
+    override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> = Room.inMemoryDatabaseBuilder<AppDatabase>()
+    override fun createVideoPlayer(): VideoPlayer? = player
+
+    @Composable
+    override fun VideoSurface(player: VideoPlayer, modifier: Modifier) = Unit
+}

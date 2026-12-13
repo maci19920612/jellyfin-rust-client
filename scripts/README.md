@@ -18,3 +18,6 @@ fills `<scratch>/media` with:
 | `Shows/Test Show/Season 01/S01E01, S01E02`, `Season 02/S02E01` | 20 s 360p episodes, for series and season downloads |
 
 Online metadata providers are off in both libraries, so titles stay as named above.
+
+To start the app signed in (automation cannot type passwords), close it and run
+`scripts/dev-session.sh <app-data-dir>`, then `./gradlew :desktopApp:run -Pjfr.dataDir=<app-data-dir>`.

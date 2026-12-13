@@ -40,3 +40,8 @@ compose.desktop {
         }
     }
 }
+
+// Development runs can use a scratch data folder: ./gradlew :desktopApp:run -Pjfr.dataDir=/tmp/x
+tasks.withType<JavaExec>().configureEach {
+    providers.gradleProperty("jfr.dataDir").orNull?.let { systemProperty("jfr.dataDir", it) }
+}

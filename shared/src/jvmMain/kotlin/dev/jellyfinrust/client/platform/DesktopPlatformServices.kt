@@ -15,7 +15,11 @@ import kotlinx.io.files.SystemFileSystem
 
 class DesktopPlatformServices(
     override val dirs: AppDirs = AppDirs(
-        Path(desktopDataRoot(System.getProperty("os.name"), System.getenv(), System.getProperty("user.home"))),
+        // jfr.dataDir lets development runs use a scratch folder (./gradlew :desktopApp:run -Pjfr.dataDir=...).
+        Path(
+            System.getProperty("jfr.dataDir")
+                ?: desktopDataRoot(System.getProperty("os.name"), System.getenv(), System.getProperty("user.home")),
+        ),
     ),
 ) : PlatformServices {
     override val deviceName: String = System.getenv("COMPUTERNAME")

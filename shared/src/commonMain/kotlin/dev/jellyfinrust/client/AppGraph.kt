@@ -54,7 +54,11 @@ class AppGraph private constructor(
 
     companion object {
         @OptIn(ExperimentalUuidApi::class)
-        suspend fun create(platform: PlatformServices, scope: CoroutineScope): AppGraph {
+        suspend fun create(
+            platform: PlatformServices,
+            scope: CoroutineScope,
+            http: HttpClient = createHttpClient(platform.httpEngine),
+        ): AppGraph {
             val database = platform.databaseBuilder()
                 .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
@@ -63,7 +67,7 @@ class AppGraph private constructor(
             val deviceId = keyValues.get(DEVICE_ID_KEY)
                 ?: Uuid.random().toString().also { keyValues.put(KeyValueEntity(DEVICE_ID_KEY, it)) }
             val clientInfo = ClientInfo(deviceName = platform.deviceName, deviceId = deviceId)
-            return AppGraph(platform, scope, database, clientInfo, createHttpClient(platform.httpEngine))
+            return AppGraph(platform, scope, database, clientInfo, http)
         }
 
         private const val DEVICE_ID_KEY = "device_id"

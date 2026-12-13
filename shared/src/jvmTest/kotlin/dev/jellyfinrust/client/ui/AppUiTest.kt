@@ -1,15 +1,46 @@
 package dev.jellyfinrust.client.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.testing.FakePlatformServices
+import dev.jellyfinrust.client.testing.MockServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
 class AppUiTest {
+    private val server = MockServer().apply { publicInfo(); auth() }
+    private val graph = runBlocking {
+        AppGraph.create(FakePlatformServices(), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+    }
+
     @Test
-    fun showsAppName() = runComposeUiTest {
-        setContent { App() }
-        onNodeWithText("Jellyfin Rust").assertExists()
+    fun noSessionShowsLogin() = runComposeUiTest {
+        setContent { App(graph) }
+        onNodeWithTag("login.submit").assertExists()
+    }
+
+    @Test
+    fun sessionShowsHomeWithSidebar() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("sidebar").assertExists()
+    }
+
+    @Test
+    fun sessionClearedReturnsToLogin() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runBlocking { graph.sessionRepository.onUnauthorized() }
+        waitUntil { onAllNodes(hasTestTag("login.submit")).fetchSemanticsNodes().isNotEmpty() }
     }
 }
