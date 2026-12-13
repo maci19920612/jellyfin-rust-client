@@ -103,6 +103,7 @@ class AppGraph private constructor(
             session = sessions.session,
             clientInfo = clientInfo,
             clock = { Clock.System.now().toEpochMilliseconds() },
+            onUnauthorized = { token -> sessions.onUnauthorized(token) },
         )
     }
 

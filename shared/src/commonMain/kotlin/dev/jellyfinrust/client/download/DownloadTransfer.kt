@@ -25,6 +25,8 @@ sealed class TransferException(message: String, cause: Throwable? = null) : Exce
     class SizeMismatch(val expected: Long, val actual: Long) : TransferException("Expected $expected bytes, got $actual")
     class Http(val status: Int) : TransferException("The server answered $status")
     class NotFound : TransferException("Not found on the server")
+    /** The server rejected the session's token. */
+    class Unauthorized : TransferException("The server rejected the session")
     class UnknownSize : TransferException("The server didn't say how big the file is")
     class DiskWrite(cause: Throwable) : TransferException("Couldn't write the file", cause)
     /** The connection failed or dropped; the part file keeps what arrived, so a retry resumes. */
@@ -83,6 +85,7 @@ class DownloadTransfer(
             HttpStatusCode.OK -> false
             HttpStatusCode.PartialContent -> true
             HttpStatusCode.NotFound -> throw TransferException.NotFound()
+            HttpStatusCode.Unauthorized -> throw TransferException.Unauthorized()
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
                 val total = expectedBytes ?: range?.total
                 if (existing > 0 && existing == total) return existing

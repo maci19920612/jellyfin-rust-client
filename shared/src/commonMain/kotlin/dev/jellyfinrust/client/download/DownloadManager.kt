@@ -98,6 +98,8 @@ class DownloadManager(
     private val session: StateFlow<Session?>,
     private val clientInfo: ClientInfo,
     private val clock: () -> Long,
+    /** The stream rejected this token (API calls report theirs through JellyfinApi): sign out. */
+    private val onUnauthorized: suspend (token: String) -> Unit = {},
     private val retryDelaysMs: List<Long> = listOf(2_000, 10_000, 30_000),
     private val progressIntervalMs: Long = 500,
     private val ioContext: CoroutineContext = Dispatchers.IO,
@@ -508,12 +510,14 @@ class DownloadManager(
                 return
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: ApiException.Unauthorized) {
-                // The session is being signed out; wait for that so the queue doesn't spin on 401s.
-                finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
-                session.first { it != s }
-                return
             } catch (e: Exception) {
+                if (e is ApiException.Unauthorized || e is TransferException.Unauthorized) {
+                    // Keep the row for after the next sign-in, sign out, and wait for that so the queue doesn't spin on 401s.
+                    finish(o, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
+                    if (e is TransferException.Unauthorized) onUnauthorized(s.token)
+                    session.first { it != s }
+                    return
+                }
                 if (progressed) attempt = 0 // a flaky connection that still moves forward keeps going
                 if (isRetryable(e) && attempt < retryDelaysMs.size) {
                     delay(retryDelaysMs[attempt++])

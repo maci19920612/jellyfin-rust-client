@@ -121,6 +121,7 @@ class DownloadManagerTest {
         val http = createHttpClient(server.engine)
         val api = JellyfinApi(http, clientInfo) { session.value?.credentials() }
         val ranges = mutableMapOf<String, RangeServer>()
+        val rejected = mutableListOf<String>()
         val manager = DownloadManager(
             scope = test.backgroundScope,
             dao = dao,
@@ -134,6 +135,8 @@ class DownloadManagerTest {
             session = session,
             clientInfo = clientInfo,
             clock = { test.testScheduler.currentTime },
+            // Like SessionRepository: a rejected token signs out.
+            onUnauthorized = { token -> rejected += token; session.value = null },
             ioContext = dispatcher,
         )
 
@@ -455,6 +458,23 @@ class DownloadManagerTest {
         assertContentEquals(episodeBytes.getValue("e1"), read(dirs.mediaFile(owner, "e1", "mp4")))
         assertTrue(exists(dirs.imageFile(owner, "e1")))
         assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet())
+    }
+
+    @Test
+    fun streamRejectingTheTokenSignsOutAndKeepsTheQueue() = runTest {
+        val h = Harness(this, start = false)
+        h.serveMovie().status = HttpStatusCode.Unauthorized
+        val second = h.serve(movie("m2"), movieBytes)
+        h.manager.requestItem("m1")
+        h.manager.requestItem("m2")
+
+        h.manager.start()
+        runCurrent()
+
+        assertEquals(listOf("tok"), h.rejected)
+        assertEquals(DownloadState.Queued, h.row("m1")!!.state)
+        assertEquals(DownloadState.Queued, h.row("m2")!!.state)
+        assertEquals(0, second.requestCount)
     }
 
     @Test

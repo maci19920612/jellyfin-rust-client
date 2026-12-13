@@ -154,6 +154,12 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun rejectedToken() = runTest {
+        server.status = HttpStatusCode.Unauthorized
+        assertFailsWith<TransferException.Unauthorized> { run() }
+    }
+
+    @Test
     fun serverError() = runTest {
         server.status = HttpStatusCode.InternalServerError
         assertEquals(500, assertFailsWith<TransferException.Http> { run() }.status)
