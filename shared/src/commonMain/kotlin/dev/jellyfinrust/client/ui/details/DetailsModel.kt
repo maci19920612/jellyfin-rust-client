@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.details
 
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.data.appendPage
@@ -148,8 +149,8 @@ class SeriesDetailsModel(
         nextEpisodeStart = 0
         episodesJob = scope.launch {
             try {
-                val page = source.episodePage(seriesId, seasonId, 0, EPISODE_PAGE_SIZE)
-                val paged = appendPage(emptyList(), page, 0, EPISODE_PAGE_SIZE)
+                val page = source.episodePage(seriesId, seasonId, 0, LibraryRepository.EPISODE_PAGE_SIZE)
+                val paged = appendPage(emptyList(), page, 0, LibraryRepository.EPISODE_PAGE_SIZE)
                 nextEpisodeStart = paged.nextStart
                 updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached, moreEpisodesError = null) }
             } catch (e: CancellationException) {
@@ -170,8 +171,8 @@ class SeriesDetailsModel(
         updateData { it.copy(moreEpisodesError = null) }
         episodesJob = scope.launch {
             try {
-                val paged = fetchUntilNew(shown, start, EPISODE_PAGE_SIZE) { from ->
-                    source.episodePage(seriesId, seasonId, from, EPISODE_PAGE_SIZE)
+                val paged = fetchUntilNew(shown, start, LibraryRepository.EPISODE_PAGE_SIZE) { from ->
+                    source.episodePage(seriesId, seasonId, from, LibraryRepository.EPISODE_PAGE_SIZE)
                 }
                 nextEpisodeStart = paged.nextStart
                 updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached) }
@@ -185,9 +186,5 @@ class SeriesDetailsModel(
 
     private fun updateData(change: (SeriesData) -> SeriesData) {
         current.update { state -> if (state is Loadable.Ready) Loadable.Ready(change(state.value)) else state }
-    }
-
-    private companion object {
-        const val EPISODE_PAGE_SIZE = 100
     }
 }

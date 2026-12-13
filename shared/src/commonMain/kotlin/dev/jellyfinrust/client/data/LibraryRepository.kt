@@ -161,6 +161,8 @@ class LibraryRepository(
 
     companion object {
         const val PAGE_SIZE = 50
+        /** A series screen's page of episodes. */
+        const val EPISODE_PAGE_SIZE = 100
         private val BROWSABLE = setOf("movies", "tvshows")
         private val ITEM_LIST = ListSerializer(BaseItemDto.serializer())
     }

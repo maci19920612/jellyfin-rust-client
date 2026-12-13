@@ -11,6 +11,7 @@ import dev.jellyfinrust.client.data.SidebarLibraries
 import dev.jellyfinrust.client.data.isUnderServer
 import dev.jellyfinrust.client.data.LibraryCache
 import dev.jellyfinrust.client.data.LibraryRepository
+import dev.jellyfinrust.client.data.LibrarySync
 import dev.jellyfinrust.client.data.SessionRepository
 import dev.jellyfinrust.client.data.changesFrom
 import dev.jellyfinrust.client.data.credentials
@@ -34,7 +35,9 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.io.files.SystemFileSystem
@@ -175,6 +178,14 @@ class AppGraph private constructor(
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
         sidebarLibraries.start(scope)
+        // The whole library, saved in the background while the server is reachable, for offline browsing.
+        LibrarySync({ libraryRepository.libraries() }, libraryRepository, libraryRepository).start(
+            scope,
+            owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null),
+            connection = connectivity.state,
+            lastRuns = database.keyValueDao(),
+            clock = { Clock.System.now().toEpochMilliseconds() },
+        )
     }
 
     companion object {

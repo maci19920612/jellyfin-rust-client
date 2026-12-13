@@ -1,0 +1,117 @@
+package dev.jellyfinrust.client.data
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.data.db.KeyValueDao
+import dev.jellyfinrust.client.data.db.KeyValueEntity
+import dev.jellyfinrust.client.testing.library
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.series
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LibrarySyncTest {
+    /** A server with 120 movies, and two shows: one with two seasons, one with its episodes straight in the series. */
+    private inner class FakeServer : PageSource, SeriesSource {
+        val calls = mutableListOf<String>()
+        var down = false
+        val movies = (1..120).map { movie("m$it") }
+        val shows = listOf(series("s1"), series("s2"))
+
+        override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult {
+            if (down) throw ApiException.Network(RuntimeException("down"))
+            calls += "page:$libraryId:$startIndex:$limit"
+            val all = if (collectionType == "tvshows") shows else movies
+            return ItemsResult(all.drop(startIndex).take(limit), all.size)
+        }
+
+        override suspend fun item(id: String): BaseItemDto = error("not needed: lists hold the items")
+
+        override suspend fun seasons(seriesId: String): List<BaseItemDto> {
+            calls += "seasons:$seriesId"
+            return if (seriesId == "s1") listOf(BaseItemDto("a", "Season 1", "Season"), BaseItemDto("b", "Season 2", "Season")) else emptyList()
+        }
+
+        override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
+            calls += "episodes:$seriesId:$seasonId:$startIndex:$limit"
+            return ItemsResult(listOf(episode("$seriesId-$seasonId-e1", seriesId)), 1)
+        }
+    }
+
+    private class MemoryKeyValues : KeyValueDao {
+        val values = mutableMapOf<String, String>()
+        override suspend fun get(key: String): String? = values[key]
+        override suspend fun put(entry: KeyValueEntity) {
+            values[entry.key] = entry.value
+        }
+    }
+
+    private val server = FakeServer()
+    private val libraries = listOf(library("l1", "Movies", "movies"), library("l2", "Shows", "tvshows"))
+    private fun sync() = LibrarySync(libraries = { libraries }, pages = server, series = server)
+
+    @Test
+    fun savesEveryPageOfEveryLibraryAsTheLibraryScreenAsksForThem() = runTest {
+        sync().saveAll()
+        val size = LibraryRepository.PAGE_SIZE
+        assertEquals(listOf("page:l1:0:$size", "page:l1:50:$size", "page:l1:100:$size"), server.calls.filter { it.startsWith("page:l1") })
+        assertEquals(listOf("page:l2:0:$size"), server.calls.filter { it.startsWith("page:l2") })
+    }
+
+    @Test
+    fun savesEverySeasonAndItsEpisodesAsTheSeriesScreenAsksForThem() = runTest {
+        sync().saveAll()
+        val size = LibraryRepository.EPISODE_PAGE_SIZE
+        assertEquals(
+            listOf("seasons:s1", "episodes:s1:a:0:$size", "episodes:s1:b:0:$size", "seasons:s2", "episodes:s2:null:0:$size"),
+            server.calls.filter { it.startsWith("seasons") || it.startsWith("episodes") },
+        )
+    }
+
+    @Test
+    fun runsWhenOnlineAndNotAgainUntilItIsDue() = runTest {
+        val lastRuns = MemoryKeyValues()
+        val state = MutableStateFlow(ConnectionState.Unknown)
+        val owner = MutableStateFlow<Pair<String, String>?>("srv" to "u1")
+        var now = 0L
+        sync().start(backgroundScope, owner, state, lastRuns, clock = { now })
+        runCurrent()
+        assertEquals(0, server.calls.size, "nothing while the server isn't known to be reachable")
+
+        state.value = ConnectionState.Online
+        runCurrent()
+        val once = server.calls.size
+        assertEquals(true, once > 0)
+
+        state.value = ConnectionState.Offline; runCurrent()
+        state.value = ConnectionState.Online; runCurrent()
+        assertEquals(once, server.calls.size, "back online soon after: not due yet")
+
+        now += LibrarySync.INTERVAL_MS
+        state.value = ConnectionState.Offline; runCurrent()
+        state.value = ConnectionState.Online; runCurrent()
+        assertEquals(2 * once, server.calls.size)
+    }
+
+    @Test
+    fun aFailedRunIsTriedAgainOnTheNextComeBack() = runTest {
+        val lastRuns = MemoryKeyValues()
+        val state = MutableStateFlow(ConnectionState.Online)
+        server.down = true
+        sync().start(backgroundScope, MutableStateFlow("srv" to "u1"), state, lastRuns, clock = { 0L })
+        runCurrent()
+        server.down = false
+        state.value = ConnectionState.Offline; runCurrent()
+        state.value = ConnectionState.Online; runCurrent()
+        assertEquals(true, server.calls.any { it.startsWith("page:l2") })
+        advanceTimeBy(1)
+    }
+}
