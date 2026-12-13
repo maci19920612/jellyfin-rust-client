@@ -330,6 +330,7 @@ class DownloadManager(
     /** Deletes every episode of a series and its offline series and season rows. */
     override suspend fun deleteSeries(seriesId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
+        if (seriesId.isBlank()) return@withContext
         for (row in dao.forSeries(o.serverId, o.userId, seriesId)) delete(row.itemId)
         for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
     }

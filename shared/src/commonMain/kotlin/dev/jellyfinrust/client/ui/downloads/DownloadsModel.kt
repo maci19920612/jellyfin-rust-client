@@ -39,14 +39,16 @@ data class DownloadsState(
 
 /**
  * Splits rows into in-progress, movies and shows. A show lists only its finished episodes, grouped
- * by season in episode order; shows and movies are sorted by title.
+ * by season in episode order; shows and movies are sorted by title. An episode the server gave no
+ * series is listed with the movies, so it can still be played and deleted on its own.
  */
 fun groupDownloads(rows: List<DownloadEntity>, containers: List<OfflineContainerEntity>): DownloadsState {
     val active = rows.filter { it.state != DownloadState.Done }.sortedWith(compareBy({ it.createdAt }, { it.sortKey }))
     val done = rows.filter { it.state == DownloadState.Done }
-    val movies = done.filter { it.kind != "Episode" }.sortedBy { it.title.lowercase() }
+    val (inShows, standalone) = done.partition { it.kind == "Episode" && it.seriesId != null }
+    val movies = standalone.sortedBy { it.title.lowercase() }
     val byId = containers.associateBy { it.itemId }
-    val series = done.filter { it.kind == "Episode" }.groupBy { it.seriesId.orEmpty() }.map { (seriesId, episodes) ->
+    val series = inShows.groupBy { it.seriesId!! }.map { (seriesId, episodes) ->
         val seasons = episodes.groupBy { it.seasonId }
             .map { (seasonId, list) -> SeasonGroup(seasonId?.let(byId::get), list.sortedBy { it.sortKey }) }
             .sortedBy { it.episodes.first().sortKey }

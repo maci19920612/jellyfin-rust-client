@@ -90,6 +90,16 @@ class DownloadsModelTest {
     }
 
     @Test
+    fun episodeWithoutASeriesStandsAlone() {
+        val orphan = episodeRow("e9", "s9", 1, 3).copy(seriesId = null, seasonId = null, title = "Lost Episode")
+
+        val state = groupDownloads(listOf(orphan), show)
+
+        assertTrue(state.series.isEmpty(), "no show with an empty id, which can't be deleted")
+        assertEquals(listOf("e9"), state.movies.map { it.itemId })
+    }
+
+    @Test
     fun emptyWhenNothingIsDownloaded() {
         assertTrue(groupDownloads(emptyList(), show).isEmpty)
     }
