@@ -23,6 +23,11 @@ fun interface PageSource {
     suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult
 }
 
+/** Some items again, as a library page has them, to refresh them in place. */
+fun interface ItemsByIdSource {
+    suspend fun itemsByIds(ids: List<String>): List<BaseItemDto>
+}
+
 /** One item with its details. */
 fun interface ItemSource {
     suspend fun item(id: String): BaseItemDto
@@ -42,7 +47,7 @@ interface SeriesSource : ItemSource {
 class LibraryRepository(
     private val api: JellyfinApi,
     private val connectivity: Connectivity,
-) : HomeSource, PageSource, SeriesSource {
+) : HomeSource, PageSource, ItemsByIdSource, SeriesSource {
     /** The libraries this client can browse: movies and shows. */
     suspend fun libraries(): List<BaseItemDto> = connectivity.guard {
         api.userViews().filter { it.collectionType in BROWSABLE }.distinctBy { it.id }
@@ -81,6 +86,9 @@ class LibraryRepository(
             val type = if (collectionType == "tvshows") "Series" else "Movie"
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
         }
+
+    override suspend fun itemsByIds(ids: List<String>): List<BaseItemDto> =
+        connectivity.guard { api.itemsByIds(ids, Fields.GRID).items }
 
     override suspend fun item(id: String): BaseItemDto = connectivity.guard { api.item(id) }
 

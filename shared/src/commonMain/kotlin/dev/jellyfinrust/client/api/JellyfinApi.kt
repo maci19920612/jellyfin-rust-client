@@ -153,6 +153,20 @@ class JellyfinApi(
         }
     }
 
+    /** Just these items (in any order), with [fields], as a library page has them. */
+    suspend fun itemsByIds(ids: List<String>, fields: List<String>): ItemsResult {
+        val c = creds()
+        return call(serializer(), c) {
+            http.get("${c.baseUrl}/Users/${c.userId.path()}/Items") {
+                auth(c.token)
+                parameter("Ids", ids.joinToString(","))
+                parameter("Fields", fields.joinToString(","))
+                parameter("ImageTypeLimit", 1)
+                parameter("EnableImageTypes", "Primary,Backdrop")
+            }
+        }
+    }
+
     suspend fun item(itemId: String): BaseItemDto {
         val c = creds()
         return call(serializer(), c) {

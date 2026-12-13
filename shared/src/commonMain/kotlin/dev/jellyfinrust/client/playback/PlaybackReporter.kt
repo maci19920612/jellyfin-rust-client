@@ -35,6 +35,8 @@ class PlaybackReporter(
     private val session: () -> Session?,
     private val clock: () -> Long,
     private val queue: ReportQueue,
+    /** Where a playback notes what it changes, so screens refresh just those items. */
+    private val changes: WatchStateChanges,
 ) : PlaybackReporting {
     private class Playback(
         val itemId: String,
@@ -58,6 +60,7 @@ class PlaybackReporter(
             (item.runTimeTicks ?: 0) / TICKS_PER_MS, s.credentials(),
         )
         current = playback
+        changes.record(listOfNotNull(item.id, item.seriesId)) // a series poster shows its unplayed count
         // The resume point, not 0: if nothing follows (the app dies), a server's idle-session
         // cleanup may store this position.
         queue.enqueue(playback) { send { api.reportStart(playback.report(startPositionMs, paused = false), playback.credentials) } }

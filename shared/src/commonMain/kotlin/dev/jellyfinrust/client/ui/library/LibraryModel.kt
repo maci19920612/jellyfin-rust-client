@@ -2,9 +2,11 @@ package dev.jellyfinrust.client.ui.library
 
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.data.ItemsByIdSource
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.PageSource
 import dev.jellyfinrust.client.data.fetchUntilNew
+import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,9 @@ class LibraryModel(
     context: CoroutineContext = Dispatchers.Main,
     /** Runs before the refresh when the screen is shown again (see [onShown]). */
     private val beforeRefresh: suspend () -> Unit = {},
+    /** What playback changed; [onShown] refreshes those items through [byIds]. */
+    private val changes: WatchStateChanges = WatchStateChanges(),
+    private val byIds: ItemsByIdSource = ItemsByIdSource { emptyList() },
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = current.asStateFlow()
@@ -49,35 +54,31 @@ class LibraryModel(
         if (lastVisibleIndex >= s.items.size - PREFETCH_DISTANCE) loadNext()
     }
 
-    private var shown = false
+    /** Changes up to here are on screen. */
+    private var seen = changes.mark()
     private var refreshing: Job? = null
 
     /**
-     * Called each time the screen is shown. After the first time (coming back from an item, maybe
-     * from playing it), re-fetches the pages loaded so far after [beforeRefresh] and updates those
-     * items in place, so posters show the new progress while the items, their order, the paging
-     * and the scroll position stay. A failed refresh leaves the grid as it was.
+     * Called each time the screen is shown. Items in the grid whose watch state playback changed
+     * since (see [WatchStateChanges]) are fetched again in one request, after [beforeRefresh], and
+     * swapped in by id: the items, their order, the paging and the scroll position stay. Nothing
+     * played, no request. A failed refresh leaves the grid as it was, and the next visit tries again.
      */
     fun onShown() {
-        if (!shown) {
-            shown = true
+        val upTo = changes.mark()
+        val inGrid = current.value.items.mapTo(HashSet()) { it.id }
+        val ids = changes.changedSince(seen).filter { it in inGrid }
+        if (ids.isEmpty()) {
+            seen = upTo // pages loaded from now on come fresh anyway
             return
         }
-        val loadedUpTo = nextStart
-        if (loadedUpTo == 0) return
         refreshing?.cancel()
         refreshing = scope.launch {
             try {
                 beforeRefresh()
-                val fresh = HashMap<String, BaseItemDto>()
-                var from = 0
-                while (from < loadedUpTo) {
-                    val page = source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE).items
-                    if (page.isEmpty()) break
-                    page.forEach { fresh[it.id] = it }
-                    from += LibraryRepository.PAGE_SIZE
-                }
+                val fresh = ids.chunked(LibraryRepository.PAGE_SIZE).flatMap { byIds.itemsByIds(it) }.associateBy { it.id }
                 current.update { s -> s.copy(items = s.items.map { fresh[it.id] ?: it }) }
+                seen = upTo
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

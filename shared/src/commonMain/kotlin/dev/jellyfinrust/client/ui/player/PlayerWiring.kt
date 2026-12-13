@@ -17,6 +17,7 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
             graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,
             clock = { Clock.System.now().toEpochMilliseconds() },
             queue = graph.playbackReports, // pending work, so quitting right after closing the player still sends the stop report
+            changes = graph.watchStateChanges,
         ),
         window = graph.platform.windowController,
         cleanup = graph.pendingScope, // libmpv is shut down properly even when the app quits during playback

@@ -63,6 +63,17 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun itemsByIdsAsksForJustThoseWithTheGridFields() = runTest {
+        val api = api { respond("""{"Items":[{"Id":"m1","Name":"A"}],"TotalRecordCount":1}""", HttpStatusCode.OK, json) }
+        assertEquals(listOf("m1"), api.itemsByIds(listOf("m1", "s1"), Fields.GRID).items.map { it.id })
+        val url = requests.single().url
+        assertEquals("/Users/u1/Items", url.encodedPath)
+        assertEquals("m1,s1", url.parameters["Ids"])
+        assertEquals("ProductionYear", url.parameters["Fields"])
+        assertEquals(null, url.parameters["ParentId"])
+    }
+
+    @Test
     fun itemsSendsPagingAndFields() = runTest {
         val api = api { respond("""{"Items":[],"TotalRecordCount":0}""", HttpStatusCode.OK, json) }
         api.items(parentId = "lib1", includeItemTypes = listOf("Movie"), startIndex = 50, limit = 50, fields = Fields.GRID)

@@ -10,6 +10,7 @@ import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.inMemoryDb
+import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.testSession
 import io.ktor.client.engine.mock.respond
@@ -49,6 +50,8 @@ class PlaybackReporterTest {
     private var credentialsFail = false
 
     /** [online] is what the server probe finds: true, false, or null for nothing to check (signed out). */
+    private val changes = WatchStateChanges()
+
     private fun TestScope.reporter(online: Boolean? = true, queue: ReportQueue = ReportQueue(backgroundScope)): PlaybackReporter {
         val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) {
             check(!credentialsFail) { "unexpected failure" }
@@ -58,7 +61,7 @@ class PlaybackReporterTest {
         connectivity = Connectivity(backgroundScope, probe = { probeResult })
         connectivity.start()
         runCurrent()
-        return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, queue)
+        return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, queue, changes)
     }
 
     private lateinit var connectivity: Connectivity
@@ -74,6 +77,18 @@ class PlaybackReporterTest {
     }
 
     private suspend fun stored() = positions.get(testSession.serverId, testSession.userId, "m1")
+
+    @Test
+    fun playingRecordsWhatsWatchStateChanges() = runTest {
+        val r = reporter()
+        val mark = changes.mark()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
+        assertEquals(setOf("m1"), changes.changedSince(mark))
+        val next = changes.mark()
+        // An episode changes its series too: a TV library shows series posters with unplayed counts.
+        r.begin(episode("e1", seriesId = "s1"), "ms2", storeLocally = false, startPositionMs = 0)
+        assertEquals(setOf("e1", "s1"), changes.changedSince(next))
+    }
 
     @Test
     fun theStartReportCarriesWherePlaybackStarts() = runTest {

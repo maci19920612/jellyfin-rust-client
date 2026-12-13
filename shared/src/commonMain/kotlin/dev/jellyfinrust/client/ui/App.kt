@@ -123,9 +123,14 @@ fun App(graph: AppGraph) {
                             Route.Downloads -> Placeholder("Downloads", "screen.downloads")
                             is Route.Library -> LibraryScreen(
                                 route.name,
-                                // Coming back from an item, maybe from playing it, the refresh waits for its stop report.
+                                // Coming back after playback, the played items are refreshed once its stop report is in.
                                 navigator.model(entry) {
-                                    LibraryModel(graph.libraryRepository, route.id, route.collectionType, beforeRefresh = graph::awaitPlaybackReports)
+                                    LibraryModel(
+                                        graph.libraryRepository, route.id, route.collectionType,
+                                        beforeRefresh = graph::awaitPlaybackReports,
+                                        changes = graph.watchStateChanges,
+                                        byIds = graph.libraryRepository,
+                                    )
                                 },
                                 posterFor,
                                 open,

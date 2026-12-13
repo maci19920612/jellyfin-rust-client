@@ -106,7 +106,7 @@ class AppUiTest {
     }
 
     @Test
-    fun libraryPostersShowTheNewProgressWhenComingBack() = runComposeUiTest {
+    fun libraryPostersShowTheNewProgressAfterPlayback() = runComposeUiTest {
         fun library(positionTicks: Long) = server.json(
             "/Users/u1/Items",
             """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie","RunTimeTicks":600000000,""" +
@@ -114,6 +114,12 @@ class AppUiTest {
         )
         library(60_000_000) // 10 %
         server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { App(graph) }
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
@@ -121,12 +127,24 @@ class AppUiTest {
         waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("poster.progress", useUnmergedTree = true).assert(hasProgress(0.1f))
         onNodeWithTag("poster.Test Movie").performClick()
-        waitUntil { onAllNodes(hasText("A test.")).fetchSemanticsNodes().isNotEmpty() }
-        library(360_000_000) // watched on to 60 % meanwhile
+        waitUntil { onAllNodes(hasTestTag("details.play")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.back").performClick() // looked at, not played: nothing to refresh
+        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { assertEquals(1, server.requests.count { it.url.encodedPath == "/Users/u1/Items" }) }
+
+        onNodeWithTag("poster.Test Movie").performClick()
+        waitUntil { onAllNodes(hasTestTag("details.play")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("details.play").performClick()
+        waitUntil { player.opened != null }
+        library(360_000_000) // watched on to 60 %
+        onNodeWithTag("player.close").performClick()
+        waitUntil { onAllNodes(hasTestTag("details.play")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("nav.back").performClick()
         waitUntil {
             onAllNodes(hasTestTag("poster.progress") and hasProgress(0.6f), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
+        val refresh = server.requests.filter { it.url.encodedPath == "/Users/u1/Items" }.drop(1).single()
+        assertEquals("m1", refresh.url.parameters["Ids"]) // just the played movie
     }
 
     private fun hasProgress(fraction: Float) = SemanticsMatcher("progress $fraction") { node ->

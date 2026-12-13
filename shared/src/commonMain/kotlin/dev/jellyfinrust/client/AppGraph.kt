@@ -17,6 +17,7 @@ import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.ReportQueue
+import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.ui.images.imageHttpClient
 import dev.jellyfinrust.client.ui.navigation.Navigator
 import dev.jellyfinrust.client.ui.navigation.Route
@@ -102,6 +103,9 @@ class AppGraph private constructor(
 
     /** Every player's reports, in order, as pending work. */
     val playbackReports = ReportQueue(pendingScope)
+
+    /** What playback changed, so screens coming back refresh just those items. */
+    val watchStateChanges = WatchStateChanges()
 
     /**
      * Signs out at once and tells the server in the background, after the playback reports made
