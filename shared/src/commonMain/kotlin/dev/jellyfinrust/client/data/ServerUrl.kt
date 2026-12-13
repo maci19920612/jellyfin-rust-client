@@ -102,7 +102,10 @@ fun isUnderServer(url: String, serverUrl: String): Boolean {
     if (!sameOrigin(url, serverUrl)) return false
     return try {
         val base = io.ktor.http.Url(serverUrl).encodedPath.trimEnd('/')
-        io.ktor.http.Url(url).encodedPath.startsWith("$base/")
+        val path = io.ktor.http.Url(url).encodedPath
+        // "/jellyfin/../other-app" starts with the base but leaves it once a proxy resolves the dots.
+        if (path.replace("%2e", ".", ignoreCase = true).split('/').any { it == ".." }) return false
+        path.startsWith("$base/")
     } catch (e: Exception) {
         false
     }
