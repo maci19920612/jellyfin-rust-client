@@ -54,7 +54,8 @@ class DownloadTransfer(
      * Downloads [url] into [part] and returns the file's total size. [onTotal] gets that size once the
      * server has answered, before any byte is written, or at the end for a body without a length (keep
      * it: a resume must be checked against it, not against item metadata that can be stale). [onProgress] gets the bytes on disk after every
-     * buffer. Throws [TransferException] on every failure.
+     * buffer. Throws [TransferException] on every failure of its own; what the callbacks throw reaches
+     * the caller as it is (a session that changed is not a network error to retry).
      */
     suspend fun run(
         url: String,
@@ -102,6 +103,8 @@ class DownloadTransfer(
             throw e
         } catch (e: StartOver) {
             throw e
+        } catch (e: FromCaller) {
+            throw e.error
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // really cancelled (pause, sign-out): pass it on
             throw TransferException.Network(e) // the engine gave up on the call
@@ -131,7 +134,7 @@ class DownloadTransfer(
             }
             HttpStatusCode.RequestedRangeNotSatisfiable -> {
                 val total = range?.total ?: expectedBytes // the server's own size first: metadata can be stale
-                if (existing > 0 && existing == total) return existing.also { onTotal(it) }
+                if (existing > 0 && existing == total) return existing.also { caller { onTotal(it) } }
                 throw StartOver()
             }
             else -> throw TransferException.Http(response.status.value)
@@ -146,13 +149,13 @@ class DownloadTransfer(
         // A whole body without a length (chunked) is read to its end: a clean end means the server sent it all,
         // and stale metadata must not cut it short. Only a resumed part needs a size to check against.
         val total = serverTotal ?: if (append) expectedBytes ?: throw TransferException.UnknownSize() else null
-        if (total != null) onTotal(total)
+        if (total != null) caller { onTotal(total) }
 
         val written = writeBody(response, part, append, start, total, onProgress)
         val onDisk = fs.metadataOrNull(part)?.size ?: written
         if (total == null) {
             if (onDisk != written) throw TransferException.SizeMismatch(written, onDisk)
-            onTotal(written)
+            caller { onTotal(written) }
             return written
         }
         // Ended early without an error (a restarting server, a proxy): what arrived is good, so resume later.
@@ -190,7 +193,7 @@ class DownloadTransfer(
                     throw TransferException.DiskWrite(e)
                 }
                 written += n
-                onProgress(written)
+                caller { onProgress(written) }
             }
         } catch (e: Throwable) {
             failure = e
@@ -204,6 +207,19 @@ class DownloadTransfer(
         }
         return written
     }
+
+    /** Runs a callback of the caller's: what it throws is passed on untouched, not taken for a failed connection. */
+    private suspend fun caller(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw FromCaller(e)
+        }
+    }
+
+    private class FromCaller(val error: Exception) : Exception(error)
 
     /** A part that can't be resumed (a `416` short of complete, a changed file): [run] deletes it and asks for the whole file once. */
     private class StartOver : Exception()

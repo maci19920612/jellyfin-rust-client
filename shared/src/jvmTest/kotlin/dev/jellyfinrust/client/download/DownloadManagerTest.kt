@@ -333,6 +333,26 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aSessionChangeAsTheStreamAnswersPutsTheRowBackWithoutAnyCallAsTheNewUser() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        val bob = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        h.server.on("/Videos/m1/stream") {
+            h.session.value = bob // alice signs out and bob signs in while her stream is answering
+            range.handle(this, it)
+        }
+
+        h.manager.requestItem("m1")
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        val row = h.dao.get("srv1", "u1", "m1")!!
+        assertEquals(DownloadState.Queued, row.state, "back in alice's queue")
+        assertNull(row.error)
+        assertTrue(h.server.requests.none { it.url.encodedPath.startsWith("/Users/u2/") }, "nothing asked as bob")
+    }
+
+    @Test
     fun aSessionChangeDuringASeriesRequestQueuesNothing() = runTest {
         val h = Harness(this)
         h.serveSeries()

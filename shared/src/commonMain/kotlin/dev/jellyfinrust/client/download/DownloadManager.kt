@@ -575,6 +575,8 @@ class DownloadManager(
                 return
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SessionChanged) {
+                throw e // finish() put the row back in its owner's queue: nothing to retry or record
             } catch (e: Exception) {
                 if (e is ApiException.Unauthorized || e is TransferException.Unauthorized) {
                     // Keep the row for after the next sign-in, sign out, and wait for that so the queue doesn't spin on 401s.

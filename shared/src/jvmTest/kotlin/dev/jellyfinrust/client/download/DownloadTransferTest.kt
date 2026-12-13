@@ -246,6 +246,14 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun anErrorFromTheCallersCallbacksReachesItAsItIs() = runTest {
+        class Stop : Exception() // like the manager's "the session changed": not a network error to retry
+
+        assertFailsWith<Stop> { DownloadTransfer(http).run(URL, headers, part, source.size.toLong(), onTotal = { throw Stop() }) {} }
+        assertFailsWith<Stop> { DownloadTransfer(http).run(URL, headers, part, source.size.toLong()) { throw Stop() } }
+    }
+
+    @Test
     fun notFound() = runTest {
         server.status = HttpStatusCode.NotFound
         assertFailsWith<TransferException.NotFound> { run() }
