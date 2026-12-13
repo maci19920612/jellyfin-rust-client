@@ -76,9 +76,18 @@ class PlaybackReporterTest {
     private suspend fun stored() = positions.get(testSession.serverId, testSession.userId, "m1")
 
     @Test
+    fun theStartReportCarriesWherePlaybackStarts() = runTest {
+        // A server's idle-session cleanup may store the start report's position if nothing follows.
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 751_000)
+        r.flush()
+        assertEquals(7_510_000_000, reports("/Sessions/Playing").single().positionTicks)
+    }
+
+    @Test
     fun reportsStartProgressStop() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.progress(10_000, 600_000, paused = false)
         r.flush() // reports come 10 s apart
         r.progress(20_000, 600_000, paused = true)
@@ -114,10 +123,10 @@ class PlaybackReporterTest {
         }
         val queue = ReportQueue(backgroundScope)
         val first = reporter(queue = queue)
-        first.begin(item, "ms1", storeLocally = false)
+        first.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         first.end(30_000, 600_000, ended = false)
         val second = reporter(queue = queue) // the user pressed Play again at once
-        second.begin(movie("m2"), "ms2", storeLocally = false)
+        second.begin(movie("m2"), "ms2", storeLocally = false, startPositionMs = 0)
         runCurrent()
         stopMayFinish.complete(Unit)
         second.flush()
@@ -133,7 +142,7 @@ class PlaybackReporterTest {
             respond("", HttpStatusCode.NoContent)
         }
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.progress(0, 600_000, paused = false)
         awaitRequest("/Sessions/Playing/Progress") // the first progress report is stuck in flight
         repeat(39) { r.progress((it + 1) * 10_000L, 600_000, paused = false) } // ten minutes of reports
@@ -148,7 +157,7 @@ class PlaybackReporterTest {
     fun aServerThatNeverAnswersCantHoldUpTheStopReport() = runTest {
         server.on("/Sessions/Playing/Progress") { awaitCancellation() }
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.progress(10_000, 600_000, paused = false)
         awaitRequest("/Sessions/Playing/Progress") // in flight, and the server will never answer
         r.end(20_000, 600_000, ended = false)
@@ -160,9 +169,9 @@ class PlaybackReporterTest {
     @Test
     fun eachPlaybackHasItsOwnSessionId() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.end(1_000, 600_000, ended = false)
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.flush()
         val (first, second) = reports("/Sessions/Playing")
         assertNotEquals(first.playSessionId, second.playSessionId)
@@ -174,7 +183,7 @@ class PlaybackReporterTest {
         val r = reporter(online = false)
         assertEquals(ConnectionState.Offline, connectivity.state.value)
         probeResult = true // the server is back; Connectivity hasn't probed again yet
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.end(30_000, 600_000, ended = false)
         r.flush()
         assertEquals(listOf("/Sessions/Playing", "/Sessions/Playing/Stopped"), server.requests.map { it.url.encodedPath })
@@ -187,7 +196,7 @@ class PlaybackReporterTest {
             server.on(path) { throw IOException("unreachable") }
         }
         val r = reporter(online = false)
-        r.begin(item, "ms1", storeLocally = true)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
         now = 5_000
         r.progress(10_000, 600_000, paused = false)
         r.flush()
@@ -207,7 +216,7 @@ class PlaybackReporterTest {
     @Test
     fun reportsStillGoOutWhenConnectivityIsUnknown() = runTest {
         val r = reporter(online = null) // signing out leaves nothing to probe: Unknown, not Offline
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.end(30_000, 600_000, ended = false)
         r.flush()
         assertEquals(listOf("/Sessions/Playing", "/Sessions/Playing/Stopped"), server.requests.map { it.url.encodedPath })
@@ -216,7 +225,7 @@ class PlaybackReporterTest {
     @Test
     fun serverSuccessMarksSynced() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = true)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
         r.progress(10_000, 600_000, paused = false)
         r.flush()
         assertTrue(stored()!!.synced)
@@ -226,7 +235,7 @@ class PlaybackReporterTest {
     fun serverFailureLeavesUnsynced() = runTest {
         server.on("/Sessions/Playing/Progress") { respond("", HttpStatusCode.InternalServerError) }
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = true)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
         r.progress(10_000, 600_000, paused = false)
         r.flush()
         assertFalse(stored()!!.synced)
@@ -244,7 +253,7 @@ class PlaybackReporterTest {
             respond("", HttpStatusCode.NoContent)
         }
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = true)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
         throwing = true
         r.progress(10_000, 600_000, paused = false)
         r.flush()
@@ -259,7 +268,7 @@ class PlaybackReporterTest {
     @Test
     fun reportsGoOutAsTheSessionThePlaybackStartedIn() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         credentialsFail = true // the session was cleared by a sign-out meanwhile
         r.end(30_000, 600_000, ended = false)
         r.flush()
@@ -269,7 +278,7 @@ class PlaybackReporterTest {
     @Test
     fun ninetyPercentIsPlayedAndStartsOverNextTime() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = true)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
         r.progress(539_999, 600_000, paused = false)
         r.flush()
         assertFalse(stored()!!.played)
@@ -285,7 +294,7 @@ class PlaybackReporterTest {
     @Test
     fun endedIsPlayedAndStartsOverNextTime() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = true)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
         r.end(10_000, 0, ended = true)
         r.flush()
         assertTrue(stored()!!.played)
@@ -295,7 +304,7 @@ class PlaybackReporterTest {
     @Test
     fun streamedItemsAreNotStoredLocally() = runTest {
         val r = reporter()
-        r.begin(item, "ms1", storeLocally = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.progress(10_000, 600_000, paused = false)
         r.end(30_000, 600_000, ended = true)
         r.flush()

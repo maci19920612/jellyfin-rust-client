@@ -117,7 +117,7 @@ class PlayerModel(
         current.update { it.copy(title = titleOf(resolved.item)) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
         playing = resolved
-        beginReport()
+        beginReport(resolved.startPositionMs)
         scope.launch {
             while (true) {
                 delay(PROGRESS_INTERVAL_MS)
@@ -127,9 +127,9 @@ class PlayerModel(
         }
     }
 
-    private fun beginReport() {
+    private fun beginReport(startPositionMs: Long) {
         val resolved = playing ?: return
-        reporter.begin(resolved.item, resolved.mediaSourceId, storeLocally = resolved.source is PlaybackSource.Local)
+        reporter.begin(resolved.item, resolved.mediaSourceId, storeLocally = resolved.source is PlaybackSource.Local, startPositionMs)
         reporting = true
     }
 
@@ -163,7 +163,7 @@ class PlayerModel(
         when (state.status) {
             PlayerStatus.Ended -> endReport(state, ended = true)
             PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
-            PlayerStatus.Playing -> if (!reporting) beginReport()
+            PlayerStatus.Playing -> if (!reporting) beginReport(state.positionMs) // played again after the end
             else -> Unit
         }
         if (state.status == PlayerStatus.Playing) {

@@ -253,7 +253,7 @@ class PlayerModelTest {
     fun beginsReportingWhenOpened() = runTest {
         val m = model()
         runCurrent()
-        assertEquals(listOf("begin m1 ms1 local=false"), reporter.events)
+        assertEquals(listOf("begin m1 ms1 local=false at=5000"), reporter.events)
         m.dispose()
     }
 
@@ -265,7 +265,7 @@ class PlayerModelTest {
         advanceTimeBy(10_001)
         play(PlayerStatus.Playing, positionMs = 11_000)
         advanceTimeBy(10_000)
-        assertEquals(listOf("begin m1 ms1 local=false", "progress 1000/60000 paused=false", "progress 11000/60000 paused=false"), reporter.events)
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "progress 1000/60000 paused=false", "progress 11000/60000 paused=false"), reporter.events)
         m.dispose()
     }
 
@@ -276,7 +276,7 @@ class PlayerModelTest {
         play(PlayerStatus.Paused, positionMs = 4_000)
         advanceTimeBy(30_000)
         // One report for the pause itself, then nothing.
-        assertEquals(listOf("begin m1 ms1 local=false", "progress 4000/60000 paused=true"), reporter.events)
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "progress 4000/60000 paused=true"), reporter.events)
         m.dispose()
     }
 
@@ -289,7 +289,7 @@ class PlayerModelTest {
         m.close()
         m.dispose()
         runCurrent()
-        assertEquals(listOf("begin m1 ms1 local=false", "end 30000/60000 ended=false"), reporter.events)
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "end 30000/60000 ended=false"), reporter.events)
         assertTrue("stop" in fake.calls)
     }
 
@@ -302,7 +302,7 @@ class PlayerModelTest {
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
         m.close()
-        assertEquals(listOf("begin m1 ms1 local=false", "end 60000/60000 ended=true"), reporter.events)
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "end 60000/60000 ended=true"), reporter.events)
         m.dispose()
     }
 
@@ -314,7 +314,8 @@ class PlayerModelTest {
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 0)
         runCurrent()
-        assertEquals(listOf("begin m1 ms1 local=false", "end 60000/60000 ended=true", "begin m1 ms1 local=false"), reporter.events)
+        // Played again from where the player is now, not from the first start position.
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "end 60000/60000 ended=true", "begin m1 ms1 local=false at=0"), reporter.events)
         m.dispose()
     }
 
@@ -422,8 +423,8 @@ class PlayerModelTest {
 
 private class FakeReporter : PlaybackReporting {
     val events = mutableListOf<String>()
-    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean) {
-        events += "begin ${item.id} $mediaSourceId local=$storeLocally"
+    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long) {
+        events += "begin ${item.id} $mediaSourceId local=$storeLocally at=$startPositionMs"
     }
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
         events += "progress $positionMs/$durationMs paused=$paused"

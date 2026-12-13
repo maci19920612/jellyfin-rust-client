@@ -16,7 +16,8 @@ import kotlin.uuid.Uuid
 
 /** What the player screen tells about a playback. */
 interface PlaybackReporting {
-    fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean)
+    /** [startPositionMs] is where playback starts: a resume point, or 0. */
+    fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long)
     fun progress(positionMs: Long, durationMs: Long, paused: Boolean)
     fun end(positionMs: Long, durationMs: Long, ended: Boolean)
 }
@@ -50,14 +51,16 @@ class PlaybackReporter(
     private var current: Playback? = null
 
     @OptIn(ExperimentalUuidApi::class)
-    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean) {
+    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long) {
         val s = session() ?: return
         val playback = Playback(
             item.id, mediaSourceId, storeLocally, Uuid.random().toHexString(), s.serverId, s.userId,
             (item.runTimeTicks ?: 0) / TICKS_PER_MS, s.credentials(),
         )
         current = playback
-        queue.enqueue(playback) { send { api.reportStart(playback.report(0, paused = false), playback.credentials) } }
+        // The resume point, not 0: if nothing follows (the app dies), a server's idle-session
+        // cleanup may store this position.
+        queue.enqueue(playback) { send { api.reportStart(playback.report(startPositionMs, paused = false), playback.credentials) } }
     }
 
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
