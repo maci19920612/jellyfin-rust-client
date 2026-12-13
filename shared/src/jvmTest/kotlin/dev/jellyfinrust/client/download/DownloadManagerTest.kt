@@ -342,6 +342,19 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun anItemWithoutAFileIsNotQueued() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.server.json("/Users/u1/Items/e4", ApiJson.encodeToString(BaseItemDto.serializer(), episode("e4", number = 3))) // a missing episode
+
+        val failure = runCatching { h.manager.requestItem("e4") }.exceptionOrNull()
+
+        assertEquals("This item has no file to download", failure?.message)
+        assertNull(h.row("e4"))
+        assertTrue(h.manager.containers().first().isEmpty())
+    }
+
+    @Test
     fun doneItemIsNotQueuedAgain() = runTest {
         val h = Harness(this)
         h.serveMovie()

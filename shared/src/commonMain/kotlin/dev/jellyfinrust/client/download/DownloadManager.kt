@@ -171,6 +171,7 @@ class DownloadManager(
             "Series" -> return@withContext requestSeries(itemId)
             "Season" -> return@withContext requestSeason(item.seriesId ?: throw ApiException.NotFound(), itemId)
         }
+        if (downloadable(listOf(item)).isEmpty()) throw NoMediaSource() // a missing episode: the row could only fail
         val o = s.owner()
         val seriesId = item.seriesId
         val plan = if (item.type == "Episode" && seriesId != null) {
