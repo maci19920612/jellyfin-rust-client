@@ -49,6 +49,18 @@ class LibraryRepositoryTest {
     private fun array(list: List<BaseItemDto>) = ApiJson.encodeToString(ListSerializer(BaseItemDto.serializer()), list)
 
     @Test
+    fun episodeCountCountsOnlyEpisodesThatCanBeDownloaded() = runTest {
+        val (repo) = repo()
+        server.json(
+            "/Shows/s1/Episodes",
+            """{"Items":[{"Id":"e1","LocationType":"FileSystem","MediaSources":[{"Id":"e1"}]},{"Id":"e2","MediaSources":[{"Id":"e2"}]},""" +
+                """{"Id":"e3","LocationType":"Virtual","MediaSources":[{"Id":"e3"}]},{"Id":"e4","LocationType":"FileSystem"}],"TotalRecordCount":4}""",
+        )
+        assertEquals(2, repo.episodeCount("s1"))
+        assertEquals(setOf("e1", "e2"), repo.seasonEpisodeIds("s1", "season-1"))
+    }
+
+    @Test
     fun librariesFiltersCollectionTypes() = runTest {
         val (repo) = repo()
         server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l2", "Music", "music"), library("l3", "Shows", "tvshows"))))

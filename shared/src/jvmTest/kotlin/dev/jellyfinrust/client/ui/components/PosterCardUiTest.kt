@@ -1,6 +1,12 @@
 package dev.jellyfinrust.client.ui.components
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -31,6 +37,24 @@ class PosterCardUiTest {
     fun missingImageShowsInitial() = runComposeUiTest {
         setContent { JellyfinTheme { PosterCard("Zebra", null, null, null, false) {} } }
         onNodeWithText("Z").assertExists()
+    }
+
+    @Test
+    fun aDownloadedCardIsReadAsItsTitleWithADownloadedState() = runComposeUiTest {
+        setContent { JellyfinTheme { PosterCard("Perf Clip", "2021", null, null, downloaded = true) {} } }
+
+        val card = onNodeWithTag("poster.Perf Clip")
+        card.assertTextContains("Perf Clip")
+        card.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Downloaded"))
+        // The badge must not stand in for the card's name (screen readers announced only "Downloaded").
+        onAllNodesWithContentDescription("Downloaded", useUnmergedTree = true).assertCountEquals(0)
+        onNodeWithTag("poster.downloaded", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aCardNotDownloadedHasNoDownloadedState() = runComposeUiTest {
+        setContent { JellyfinTheme { PosterCard("Perf Clip", "2021", null, null, downloaded = false) {} } }
+        onNodeWithTag("poster.Perf Clip").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 
     @Test

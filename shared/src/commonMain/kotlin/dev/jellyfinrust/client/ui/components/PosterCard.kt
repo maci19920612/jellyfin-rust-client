@@ -25,6 +25,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -99,14 +101,17 @@ fun PosterCard(
     onClick: () -> Unit,
 ) {
     Column(
-        Modifier.width(width).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onClick).testTag("poster.$title"),
+        Modifier.width(width).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onClick)
+            // Read as the title with a downloaded state: the badge must not replace the card's name.
+            .semantics { if (downloaded) stateDescription = "Downloaded" }
+            .testTag("poster.$title"),
     ) {
         Box {
             Poster(imageModel, title, Modifier.fillMaxWidth())
             if (downloaded) {
                 Icon(
                     AppIcons.DownloadDone,
-                    contentDescription = "Downloaded",
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp).testTag("poster.downloaded"),

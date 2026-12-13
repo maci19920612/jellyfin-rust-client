@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.details
 
 import dev.jellyfinrust.client.api.BaseItemDto
+import kotlin.math.roundToLong
 
 private const val TICKS_PER_SECOND = 10_000_000L
 
@@ -34,3 +35,22 @@ fun metadataLine(item: BaseItemDto): String = listOfNotNull(
     item.officialRating,
     item.communityRating?.let { "★ ${(it * 10).toInt() / 10.0}" },
 ).joinToString(" · ")
+
+/** `19.7 MB`, in decimal units like the macOS Finder, with one decimal place. */
+fun formatBytes(bytes: Long): String {
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.coerceAtLeast(0).toDouble()
+    var unit = 0
+    while (value >= 1000 && unit < units.lastIndex) {
+        value /= 1000
+        unit++
+    }
+    if (unit == 0) return "${bytes.coerceAtLeast(0)} B"
+    var tenths = (value * 10).roundToLong()
+    // 999.96 rounds to 1000.0, which is the next unit's 1.0.
+    if (tenths >= 10_000 && unit < units.lastIndex) {
+        unit++
+        tenths = (value / 1000 * 10).roundToLong()
+    }
+    return "${tenths / 10}.${tenths % 10} ${units[unit]}"
+}

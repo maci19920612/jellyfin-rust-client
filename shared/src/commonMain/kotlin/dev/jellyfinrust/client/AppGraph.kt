@@ -15,9 +15,13 @@ import dev.jellyfinrust.client.data.changesFrom
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
+import dev.jellyfinrust.client.download.DownloadAssets
+import dev.jellyfinrust.client.download.DownloadManager
+import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.WatchStateChanges
+import dev.jellyfinrust.client.storage.freeBytes
 import dev.jellyfinrust.client.ui.images.imageHttpClient
 import dev.jellyfinrust.client.ui.navigation.Navigator
 import dev.jellyfinrust.client.ui.navigation.Route
@@ -28,9 +32,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import kotlinx.io.files.SystemFileSystem
+import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -54,6 +61,7 @@ class AppGraph private constructor(
     val connectivity: Connectivity
     val libraryRepository: LibraryRepository
     val sidebarLibraries: SidebarLibraries
+    val downloadManager: DownloadManager
 
     /** For images: adds the auth header to requests for the session's server, and only those. */
     val imageHttp: HttpClient = imageHttpClient(http) { url ->
@@ -84,6 +92,31 @@ class AppGraph private constructor(
             source = { libraryRepository.libraries() },
             token = sessions.session.map { it?.token },
             connection = connectivity.state,
+        )
+        downloadManager = DownloadManager(
+            scope = scope,
+            dao = database.downloadDao(),
+            containers = database.offlineContainerDao(),
+            api = api,
+            transfer = DownloadTransfer(http),
+            assets = DownloadAssets(http, platform.dirs, clientInfo),
+            dirs = platform.dirs,
+            fs = SystemFileSystem,
+            freeBytes = ::freeBytes,
+            session = sessions.session,
+            clientInfo = clientInfo,
+            clock = { Clock.System.now().toEpochMilliseconds() },
+            onUnauthorized = { token -> sessions.onUnauthorized(token) },
+            waitForServer = {
+                // Reachable, or signed out (the session change stops the download): nothing to wait for.
+                if (probe() != false) {
+                    false
+                } else {
+                    connectivity.reportFailure()
+                    while (probe() == false) delay(SERVER_RETRY_MS)
+                    true
+                }
+            },
         )
     }
 
@@ -131,10 +164,11 @@ class AppGraph private constructor(
         database.close()
     }
 
-    /** Loads the stored session and starts watching the server. */
+    /** Loads the stored session, starts watching the server, and resumes the download queue. */
     suspend fun start() {
         sessionRepository.load()
         connectivity.start()
+        downloadManager.start()
         // A new session means a server to check now, not at the next retry.
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
@@ -213,5 +247,7 @@ class AppGraph private constructor(
 
         private const val DEVICE_ID_KEY = "device_id"
 
+        /** How often the download queue checks whether an unreachable server is back, like Connectivity. */
+        private const val SERVER_RETRY_MS = 30_000L
     }
 }

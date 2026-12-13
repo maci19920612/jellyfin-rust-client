@@ -64,6 +64,10 @@ interface DownloadDao {
     @Query("UPDATE download SET state = 'Queued' WHERE state = 'Downloading'")
     suspend fun resetDownloading()
 
+    /** Finished downloads of every user, to check their files at startup. */
+    @Query("SELECT * FROM download WHERE state = 'Done'")
+    suspend fun allDone(): List<DownloadEntity>
+
     @Query("SELECT * FROM download WHERE serverId = :serverId AND userId = :userId AND seriesId = :seriesId ORDER BY sortKey")
     suspend fun forSeries(serverId: String, userId: String, seriesId: String): List<DownloadEntity>
 
@@ -84,6 +88,13 @@ interface OfflineContainerDao {
 
     @Query("DELETE FROM offline_container WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
     suspend fun delete(serverId: String, userId: String, itemId: String)
+
+    /** The series row and its season rows. */
+    @Query(
+        "SELECT * FROM offline_container WHERE serverId = :serverId AND userId = :userId " +
+            "AND (itemId = :seriesId OR seriesId = :seriesId)",
+    )
+    suspend fun forSeries(serverId: String, userId: String, seriesId: String): List<OfflineContainerEntity>
 }
 
 @Dao

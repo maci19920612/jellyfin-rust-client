@@ -91,6 +91,94 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun downloadableEpisodeIdsLeaveOutVirtualEpisodesAndAskForLittle() = runTest {
+        val api = api {
+            respond(
+                """{"Items":[{"Id":"e1","LocationType":"FileSystem","MediaSources":[{"Id":"e1"}]},""" +
+                    """{"Id":"e9","LocationType":"Virtual","MediaSources":[{"Id":"e9"}]},{"Id":"sp1","MediaSources":[{"Id":"sp1"}]}],"TotalRecordCount":3}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+
+        // An announced episode not out yet is listed as Virtual, like a missing one: there is nothing to download.
+        assertEquals(setOf("e1", "sp1"), api.downloadableEpisodeIds("s1", "season-1"))
+
+        val url = requests.single().url
+        assertEquals("/Shows/s1/Episodes", url.encodedPath)
+        assertEquals("season-1", url.parameters["seasonId"])
+        assertEquals("false", url.parameters["IsMissing"])
+        assertEquals("0", url.parameters["StartIndex"])
+        assertEquals("100", url.parameters["Limit"])
+        assertEquals("MediaSources", url.parameters["Fields"], "only what the rule needs")
+        assertEquals("false", url.parameters["EnableImages"])
+        assertEquals("false", url.parameters["EnableUserData"])
+        assertEquals("u1", url.parameters["userId"])
+    }
+
+    @Test
+    fun downloadableEpisodeIdsLeaveOutEpisodesWithoutAFile() = runTest {
+        val api = api {
+            respond(
+                """{"Items":[{"Id":"e1","LocationType":"FileSystem","MediaSources":[{"Id":"e1"}]},{"Id":"e2","LocationType":"FileSystem"}],"TotalRecordCount":2}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+
+        // Not Virtual, but no media source: the queue skips it, so the count must too.
+        assertEquals(setOf("e1"), api.downloadableEpisodeIds("s1"))
+    }
+
+    @Test
+    fun downloadableEpisodeIdsPageThroughABigSeries() = runTest {
+        val api = api { request ->
+            val start = request.url.parameters["StartIndex"]!!.toInt()
+            val limit = request.url.parameters["Limit"]!!.toInt()
+            val items = (start until minOf(start + limit, 450)).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }
+            respond("""{"Items":[$items],"TotalRecordCount":450}""", HttpStatusCode.OK, json)
+        }
+
+        assertEquals((0 until 450).map { "e$it" }.toSet(), api.downloadableEpisodeIds("s1"))
+
+        assertEquals(listOf("0", "100", "200", "300", "400"), requests.map { it.url.parameters["StartIndex"] })
+        assertEquals(null, requests.first().url.parameters["seasonId"])
+    }
+
+    @Test
+    fun downloadableEpisodeIdsGoOnPastShortPagesUntilTheTotal() = runTest {
+        val api = api { request ->
+            val start = request.url.parameters["StartIndex"]!!.toInt()
+            val limit = minOf(request.url.parameters["Limit"]!!.toInt(), 50) // a server capping Limit at 50
+            val items = (start until minOf(start + limit, 120)).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }
+            respond("""{"Items":[$items],"TotalRecordCount":120}""", HttpStatusCode.OK, json)
+        }
+
+        assertEquals((0 until 120).map { "e$it" }.toSet(), api.downloadableEpisodeIds("s1"))
+        assertEquals(listOf("0", "50", "100"), requests.map { it.url.parameters["StartIndex"] })
+    }
+
+    @Test
+    fun downloadableEpisodeIdsWithoutATotalStopAtAShortPage() = runTest {
+        val api = api {
+            val items = (0 until 30).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }
+            respond("""{"Items":[$items]}""", HttpStatusCode.OK, json)
+        }
+
+        assertEquals(30, api.downloadableEpisodeIds("s1").size)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun downloadableEpisodeIdsStopWhenTheServerIgnoresPaging() = runTest {
+        val api = api {
+            val items = (0 until 100).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }
+            respond("""{"Items":[$items],"TotalRecordCount":450}""", HttpStatusCode.OK, json) // always the first page
+        }
+
+        assertEquals(100, api.downloadableEpisodeIds("s1").size)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
     fun parsesItemWithUnknownFields() = runTest {
         val api = api {
             respond(

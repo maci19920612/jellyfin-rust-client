@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
@@ -32,6 +34,14 @@ class LibraryScreenUiTest {
     fun showsEmptyState() = runComposeUiTest {
         setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(endReached = true), LazyGridState(), { null }, {}, {}, {}) } }
         onNodeWithText("This library is empty").assertExists()
+    }
+
+    @Test
+    fun downloadedItemsAreMarked() = runComposeUiTest {
+        val state = LibraryState(items = listOf(movie("m1", "Kept"), movie("m2", "Streamed")), endReached = true)
+        setContent { JellyfinTheme { LibraryContent("Movies", state, LazyGridState(), { null }, {}, {}, {}, downloaded = { it.id == "m1" }) } }
+        onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Kept")), useUnmergedTree = true).assertExists()
+        onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Streamed")), useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

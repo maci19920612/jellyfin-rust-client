@@ -13,13 +13,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import coil3.compose.setSingletonImageLoaderFactory
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.ui.downloads.DownloadActions
+import dev.jellyfinrust.client.ui.downloads.DownloadErrors
+import dev.jellyfinrust.client.ui.downloads.DownloadsModel
+import dev.jellyfinrust.client.ui.downloads.DownloadsScreen
+import dev.jellyfinrust.client.ui.downloads.ItemDownloadSlot
+import dev.jellyfinrust.client.ui.downloads.SeasonDownloadSlot
+import dev.jellyfinrust.client.ui.downloads.SeriesDownloadSlot
+import dev.jellyfinrust.client.ui.downloads.downloadedIds
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.ui.components.BackButton
@@ -63,7 +75,17 @@ fun App(graph: AppGraph) {
 
     setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
     val libraries by graph.sidebarLibraries.libraries.collectAsState()
+    val downloadActions = remember(graph) { DownloadActions(graph.downloadManager, graph.scope) }
+    // One query for every download on screen. Read only inside slots and posters, so progress redraws just them.
+    val downloadRows = remember(graph) { graph.downloadManager.downloads() }.collectAsState(emptyList())
+    val downloadsById = remember { derivedStateOf { downloadRows.value.associateBy { it.itemId } } }
+    val downloadedIds = remember { derivedStateOf { downloadedIds(downloadRows.value) } }
+    val activeDownloads by remember {
+        derivedStateOf { downloadRows.value.count { it.state == DownloadState.Queued || it.state == DownloadState.Downloading } }
+    }
+    val isDownloaded: (BaseItemDto) -> Boolean = { it.id in downloadedIds.value }
     val posterWidth = posterWidthPx()
+    val downloadsPosterWidth = posterWidthPx(48.dp)
     val detailsPosterWidth = posterWidthPx(200.dp)
     val thumbWidth = posterWidthPx(160.dp)
     val posterFor: (BaseItemDto) -> Any? = { item -> session?.let { posterModel(it, item, posterWidth) } }
@@ -84,7 +106,7 @@ fun App(graph: AppGraph) {
                     Sidebar(
                         homeSelected = route == Route.Home,
                         downloadsSelected = route == Route.Downloads,
-                        downloadsBadge = 0,
+                        downloadsBadge = activeDownloads,
                         onHome = { navigator.resetTo(Route.Home) },
                         onDownloads = { navigator.resetTo(Route.Downloads) },
                         onSignOut = graph::signOut, // outlives the window; desktop waits for it at exit
@@ -118,9 +140,19 @@ fun App(graph: AppGraph) {
                                         beforeRefresh = graph::awaitPlaybackReports,
                                     )
                                 },
-                                posterFor, open,
+                                posterFor, open, isDownloaded,
                             )
-                            Route.Downloads -> Placeholder("Downloads", "screen.downloads")
+                            Route.Downloads -> DownloadsScreen(
+                                navigator.model(entry) { DownloadsModel(graph.downloadManager) },
+                                remotePoster = { id ->
+                                    session?.let { ApiUrls.image(it.serverUrl, id, tag = null, fillWidth = downloadsPosterWidth, fillHeight = downloadsPosterWidth * 3 / 2) }
+                                },
+                                onPlay = { id -> navigator.push(Route.Player(id)) },
+                                onPause = downloadActions::pause,
+                                onResume = downloadActions::resume,
+                                onDelete = downloadActions::delete,
+                                onDeleteAll = downloadActions::deleteAll,
+                            )
                             is Route.Library -> LibraryScreen(
                                 route.name,
                                 // Coming back after playback, the played items are refreshed once its stop report is in.
@@ -134,6 +166,7 @@ fun App(graph: AppGraph) {
                                 },
                                 posterFor,
                                 open,
+                                isDownloaded,
                             )
                             is Route.Movie -> MovieDetailsScreen(
                                 navigator.model(entry) {
@@ -141,10 +174,17 @@ fun App(graph: AppGraph) {
                                     MovieDetailsModel(graph.libraryRepository, route.itemId, beforeRefresh = graph::awaitPlaybackReports)
                                 },
                                 backdropFor, detailsPosterFor, play,
-                            ) {}
+                            ) { item -> ItemDownloadSlot(item, downloadsById.value, downloadActions) }
                             is Route.Series -> SeriesDetailsScreen(
                                 navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
+                                seriesDownloadSlot = { data ->
+                                    SeriesDownloadSlot(data, downloadRows.value, downloadActions, graph.libraryRepository::episodeCount)
+                                },
+                                seasonDownloadSlot = { data ->
+                                    SeasonDownloadSlot(data, downloadRows.value, downloadActions, graph.libraryRepository::seasonEpisodeIds)
+                                },
+                                episodeDownloadSlot = { episode -> ItemDownloadSlot(episode, downloadsById.value, downloadActions, compact = true) },
                             )
                             is Route.Player -> PlayerScreen(
                                 navigator.model(entry) { playerModel(graph, route.itemId) },
@@ -152,6 +192,7 @@ fun App(graph: AppGraph) {
                                 onClose = { navigator.pop() },
                             )
                         }
+                        DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))
                     }
                 }
             }

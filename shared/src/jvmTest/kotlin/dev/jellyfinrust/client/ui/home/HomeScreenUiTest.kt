@@ -1,6 +1,8 @@
 package dev.jellyfinrust.client.ui.home
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -36,6 +38,13 @@ class HomeScreenUiTest {
         setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, { opened = it.id }, {}) } }
         onNodeWithTag("poster.Test Movie").performClick()
         assertEquals("m1", opened)
+    }
+
+    @Test
+    fun downloadedItemsAreMarked() = runComposeUiTest {
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}, downloaded = { it.id == "m1" }) } }
+        onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Test Movie")), useUnmergedTree = true).assertExists()
+        onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Pilot")), useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

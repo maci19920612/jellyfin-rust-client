@@ -13,6 +13,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import dev.jellyfinrust.client.data.appendPage
 import dev.jellyfinrust.client.data.sameOrigin
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
@@ -59,10 +60,6 @@ class JellyfinApi(
         }
         return ResolvedServer(baseAfterRedirect(baseUrl, finalUrl), info)
     }
-
-    /** `host[:port]` as Ktor compares it for redirects: the port only when not the scheme's default. */
-    private fun authorityOf(url: Url): String =
-        url.host.lowercase() + if (url.port != url.protocol.defaultPort) ":${url.port}" else ""
 
     /** `scheme://host[:port]`, with IPv6 hosts bracketed and default ports left out. */
     private fun originOf(url: Url): String = buildString {
@@ -226,6 +223,49 @@ class JellyfinApi(
         }.items
     }
 
+    /**
+     * The episodes of a series (or of one season, specials listed in it included) that can be
+     * downloaded ([isDownloadable]), a page at a time. The download queue and the buttons' counts both
+     * list them here, so a count never promises an episode the queue would skip. [fields] come on top
+     * of MediaSources, which the rule needs; images and user data are left out.
+     */
+    suspend fun downloadableEpisodes(
+        seriesId: String,
+        seasonId: String? = null,
+        fields: List<String> = emptyList(),
+        pageSize: Int = EPISODE_PAGE,
+    ): List<BaseItemDto> {
+        val c = creds()
+        var listed = emptyList<BaseItemDto>()
+        var start = 0
+        while (true) {
+            val page = call(ItemsResult.serializer(), c) {
+                http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
+                    auth(c.token)
+                    parameter("userId", c.userId)
+                    if (seasonId != null) parameter("seasonId", seasonId)
+                    parameter("IsMissing", false)
+                    parameter("StartIndex", start)
+                    parameter("Limit", pageSize)
+                    parameter("Fields", (listOf("MediaSources") + fields).distinct().joinToString(","))
+                    parameter("EnableImages", false)
+                    parameter("EnableUserData", false)
+                }
+            }
+            val before = listed.size
+            val paged = appendPage(listed, page, start, pageSize)
+            listed = paged.items
+            start = paged.nextStart
+            // The library lists' end (an empty page, the total reached, or a short page only without a total:
+            // a server may cap Limit), or a page of only repeats (a server ignoring StartIndex).
+            if (paged.endReached || listed.size == before) return listed.filter { it.isDownloadable }
+        }
+    }
+
+    /** The ids of [downloadableEpisodes], for the download buttons' counts. */
+    suspend fun downloadableEpisodeIds(seriesId: String, seasonId: String? = null, pageSize: Int = EPISODE_PAGE): Set<String> =
+        downloadableEpisodes(seriesId, seasonId, pageSize = pageSize).mapTo(LinkedHashSet()) { it.id }
+
     suspend fun resume(limit: Int = 12): List<BaseItemDto> {
         val c = creds()
         return call(ItemsResult.serializer(), c) {
@@ -358,7 +398,16 @@ class JellyfinApi(
         /** The longest one playback report may take. */
         const val REPORT_TIMEOUT_MS = 3_000L
         private const val MAX_POST_REDIRECTS = 5
+        /** Episodes per page, with their media sources (a few KB each). */
+        private const val EPISODE_PAGE = 100
         private const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
         private const val RESOLVE_TIMEOUT_MS = 20_000L
     }
 }
+
+/**
+ * `host[:port]` as Ktor compares it for redirects: the port only when not the scheme's default. A
+ * redirect to another authority drops the token, so a 401 from there says nothing about the session.
+ */
+internal fun authorityOf(url: Url): String =
+    url.host.lowercase() + if (url.port != url.protocol.defaultPort) ":${url.port}" else ""

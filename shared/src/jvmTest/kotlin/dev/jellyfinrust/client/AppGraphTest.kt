@@ -2,6 +2,8 @@ package dev.jellyfinrust.client
 
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
+import dev.jellyfinrust.client.data.db.DownloadEntity
+import dev.jellyfinrust.client.data.db.DownloadState
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.MockServer
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +40,25 @@ class AppGraphTest {
         graph.sessionRepository.signIn("http://h", "admin", "admin")
 
         withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        scope.cancel()
+    }
+
+    @Test
+    fun startRecoversDownloadsAQuitCutOff() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))
+        val dao = graph.database.downloadDao()
+        dao.upsert(
+            DownloadEntity(
+                itemId = "m1", serverId = "srv1", userId = "u1", kind = "Movie", seriesId = null, seasonId = null,
+                title = "Test Movie", sortKey = 0, metadataJson = "{}", mediaSourceId = "m1", container = "mkv",
+                expectedBytes = 10, downloadedBytes = 5, state = DownloadState.Downloading, error = null, createdAt = 1,
+            ),
+        )
+
+        graph.start()
+
+        withTimeout(2_000) { dao.observe("srv1", "u1", "m1").first { it?.state == DownloadState.Queued } }
         scope.cancel()
     }
 

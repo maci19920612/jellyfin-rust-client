@@ -36,7 +36,15 @@ data class BaseItemDto(
     @SerialName("SeriesPrimaryImageTag") val seriesPrimaryImageTag: String? = null,
     @SerialName("UserData") val userData: UserItemDataDto? = null,
     @SerialName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
+    /** `Virtual` for an episode without a file (missing, or announced and not out yet). */
+    @SerialName("LocationType") val locationType: String? = null,
 )
+
+/**
+ * Whether there is a file to download: missing and announced (Virtual) items have none, and an item
+ * without a media source has nothing to fetch. The download queue and the buttons' counts share it.
+ */
+val BaseItemDto.isDownloadable: Boolean get() = !mediaSources.isNullOrEmpty() && locationType != "Virtual"
 
 @Serializable
 data class UserItemDataDto(

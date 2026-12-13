@@ -7,9 +7,11 @@ import dev.jellyfinrust.client.api.ResolvedServer
 import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.SessionEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /** The signed-in user on one server. */
 data class Session(
@@ -146,7 +148,11 @@ class SessionRepository(
         }
     }
 
-    private suspend fun clear() {
+    /**
+     * Not cancellable: the session going away stops work that may be the caller (a download that hit
+     * a 401), and a half-done clear would bring the rejected session back at the next launch.
+     */
+    private suspend fun clear() = withContext(NonCancellable) {
         current.value = null
         dao.clear()
     }
