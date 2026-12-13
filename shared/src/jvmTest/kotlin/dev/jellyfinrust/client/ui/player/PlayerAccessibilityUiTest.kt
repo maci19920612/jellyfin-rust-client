@@ -1,14 +1,9 @@
 package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
@@ -40,34 +35,33 @@ class PlayerAccessibilityUiTest {
     )
     private val actions = mutableListOf<PlayerAction>()
 
-    /** Like the desktop surface: a full-size picture whose background is a semantics node of its own. */
+    /** Like the desktop surface: a full-size picture that adds no semantics of its own. */
     private fun ComposeUiTest.showWithSurface() = setContent {
         JellyfinTheme {
-            PlayerContent(ui, surface = { m -> Canvas(m.background(Color.Black)) {} }, onAction = { actions += it }, onSeek = {})
+            PlayerContent(ui, surface = { m -> Canvas(m) { drawRect(Color.Black) } }, onAction = { actions += it }, onSeek = {})
         }
     }
 
+    private fun SemanticsNode.descendants(): List<SemanticsNode> = children.flatMap { listOf(it) + it.descendants() }
+
+    private fun SemanticsNode.isAncestorOf(node: SemanticsNode): Boolean =
+        node.parent?.let { it.id == id || isAncestorOf(it) } ?: false
+
     /**
-     * Compose Desktop's accessibility hit test: from the root, the first child (in traversal order,
-     * ignoring what's drawn on top) whose bounds contain the point, all the way down.
+     * Compose Desktop's accessibility hit test (`ComposeAccessible.getAccessibleAt`, on the merged
+     * tree) takes the first child in traversal order whose bounds contain the point, ignoring what's
+     * drawn on top. So nothing but a control and its ancestors may contain the control's centre; then
+     * any order finds the control.
      */
-    private fun hitTest(node: SemanticsNode, point: Offset): SemanticsNode {
-        val children = node.children.sortedBy { it.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f }
-        val hit = children.firstOrNull { it.boundsInRoot.contains(point) } ?: return node
-        return hitTest(hit, point)
-    }
-
-    private fun SemanticsNode.isOrIsInside(target: SemanticsNode): Boolean =
-        id == target.id || parent?.isOrIsInside(target) == true
-
     @Test
-    fun anAccessibilityHitTestOnEachControlFindsThatControl() = runComposeUiTest {
+    fun nothingButAControlAndItsAncestorsCoversItsCentre() = runComposeUiTest {
         showWithSurface()
-        val root = onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        val all = onRoot().fetchSemanticsNode().let { listOf(it) + it.descendants() }
         for (tag in controls) {
-            val control = onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
-            val found = hitTest(root, control.boundsInRoot.center)
-            assertTrue(found.isOrIsInside(control), "$tag: the hit test found node ${found.id} (${found.config}) instead")
+            val control = onNodeWithTag(tag).fetchSemanticsNode()
+            val centre = control.boundsInRoot.center
+            val covering = all.filter { it.id != control.id && !it.isAncestorOf(control) && it.boundsInRoot.contains(centre) }
+            assertTrue(covering.isEmpty(), "$tag is covered by ${covering.map { "#${it.id} ${it.boundsInRoot} ${it.config}" }}")
         }
     }
 

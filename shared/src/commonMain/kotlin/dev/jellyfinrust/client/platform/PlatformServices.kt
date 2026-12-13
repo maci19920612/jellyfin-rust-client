@@ -22,6 +22,10 @@ interface PlatformServices {
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?
 
+    /**
+     * The player's picture. It must add no semantics (no Modifier.background, clickable or
+     * semantics): the controls are drawn over it, and accessibility hit tests ignore what's on top.
+     */
     @Composable
     fun VideoSurface(player: VideoPlayer, modifier: Modifier)
 }

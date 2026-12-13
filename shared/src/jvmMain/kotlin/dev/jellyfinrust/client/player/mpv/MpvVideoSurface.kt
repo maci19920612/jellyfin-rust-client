@@ -1,7 +1,6 @@
 package dev.jellyfinrust.client.player.mpv
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -44,7 +43,10 @@ fun MpvVideoSurface(player: MpvPlayer, modifier: Modifier = Modifier) {
         onDispose { renderer.setVisible(false) }
     }
 
-    Canvas(modifier.background(Color.Black).onSizeChanged { container = it }) {
+    // Black is drawn here, not with Modifier.background, which would add a semantics node over the
+    // whole picture and take accessibility presses meant for the player controls.
+    Canvas(modifier.onSizeChanged { container = it }) {
+        drawRect(Color.Black)
         frames.value // redraw on every new frame, without recomposing
         if (fitted.isEmpty) return@Canvas
         val destination = Rect.makeLTRB(fitted.left.toFloat(), fitted.top.toFloat(), fitted.right.toFloat(), fitted.bottom.toFloat())
