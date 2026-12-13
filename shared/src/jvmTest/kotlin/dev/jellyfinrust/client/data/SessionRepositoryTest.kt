@@ -57,6 +57,15 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun aRefusedSignInIsAboutTheAccountNotTheAddress() = runTest {
+        // Upstream answers 403 for a disabled account or one without remote access.
+        server.publicInfo(); server.auth(HttpStatusCode.Forbidden)
+        val error = assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
+        assertEquals("The server answered 403", error.message)
+        assertNull(repo.session.value)
+    }
+
+    @Test
     fun unreachableServer() = runTest {
         server.on("/System/Info/Public") { throw IOException("refused") }
         assertFailsWith<SignInError.ServerUnreachable> { repo().signIn("http://h", "admin", "admin") }

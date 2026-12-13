@@ -46,6 +46,8 @@ class DesignTokensTest {
     fun outlinesAndErrorTextReadOnTheDarkBackground() {
         // Unfocused text fields and outlined buttons draw in `outline`; bare error text uses `error`.
         assertTrue(contrast(JfColorScheme.outline, JfColors.Background) >= 3.0, "outline") // WCAG non-text contrast
+        // Fields also sit on cards (the sign-in card), and there the border is their only edge.
+        assertTrue(contrast(JfColorScheme.outline, JfColors.Paper) >= 3.0, "outline on a card")
         assertTrue(contrast(JfColorScheme.error, JfColors.Background) >= 4.5, "error")
     }
 

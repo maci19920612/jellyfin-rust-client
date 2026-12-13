@@ -327,4 +327,21 @@ class LoginScreenUiTest {
         waitForIdle()
         onNodeWithTag("login.password").assertTextContains(message)
     }
+
+    @Test
+    fun aFailureOnTheFieldThatHasFocusMovesFocusAwayAndBack() = runComposeUiTest {
+        // Enter in the password field, wrong password: focus is already there, so on desktop focus
+        // steps to the message and back, which a screen reader hears as two changes.
+        var state by mutableStateOf(LoginState())
+        setContent { JellyfinTheme { LoginContent(form(), state, {}) } }
+        onNodeWithTag("login.password").performClick()
+        onNodeWithTag("login.password").assertIsFocused()
+        mainClock.autoAdvance = false
+        state = LoginState(error = "Wrong username or password.", errorField = LoginField.Password, attempt = 1)
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag("login.banner").assertIsFocused()
+        mainClock.advanceTimeBy(500)
+        onNodeWithTag("login.password").assertIsFocused()
+    }
 }

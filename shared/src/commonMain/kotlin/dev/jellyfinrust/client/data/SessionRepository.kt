@@ -28,6 +28,8 @@ sealed class SignInError(message: String) : Exception(message) {
     class ServerUnreachable : SignInError("Can't reach the server. Check the address.")
     class NotAServer : SignInError("That address isn't a Jellyfin server.")
     class Other(message: String) : SignInError(message)
+    /** The address is right but the server turned the sign-in down (a disabled account, a 5xx). */
+    class Refused(message: String) : SignInError(message)
 }
 
 /** Signing in, for the sign-in screen. */
@@ -77,7 +79,7 @@ class SessionRepository(
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
                 is ApiException.Network -> SignInError.ServerUnreachable()
                 is ApiException.RedirectedElsewhere -> SignInError.Other("The server sent sign-in to another address. Sign-in stopped.")
-                else -> SignInError.Other(e.message ?: "Sign-in failed.")
+                else -> SignInError.Refused(e.message ?: "Sign-in failed.")
             }
         }
         val result = authenticated.result

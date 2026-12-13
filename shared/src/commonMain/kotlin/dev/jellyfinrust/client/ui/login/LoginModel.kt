@@ -62,6 +62,9 @@ class LoginModel(
                 throw e
             } catch (e: SignInError.InvalidCredentials) {
                 e.message to LoginField.Password
+            } catch (e: SignInError.Refused) {
+                // The address works; the account was turned down (disabled, no remote access).
+                e.message to LoginField.Username
             } catch (e: SignInError) {
                 // Unreachable, not a server, no address, or a suggested address: all about the server.
                 e.message to LoginField.Server

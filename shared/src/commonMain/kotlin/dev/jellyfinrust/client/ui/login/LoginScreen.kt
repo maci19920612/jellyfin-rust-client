@@ -33,6 +33,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.text
@@ -97,9 +103,21 @@ fun LoginContent(
     // After a failed attempt focus goes to the field to fix, which carries the message (below):
     // desktop screen readers ignore live regions but read the field that takes focus.
     val requesters = remember { LoginField.entries.associateWith { FocusRequester() } }
+    val bannerRequester = remember { FocusRequester() }
+    var focusedField by remember { mutableStateOf<LoginField?>(null) }
+    fun tracksFocus(field: LoginField) = Modifier.onFocusChanged {
+        if (it.isFocused) focusedField = field else if (focusedField == field) focusedField = null
+    }
     LaunchedEffect(state.attempt) {
         val field = state.errorField
-        if (state.attempt > 0 && !state.busy && field != null) requesters.getValue(field).requestFocus()
+        if (state.attempt == 0 || state.busy || field == null) return@LaunchedEffect
+        if (announceByRefocus && focusedField == field) {
+            // Already there, so no focus change to hear: step to the message and back.
+            withFrameNanos { }
+            bannerRequester.requestFocus()
+            delay(REFOCUS_MS)
+        }
+        requesters.getValue(field).requestFocus()
     }
     // Left out while an attempt runs, so the message coming back is a change screen readers hear.
     fun messageFor(field: LoginField) = state.error?.takeIf { !state.busy && state.errorField == field }
@@ -130,7 +148,7 @@ fun LoginContent(
                 Column(Modifier.testTag("login.errorRegion").semantics { liveRegion = LiveRegionMode.Polite }) {
                     if (state.error != null) {
                         // A new message for every attempt that ends, even with the same words.
-                        key(state.attempt) { ErrorBanner(state.error) }
+                        key(state.attempt) { ErrorBanner(state.error, bannerRequester) }
                         Spacer(Modifier.height(14.dp))
                     }
                 }
@@ -143,7 +161,7 @@ fun LoginContent(
                     cursorBrush = SolidColor(JfColors.Accent),
                     decorator = fieldDecorator("Server", server, messageFor(LoginField.Server), placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
                     interactionSource = server,
-                    modifier = Modifier.fillMaxWidth().testTag("login.server").focusRequester(requesters.getValue(LoginField.Server)).then(nextOnEnter),
+                    modifier = Modifier.fillMaxWidth().testTag("login.server").focusRequester(requesters.getValue(LoginField.Server)).then(tracksFocus(LoginField.Server)).then(nextOnEnter),
                 )
                 if (sendsPasswordInClear(form.server.text.toString())) {
                     Text(
@@ -163,7 +181,7 @@ fun LoginContent(
                     cursorBrush = SolidColor(JfColors.Accent),
                     decorator = fieldDecorator("Username", username, messageFor(LoginField.Username)),
                     interactionSource = username,
-                    modifier = Modifier.fillMaxWidth().testTag("login.username").focusRequester(requesters.getValue(LoginField.Username)).then(nextOnEnter),
+                    modifier = Modifier.fillMaxWidth().testTag("login.username").focusRequester(requesters.getValue(LoginField.Username)).then(tracksFocus(LoginField.Username)).then(nextOnEnter),
                 )
                 Spacer(Modifier.height(14.dp))
                 val password = remember { MutableInteractionSource() }
@@ -174,7 +192,7 @@ fun LoginContent(
                     decorator = fieldDecorator("Password", password, messageFor(LoginField.Password)),
                     interactionSource = password,
                     onKeyboardAction = { onSubmit() },
-                    modifier = Modifier.fillMaxWidth().testTag("login.password").focusRequester(requesters.getValue(LoginField.Password)).then(submitOnEnter),
+                    modifier = Modifier.fillMaxWidth().testTag("login.password").focusRequester(requesters.getValue(LoginField.Password)).then(tracksFocus(LoginField.Password)).then(submitOnEnter),
                 )
                 Spacer(Modifier.height(20.dp))
                 SignInButton(busy = state.busy, onClick = onSubmit)
@@ -182,6 +200,9 @@ fun LoginContent(
         }
     }
 }
+
+/** Long enough for the desktop accessibility bridge to see focus leave before it comes back. */
+private const val REFOCUS_MS = 300L
 
 private val fieldText = TextStyle(color = Color.White, fontSize = 14.sp)
 
@@ -221,11 +242,11 @@ private fun fieldDecorator(
 
 /** Scrolled into view when it appears: on a phone with the keyboard up the top of the card is often off screen. */
 @Composable
-private fun ErrorBanner(message: String) {
-    val requester = remember { BringIntoViewRequester() }
-    LaunchedEffect(Unit) { requester.bringIntoView() }
+private fun ErrorBanner(message: String, requester: FocusRequester) {
+    val scrollTo = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) { scrollTo.bringIntoView() }
     Box(
-        Modifier.fillMaxWidth().bringIntoViewRequester(requester)
+        Modifier.testTag("login.banner").fillMaxWidth().bringIntoViewRequester(scrollTo).focusRequester(requester).focusable()
             .background(JfColors.Error.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
             .border(1.dp, JfColors.Error.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
