@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.AppInfo
 import dev.jellyfinrust.client.platform.DesktopPlatformServices
 import dev.jellyfinrust.client.ui.App
+import dev.jellyfinrust.client.ui.StartupErrorScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,7 +16,18 @@ import kotlinx.coroutines.runBlocking
 
 fun main() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val graph = runBlocking { AppGraph.create(DesktopPlatformServices(), appScope).also { it.start() } }
+    val platform = DesktopPlatformServices()
+    val graph = try {
+        runBlocking { AppGraph.create(platform, appScope).also { it.start() } }
+    } catch (e: Exception) {
+        e.printStackTrace()
+        application {
+            Window(onCloseRequest = ::exitApplication, title = AppInfo.NAME) {
+                StartupErrorScreen(platform.dirs.root.toString(), e.message ?: e.toString())
+            }
+        }
+        return
+    }
     application {
         Window(
             onCloseRequest = ::exitApplication,
@@ -25,4 +37,6 @@ fun main() {
             App(graph)
         }
     }
+    // Let a sign-out reach the server before the JVM exits.
+    runBlocking { graph.finishPendingWork(timeoutMs = 5_000) }
 }

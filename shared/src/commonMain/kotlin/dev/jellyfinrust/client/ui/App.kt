@@ -45,7 +45,7 @@ fun App(graph: AppGraph) {
                         downloadsBadge = 0,
                         onHome = { navigator.resetTo(Route.Home) },
                         onDownloads = { navigator.resetTo(Route.Downloads) },
-                        onSignOut = { graph.scope.launch { graph.sessionRepository.signOut() } }, // outlives the window
+                        onSignOut = graph::signOut, // outlives the window; desktop waits for it at exit
                     )
                 }
                 Box(Modifier.weight(1f).fillMaxSize()) {

@@ -17,7 +17,10 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -59,6 +62,22 @@ class AppGraph private constructor(
     val navigator: Navigator by lazy {
         Navigator(if (sessionRepository.session.value == null) Route.Login else Route.Home)
     }
+
+    /** Work that must finish before the process exits, such as telling the server about a sign-out. */
+    private val pendingWork = SupervisorJob(scope.coroutineContext[Job])
+    private val pendingScope = CoroutineScope(scope.coroutineContext + pendingWork)
+
+    /** Signs out at once and tells the server in the background; see [finishPendingWork]. */
+    fun signOut() {
+        pendingScope.launch { sessionRepository.signOut() }
+    }
+
+    /** Waits up to [timeoutMs] for background work that must not be cut off at exit. */
+    suspend fun finishPendingWork(timeoutMs: Long) {
+        withTimeoutOrNull(timeoutMs) { pendingWork.children.toList().forEach { it.join() } }
+    }
+
+    fun pendingWorkDone(): Boolean = pendingWork.children.none { it.isActive }
 
     /** Loads the stored session and starts watching the server. */
     suspend fun start() {
