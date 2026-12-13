@@ -191,6 +191,20 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun expiredTokenAfterAnHttpsUpgradeOnTheSameHostSignsOut() = runTest {
+        val api = api(credentials = Credentials("http://s", "u1", "tok")) { request ->
+            if (request.url.protocol.name == "http") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://s${request.url.encodedPath}"))
+            } else {
+                respond("", HttpStatusCode.Unauthorized)
+            }
+        }
+        assertFailsWith<ApiException.Unauthorized> { api.item("i1") }
+        assertTrue(requests.last().headers[HttpHeaders.Authorization]!!.contains("Token=\"tok\"")) // the token went along
+        assertEquals(listOf("tok"), rejected)
+    }
+
+    @Test
     fun wrongPasswordDoesNotCallTheHook() = runTest {
         val api = api(credentials = null) { respond("", HttpStatusCode.Unauthorized) }
         assertFailsWith<ApiException.Unauthorized> { api.authenticate("http://s", "a", "b") }

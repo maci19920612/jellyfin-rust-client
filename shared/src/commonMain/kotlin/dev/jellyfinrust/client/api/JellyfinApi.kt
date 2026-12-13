@@ -60,6 +60,10 @@ class JellyfinApi(
         return ResolvedServer(baseAfterRedirect(baseUrl, finalUrl), info)
     }
 
+    /** `host[:port]` as Ktor compares it for redirects: the port only when not the scheme's default. */
+    private fun authorityOf(url: Url): String =
+        url.host.lowercase() + if (url.port != url.protocol.defaultPort) ":${url.port}" else ""
+
     /** `scheme://host[:port]`, with IPv6 hosts bracketed and default ports left out. */
     private fun originOf(url: Url): String = buildString {
         val host = url.host
@@ -281,9 +285,11 @@ class JellyfinApi(
         when {
             response.status == HttpStatusCode.Unauthorized -> {
                 if (rejected != null) {
-                    // A redirect to another server drops the token, so its 401 says nothing about the session.
+                    // A redirect to another host or port drops the token (Ktor's HttpRedirect strips it on a
+                    // new authority), so that 401 says nothing about the session. A scheme change alone keeps it.
                     val landed = response.call.request.url
-                    if (!sameOrigin(landed.toString(), rejected.baseUrl)) throw ApiException.ServerMoved(originOf(landed))
+                    val base = try { Url(rejected.baseUrl) } catch (e: Exception) { null }
+                    if (base != null && authorityOf(landed) != authorityOf(base)) throw ApiException.ServerMoved(originOf(landed))
                     onUnauthorized(rejected)
                 }
                 throw ApiException.Unauthorized()
