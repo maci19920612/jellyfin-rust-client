@@ -8,6 +8,17 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SERVER_DIR="$(cd "$HERE/../../rust-impl" && pwd)"
 PORT="${JFR_PORT:-8150}"
 
+if [ "${1:-}" = "stop" ]; then MODE=stop; shift; else MODE=start; fi
+SCRATCH="${1:-${TMPDIR:-/tmp}/jfr-dev}"
+mkdir -p "$SCRATCH"
+SCRATCH="$(cd "$SCRATCH" && pwd)"
+PIDFILE="$SCRATCH/server.pid"
+
+# True if $1 is the start.sh this script launched for this scratch folder.
+ours() {
+  ps -p "$1" -o command= 2>/dev/null | grep -F -- "--data-dir $SCRATCH/data" | grep -q "start.sh"
+}
+
 # Prints a process and all its descendants, children first.
 tree() {
   local child
@@ -15,44 +26,50 @@ tree() {
   echo "$1"
 }
 
-if [ "${1:-}" = "stop" ]; then
-  SCRATCH="${2:-${TMPDIR:-/tmp}/jfr-dev}"
-  if [ ! -f "$SCRATCH/server.pid" ]; then
+if [ "$MODE" = stop ]; then
+  if [ ! -f "$PIDFILE" ]; then
     echo "No server.pid in $SCRATCH"
     exit 0
   fi
-  pid="$(cat "$SCRATCH/server.pid")"
-  # After a crash or reboot the pid may belong to something else: only touch our start.sh.
-  if ! ps -p "$pid" -o command= 2>/dev/null | grep -q "start.sh"; then
-    echo "server.pid ($pid) is not a running start.sh; removing the stale file."
-    rm -f "$SCRATCH/server.pid"
+  pid="$(cat "$PIDFILE")"
+  if ! ours "$pid"; then
+    echo "server.pid ($pid) is not this folder's start.sh; removing the stale file."
+    rm -f "$PIDFILE"
     exit 0
   fi
   # start.sh handles TERM only between its steps, so signal its whole process tree (trunk,
   # cargo, rustc or jf-server) directly.
   pids="$(tree "$pid")"
   kill $pids 2>/dev/null || true
+  alive=""
   for _ in $(seq 1 30); do
     alive=""
     for p in $pids; do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
     [ -z "$alive" ] && break
     sleep 0.5
   done
-  [ -n "$alive" ] && kill -KILL $alive 2>/dev/null && sleep 1
-  if [ -f "$SCRATCH/server.pid" ] && ps -p "$(cat "$SCRATCH/server.pid")" -o command= 2>/dev/null | grep -q "start.sh"; then
-  echo "A server started by this script is still running (pid $(cat "$SCRATCH/server.pid")); stop it first." >&2
-  exit 1
-fi
-if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+  if [ -n "$alive" ]; then
+    kill -KILL $alive 2>/dev/null || true
+    sleep 1
+  fi
+  if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
     echo "Something still answers on port $PORT; server.pid kept." >&2
     exit 1
   fi
-  rm -f "$SCRATCH/server.pid"
+  rm -f "$PIDFILE"
   echo "Stopped."
   exit 0
 fi
 
-SCRATCH="${1:-${TMPDIR:-/tmp}/jfr-dev}"
+if [ -f "$PIDFILE" ] && ours "$(cat "$PIDFILE")"; then
+  echo "A server started by this script is still running (pid $(cat "$PIDFILE")); stop it first." >&2
+  exit 1
+fi
+if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+  echo "Something already answers on port $PORT; not starting another server." >&2
+  exit 1
+fi
+
 mkdir -p "$SCRATCH/data"
 # Media is generated into a temporary folder and only moved into place once complete, so a
 # failed or interrupted run is redone next time instead of leaving a half-made library.
@@ -68,28 +85,19 @@ if [ ! -f "$SCRATCH/media/.complete" ]; then
   mv "$SCRATCH/media.partial" "$SCRATCH/media"
 fi
 
-if [ -f "$SCRATCH/server.pid" ] && ps -p "$(cat "$SCRATCH/server.pid")" -o command= 2>/dev/null | grep -q "start.sh"; then
-  echo "A server started by this script is still running (pid $(cat "$SCRATCH/server.pid")); stop it first." >&2
-  exit 1
-fi
-if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
-  echo "Something already answers on port $PORT; not starting another server." >&2
-  exit 1
-fi
-
 cd "$SERVER_DIR"
 nohup ./start.sh --host 127.0.0.1 --port "$PORT" \
   --data-dir "$SCRATCH/data" --media "$SCRATCH/media" > "$SCRATCH/server.log" 2>&1 &
-echo $! > "$SCRATCH/server.pid"
+echo $! > "$PIDFILE"
 
 for _ in $(seq 1 600); do
-  if [ -f "$SCRATCH/server.pid" ] && ps -p "$(cat "$SCRATCH/server.pid")" -o command= 2>/dev/null | grep -q "start.sh"; then
-  echo "A server started by this script is still running (pid $(cat "$SCRATCH/server.pid")); stop it first." >&2
-  exit 1
-fi
-if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
-    echo "Server up on http://127.0.0.1:$PORT (pid $(cat "$SCRATCH/server.pid"), log $SCRATCH/server.log)"
+  if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+    echo "Server up on http://127.0.0.1:$PORT (pid $(cat "$PIDFILE"), log $SCRATCH/server.log)"
     exit 0
+  fi
+  if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    echo "start.sh exited; see $SCRATCH/server.log" >&2
+    exit 1
   fi
   sleep 1
 done
