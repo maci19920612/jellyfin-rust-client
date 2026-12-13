@@ -117,6 +117,7 @@ class MpvPlayer(
             when (event.event_id) {
                 MpvConstants.EVENT_SHUTDOWN -> return
                 MpvConstants.EVENT_LOG_MESSAGE -> event.data?.let { logMessage(MpvEventLogMessage(it)) }
+                MpvConstants.EVENT_COMMAND_REPLY -> if (event.error < 0) log("sub-add failed: ${api.mpv_error_string(event.error)}")
                 MpvConstants.EVENT_START_FILE -> update { reducer.onStartFile(it) }
                 MpvConstants.EVENT_FILE_LOADED -> {
                     update { reducer.onFileLoaded(it) }
@@ -179,12 +180,17 @@ class MpvPlayer(
         return audio to subtitles
     }
 
+    /**
+     * Adds the subtitles without waiting: `sub-add` downloads the file, and pause, seek or closing
+     * must not wait behind a slow server. mpv aborts any still running when the handle is destroyed.
+     */
     private fun addPendingSubtitles() {
         val subtitles = pendingSubtitles
         pendingSubtitles = emptyList()
-        if (subtitles.isEmpty()) return
-        submit {
-            for (s in subtitles) command("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: "")
+        for (s in subtitles) {
+            val args = arrayOf<String?>("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
+            val result = api.mpv_command_async(handle, SUB_ADD_REPLY, args)
+            if (result < 0) log("sub-add failed: ${api.mpv_error_string(result)}")
         }
     }
 
@@ -236,6 +242,7 @@ class MpvPlayer(
         const val POSITION_INTERVAL_S = 0.25
         const val POSITION_INTERVAL_NS = 250_000_000L
         const val WAIT_STEP_MS = 500L
+        const val SUB_ADD_REPLY = 1L
 
         val OBSERVED = listOf(
             "time-pos" to MpvConstants.FORMAT_DOUBLE,

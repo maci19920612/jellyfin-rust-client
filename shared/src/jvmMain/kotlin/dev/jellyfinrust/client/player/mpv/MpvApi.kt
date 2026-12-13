@@ -25,6 +25,9 @@ interface MpvApi : Library {
     fun mpv_command(handle: Pointer, args: Array<String?>): Int
     fun mpv_command_string(handle: Pointer, args: String): Int
 
+    /** Returns at once; the outcome arrives as an `EVENT_COMMAND_REPLY` carrying [replyUserdata]. */
+    fun mpv_command_async(handle: Pointer, replyUserdata: Long, args: Array<String?>): Int
+
     // Events
     fun mpv_observe_property(handle: Pointer, replyUserdata: Long, name: String, format: Int): Int
 

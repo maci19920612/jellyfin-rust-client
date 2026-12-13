@@ -118,6 +118,30 @@ class MpvPlayerTest {
     }
 
     @Test
+    fun aSlowSubtitleDoesntHoldUpOtherCommands() = runBlocking<Unit> {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/sub.srt") { exchange ->
+                Thread.sleep(4_000) // a stalled server
+                val body = "1\n00:00:00,000 --> 00:00:02,000\nHello\n".encodeToByteArray()
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            val p = newPlayer()
+            val subtitle = ExternalSubtitle("http://127.0.0.1:${server.address.port}/sub.srt", "Slow", "eng")
+            p.open(PlaybackSource.Local(MpvTestSupport.clipPath), listOf(subtitle), 0)
+            p.awaitState { it.status == PlayerStatus.Playing }
+            p.setPaused(true)
+            p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Paused }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun missingFileIsAnError() = runBlocking<Unit> {
         val p = newPlayer()
         p.open(PlaybackSource.Local("/does/not/exist.mkv"), emptyList(), 0)
