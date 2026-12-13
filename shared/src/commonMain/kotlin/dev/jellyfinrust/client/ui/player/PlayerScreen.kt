@@ -37,6 +37,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.playback.PlayerStatus
@@ -115,7 +117,12 @@ fun PlayerContent(
                 }
             },
     ) {
-        surface(Modifier.fillMaxSize())
+        // The picture comes after the controls for accessibility and exposes nothing: accessibility
+        // hit tests take the first child in that order whose bounds contain the point, whatever is
+        // drawn on top, so a full-size picture first would swallow every press on the controls.
+        Box(Modifier.fillMaxSize().clearAndSetSemantics { traversalIndex = 1f }) {
+            surface(Modifier.fillMaxSize())
+        }
         val status = ui.player.status
         if (ui.error != null) {
             PlayerError(ui.error) { onAction(PlayerAction.Close) }
