@@ -28,6 +28,9 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
         return Room.databaseBuilder<AppDatabase>(context.applicationContext, dirs.database.toString())
     }
 
+    /** MainActivity hides the system bars while it says so ([BindSystemBars]). */
+    override val windowController: WindowController = FullscreenState()
+
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)
 
     /** The picture and subtitles; the app draws its own controls on top. */

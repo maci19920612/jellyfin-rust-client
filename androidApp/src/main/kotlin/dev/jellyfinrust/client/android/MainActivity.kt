@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.jellyfinrust.client.Startup
+import dev.jellyfinrust.client.platform.BindSystemBars
 import dev.jellyfinrust.client.ui.App
 import dev.jellyfinrust.client.ui.StartupErrorScreen
 
@@ -22,7 +23,10 @@ class MainActivity : ComponentActivity() {
             var startup by remember { mutableStateOf<Startup?>(null) }
             LaunchedEffect(Unit) { startup = deferred.await() }
             when (val s = startup) {
-                is Startup.Ready -> App(s.graph)
+                is Startup.Ready -> {
+                    BindSystemBars(window, s.graph.platform.windowController)
+                    App(s.graph)
+                }
                 is Startup.Failed -> StartupErrorScreen(s.dataFolder, s.reason)
                 null -> Unit
             }
