@@ -21,9 +21,10 @@ class ClientInfoTest {
     }
 
     @Test
-    fun headerEscapesQuotesAndBackslashes() {
-        val header = authorizationHeader(ClientInfo(deviceName = "My \"Mac\" \\ 1", deviceId = "abc"), null)
-        assertTrue("Device=\"My \\\"Mac\\\" \\\\ 1\"" in header, header)
+    fun headerPercentEncodesWhatServersReadSpecially() {
+        // Upstream Jellyfin URL-decodes values and has no backslash escapes; a raw quote would end the value.
+        val header = authorizationHeader(ClientInfo(deviceName = "Bob's \"Work\" Mac \\ 1+2, 100%", deviceId = "abc"), null)
+        assertTrue("Device=\"Bob's %22Work%22 Mac %5C 1%2B2%2C 100%25\"" in header, header)
     }
 
     @Test
