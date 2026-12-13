@@ -36,6 +36,8 @@ data class BaseItemDto(
     @SerialName("SeriesPrimaryImageTag") val seriesPrimaryImageTag: String? = null,
     @SerialName("UserData") val userData: UserItemDataDto? = null,
     @SerialName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
+    /** `Virtual` for an episode without a file (missing, or announced and not out yet). */
+    @SerialName("LocationType") val locationType: String? = null,
 )
 
 @Serializable

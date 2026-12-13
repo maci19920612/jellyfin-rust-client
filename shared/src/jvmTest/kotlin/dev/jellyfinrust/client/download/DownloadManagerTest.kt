@@ -287,6 +287,8 @@ class DownloadManagerTest {
         h.serveSeries()
         h.extraEpisodes += episode("e4", number = 3) // listed, but no media source
         h.extraEpisodes += episode("e9", season = 9, number = 1)
+        // Announced, not out yet: listed as Virtual (a server could still list a source for it).
+        h.extraEpisodes += episode("e5", number = 4).copy(locationType = "Virtual", mediaSources = listOf(MediaSourceInfo("e5", "mp4", 10)))
 
         h.manager.requestSeries("s1")
         h.await("e3", DownloadState.Done)

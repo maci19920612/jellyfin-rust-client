@@ -222,8 +222,9 @@ class DownloadManager(
         null
     }
 
-    /** Missing (virtual) episodes are listed without a file: there is nothing to download. */
-    private fun downloadable(episodes: List<BaseItemDto>) = episodes.filter { !it.mediaSources.isNullOrEmpty() }
+    /** Missing or announced (Virtual) episodes have no file: there is nothing to download. The counts use the same rule. */
+    private fun downloadable(episodes: List<BaseItemDto>) =
+        episodes.filter { !it.mediaSources.isNullOrEmpty() && it.locationType != "Virtual" }
 
     /**
      * Series and season rows to write with a request's episodes. [fetched] ones come from the server

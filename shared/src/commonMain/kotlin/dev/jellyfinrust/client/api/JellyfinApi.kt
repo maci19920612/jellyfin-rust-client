@@ -207,41 +207,37 @@ class JellyfinApi(
         }.items
     }
 
-    /** How many episodes with a file a series has (missing and unaired ones left out), loading one bare item at most. */
-    suspend fun episodeCount(seriesId: String): Int {
-        val c = creds()
-        return call(ItemsResult.serializer(), c) {
-            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
-                auth(c.token)
-                parameter("userId", c.userId)
-                parameter("IsMissing", false)
-                parameter("IsUnaired", false) // announced, not out yet: no file, never queued
-                parameter("Limit", 1) // Jellyfin reads Limit=0 as no limit
-                parameter("Fields", "")
-                parameter("EnableImages", false)
-                parameter("EnableUserData", false)
-            }
-        }.totalRecordCount ?: 0
-    }
-
     /**
-     * The ids of the episodes with a file the server lists for a season, which can include specials
-     * from another season. Only ids: no extra fields, images or user data.
+     * The ids of the episodes of a series (or of one season, specials listed in it included) that
+     * can be downloaded: Virtual ones (missing, or announced and not out yet) are left out, the same
+     * rule the download queue uses. Bare items only (no fields, images or user data), a page at a time.
      */
-    suspend fun seasonEpisodeIds(seriesId: String, seasonId: String): Set<String> {
+    suspend fun downloadableEpisodeIds(seriesId: String, seasonId: String? = null, pageSize: Int = EPISODE_ID_PAGE): Set<String> {
         val c = creds()
-        return call(ItemsResult.serializer(), c) {
-            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
-                auth(c.token)
-                parameter("userId", c.userId)
-                parameter("seasonId", seasonId)
-                parameter("IsMissing", false)
-                parameter("IsUnaired", false) // announced, not out yet: no file, never queued
-                parameter("Fields", "")
-                parameter("EnableImages", false)
-                parameter("EnableUserData", false)
+        val seen = mutableSetOf<String>()
+        val ids = mutableSetOf<String>()
+        var start = 0
+        while (true) {
+            val page = call(ItemsResult.serializer(), c) {
+                http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
+                    auth(c.token)
+                    parameter("userId", c.userId)
+                    if (seasonId != null) parameter("seasonId", seasonId)
+                    parameter("IsMissing", false)
+                    parameter("StartIndex", start)
+                    parameter("Limit", pageSize)
+                    parameter("Fields", "")
+                    parameter("EnableImages", false)
+                    parameter("EnableUserData", false)
+                }
             }
-        }.items.mapTo(mutableSetOf()) { it.id }
+            val new = page.items.count { seen.add(it.id) }
+            page.items.filter { it.locationType != "Virtual" }.mapTo(ids) { it.id }
+            start += page.items.size
+            val total = page.totalRecordCount
+            // Done at a short page or the total; and when a page brings nothing new (a server ignoring StartIndex).
+            if (page.items.size < pageSize || new == 0 || (total != null && start >= total)) return ids
+        }
     }
 
     suspend fun resume(limit: Int = 12): List<BaseItemDto> {
@@ -366,6 +362,7 @@ class JellyfinApi(
 
     private companion object {
         const val MAX_POST_REDIRECTS = 5
+        const val EPISODE_ID_PAGE = 200
         const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
         const val RESOLVE_TIMEOUT_MS = 20_000L
     }

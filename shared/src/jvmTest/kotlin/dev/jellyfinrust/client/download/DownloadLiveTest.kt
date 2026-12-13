@@ -63,9 +63,9 @@ class DownloadLiveTest {
             val show = api.items(shows.id, listOf("Series"), 0, 50, Fields.GRID).items.first { it.name == "Test Show" }
             val movie = api.items(movies.id, listOf("Movie"), 0, 50, Fields.GRID).items.first { it.name == "Test Movie" }
 
-            assertEquals(3, api.episodeCount(show.id))
+            assertEquals(3, api.downloadableEpisodeIds(show.id).size)
             val season1 = api.seasons(show.id).first { it.indexNumber == 1 }
-            assertEquals(2, api.seasonEpisodeIds(show.id, season1.id).size)
+            assertEquals(2, api.downloadableEpisodeIds(show.id, season1.id).size)
             manager.requestSeries(show.id)
             manager.requestItem(movie.id)
             withTimeout(120_000) {

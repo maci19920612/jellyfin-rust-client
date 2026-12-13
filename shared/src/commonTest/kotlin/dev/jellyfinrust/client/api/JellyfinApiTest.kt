@@ -79,18 +79,23 @@ class JellyfinApiTest {
     }
 
     @Test
-    fun episodeCountLeavesOutMissingEpisodesAndLoadsNone() = runTest {
-        val api = api { respond("""{"Items":[],"TotalRecordCount":12}""", HttpStatusCode.OK, json) }
+    fun downloadableEpisodeIdsLeaveOutVirtualEpisodesAndAskForLittle() = runTest {
+        val api = api {
+            respond(
+                """{"Items":[{"Id":"e1","LocationType":"FileSystem"},{"Id":"e9","LocationType":"Virtual"},{"Id":"sp1"}],"TotalRecordCount":3}""",
+                HttpStatusCode.OK, json,
+            )
+        }
 
-        assertEquals(12, api.episodeCount("s1"))
+        // An announced episode not out yet is listed as Virtual, like a missing one: there is nothing to download.
+        assertEquals(setOf("e1", "sp1"), api.downloadableEpisodeIds("s1", "season-1"))
 
         val url = requests.single().url
         assertEquals("/Shows/s1/Episodes", url.encodedPath)
+        assertEquals("season-1", url.parameters["seasonId"])
         assertEquals("false", url.parameters["IsMissing"])
-        // Announced episodes not out yet have no file either (Jellyfin's IsMissing leaves them in).
-        assertEquals("false", url.parameters["IsUnaired"])
-        // Jellyfin reads Limit=0 as no limit: ask for one bare item and read the total.
-        assertEquals("1", url.parameters["Limit"])
+        assertEquals("0", url.parameters["StartIndex"])
+        assertEquals("200", url.parameters["Limit"])
         assertEquals("", url.parameters["Fields"])
         assertEquals("false", url.parameters["EnableImages"])
         assertEquals("false", url.parameters["EnableUserData"])
@@ -98,16 +103,29 @@ class JellyfinApiTest {
     }
 
     @Test
-    fun seasonEpisodeIdsLeavesOutMissingEpisodes() = runTest {
-        val api = api { respond("""{"Items":[{"Id":"e1"},{"Id":"sp1"}],"TotalRecordCount":2}""", HttpStatusCode.OK, json) }
+    fun downloadableEpisodeIdsPageThroughABigSeries() = runTest {
+        val api = api { request ->
+            val start = request.url.parameters["StartIndex"]!!.toInt()
+            val limit = request.url.parameters["Limit"]!!.toInt()
+            val items = (start until minOf(start + limit, 450)).joinToString(",") { "{\"Id\":\"e$it\"}" }
+            respond("""{"Items":[$items],"TotalRecordCount":450}""", HttpStatusCode.OK, json)
+        }
 
-        assertEquals(setOf("e1", "sp1"), api.seasonEpisodeIds("s1", "season-1"))
+        assertEquals((0 until 450).map { "e$it" }.toSet(), api.downloadableEpisodeIds("s1"))
 
-        val url = requests.single().url
-        assertEquals("/Shows/s1/Episodes", url.encodedPath)
-        assertEquals("season-1", url.parameters["seasonId"])
-        assertEquals("false", url.parameters["IsMissing"])
-        assertEquals("false", url.parameters["IsUnaired"])
+        assertEquals(listOf("0", "200", "400"), requests.map { it.url.parameters["StartIndex"] })
+        assertEquals(null, requests.first().url.parameters["seasonId"])
+    }
+
+    @Test
+    fun downloadableEpisodeIdsStopWhenTheServerIgnoresPaging() = runTest {
+        val api = api {
+            val items = (0 until 200).joinToString(",") { "{\"Id\":\"e$it\"}" }
+            respond("""{"Items":[$items],"TotalRecordCount":450}""", HttpStatusCode.OK, json) // always the first page
+        }
+
+        assertEquals(200, api.downloadableEpisodeIds("s1").size)
+        assertEquals(2, requests.size)
     }
 
     @Test
