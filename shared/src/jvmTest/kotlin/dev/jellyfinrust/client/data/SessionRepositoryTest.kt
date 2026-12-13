@@ -138,6 +138,16 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun slowServerStillSignsIn() = runTest {
+        server.on("/System/Info/Public") {
+            kotlinx.coroutines.delay(6_000) // DNS, TLS and a redirect on a weak mobile link
+            respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        server.auth()
+        assertEquals("srv1", repo().signIn("http://h", "admin", "admin").serverId)
+    }
+
+    @Test
     fun missingServerIdFallsBackToPublicInfo() = runTest {
         server.publicInfo()
         server.json("/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok"}""")

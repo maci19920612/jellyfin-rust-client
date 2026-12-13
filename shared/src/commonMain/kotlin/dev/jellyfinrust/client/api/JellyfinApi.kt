@@ -48,7 +48,8 @@ class JellyfinApi(
         val info = call(PublicSystemInfo.serializer(), rejected = null) {
             http.get("$baseUrl/System/Info/Public") {
                 auth(null)
-                timeout { requestTimeoutMillis = 5_000 }
+                // Room for slow DNS, TLS and a redirect on a weak link; a dead host still fails at connect.
+                timeout { requestTimeoutMillis = RESOLVE_TIMEOUT_MS }
             }.also { finalUrl = it.call.request.url }
         }
         return ResolvedServer(baseAfterRedirect(baseUrl, finalUrl), info)
@@ -297,5 +298,6 @@ class JellyfinApi(
     private companion object {
         const val MAX_POST_REDIRECTS = 5
         const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
+        const val RESOLVE_TIMEOUT_MS = 20_000L
     }
 }
