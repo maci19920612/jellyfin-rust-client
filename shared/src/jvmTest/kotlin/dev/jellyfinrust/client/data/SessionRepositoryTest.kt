@@ -71,10 +71,24 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun aPastedWebUiRouteFallsBackToTheServerAboveIt() = runTest {
+    fun aPastedWebUiRouteSuggestsTheServerAboveItWithoutSigningIn() = runTest {
+        // The password only goes where the user typed: the server above is offered, not used.
         server.publicInfo(); server.auth()
-        val session = repo().signIn("http://h/web/configurationpage?name=X", "admin", "admin")
-        assertEquals("http://h", session.serverUrl)
+        val error = assertFailsWith<SignInError.Other> {
+            repo().signIn("http://h/web/configurationpage?name=X", "admin", "admin")
+        }
+        assertEquals("There's no server at http://h/web/configurationpage, but there is one at http://h. Type that address to sign in there.", error.message)
+        assertNull(repo.session.value)
+        assertTrue(server.requests.none { it.url.encodedPath.endsWith("/Users/AuthenticateByName") })
+    }
+
+    @Test
+    fun aMissingServerUnderAWebFolderIsNotSwappedForAnotherServerAboveIt() = runTest {
+        // Jellyfin A at /web/jellyfin was removed (404); Jellyfin B answers at the root.
+        server.publicInfo(); server.auth()
+        assertFailsWith<SignInError.Other> { repo().signIn("http://h/web/jellyfin", "admin", "admin") }
+        assertNull(repo.session.value)
+        assertTrue(server.requests.none { it.url.encodedPath.endsWith("/Users/AuthenticateByName") })
     }
 
     @Test

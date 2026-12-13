@@ -90,16 +90,15 @@ class SessionRepository(
     }
 
     /**
-     * Resolves the address as typed; if it answers but isn't a server, and it looks like a pasted
-     * web UI page (`…/web/<route>`), tries the address above that `/web` folder instead.
+     * Resolves the address as typed. If it plainly isn't a server (nothing there, or a page that isn't
+     * Jellyfin) and looks like a pasted web UI page (`…/web/<route>`), checks the address above that
+     * `/web` folder only to suggest it: the password goes nowhere the user didn't type, since another
+     * server may answer higher up on the same host.
      */
     private suspend fun resolveTyped(base: String): ResolvedServer = try {
         api.resolveServer(base)
     } catch (e: ApiException) {
         val fallback = webUiFallback(base)
-        // Only when the address plainly isn't a server: nothing there, or a page that isn't Jellyfin.
-        // A server that is down, refusing or busy (5xx, 403, 429) keeps its address, so the password
-        // never goes to something else that happens to answer higher up on the same host.
         val notAServer = e is ApiException.NotFound || e is ApiException.InvalidResponse
         if (fallback == null || !notAServer) throw e
         try {
@@ -107,6 +106,7 @@ class SessionRepository(
         } catch (_: ApiException) {
             throw e
         }
+        throw SignInError.Other("There's no server at $base, but there is one at $fallback. Type that address to sign in there.")
     }
 
     /** Signs out at once; telling the server happens afterwards and never holds up the UI. */
