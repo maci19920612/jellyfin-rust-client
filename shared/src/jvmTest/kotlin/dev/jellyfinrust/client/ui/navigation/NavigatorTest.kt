@@ -61,6 +61,16 @@ class NavigatorTest {
     }
 
     @Test
+    fun disposeAllDisposesEveryModel() {
+        val nav = Navigator(Route.Home)
+        val home = nav.model(nav.current) { Model() }
+        nav.push(Route.Movie("m1"))
+        val movie = nav.model(nav.current) { Model() }
+        nav.disposeAll()
+        assertTrue(home.disposed && movie.disposed)
+    }
+
+    @Test
     fun sameRouteTwiceGetsSeparateModels() {
         val nav = Navigator(Route.Home)
         nav.push(Route.Movie("m1"))

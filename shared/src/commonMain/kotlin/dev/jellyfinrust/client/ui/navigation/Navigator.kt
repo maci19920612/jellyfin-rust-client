@@ -44,6 +44,12 @@ class Navigator(start: Route) {
         stack.add(Entry(route, nextKey++))
     }
 
+    /** Disposes every screen model; call when the UI goes away for good. */
+    fun disposeAll() {
+        models.values.toList().forEach { it.dispose() }
+        models.clear()
+    }
+
     @Suppress("UNCHECKED_CAST")
     fun <T : ScreenModel> model(entry: Entry, create: () -> T): T =
         models.getOrPut(entry.key, create) as T

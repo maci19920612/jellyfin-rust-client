@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ fun App(graph: AppGraph) {
     val session by graph.sessionRepository.session.collectAsState()
     val navigator = remember { Navigator(if (session == null) Route.Login else Route.Home) }
     val scope = rememberCoroutineScope()
+    DisposableEffect(navigator) { onDispose { navigator.disposeAll() } }
 
     LaunchedEffect(session == null) {
         val onLogin = navigator.current.route == Route.Login
