@@ -12,14 +12,17 @@ import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 
 class AndroidPlatformServices(private val context: Context) : PlatformServices {
     override val dirs = AppDirs(Path(context.filesDir.absolutePath))
     override val deviceName: String = Build.MODEL
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
 
-    override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> =
-        Room.databaseBuilder<AppDatabase>(context.applicationContext, dirs.database.toString())
+    override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> {
+        dirs.database.parent?.let { SystemFileSystem.createDirectories(it) }
+        return Room.databaseBuilder<AppDatabase>(context.applicationContext, dirs.database.toString())
+    }
 
     override fun createVideoPlayer(): VideoPlayer? = null
 
