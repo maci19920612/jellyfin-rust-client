@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.api
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ApiUrlsTest {
     private val base = "http://s:8096"
@@ -24,8 +25,18 @@ class ApiUrlsTest {
 
     @Test
     fun theTokenGoesInTheApiKeyParameter() {
-        assertEquals("http://s:8096/Videos/i1/stream?static=true&ApiKey=t%2Fk%3D", ApiUrls.withApiKey("http://s:8096/Videos/i1/stream?static=true", "t/k="))
-        assertEquals("http://s:8096/Videos/i1/i1/Subtitles/3/Stream.srt?ApiKey=tok", ApiUrls.withApiKey("http://s:8096/Videos/i1/i1/Subtitles/3/Stream.srt", "tok"))
+        assertEquals("http://s:8096/Videos/i1/stream?static=true&ApiKey=t%2Fk%3D", ApiUrls.withApiKey("http://s:8096/Videos/i1/stream?static=true", base, "t/k="))
+        assertEquals("http://s:8096/Videos/i1/i1/Subtitles/3/Stream.srt?ApiKey=tok", ApiUrls.withApiKey("http://s:8096/Videos/i1/i1/Subtitles/3/Stream.srt", base, "tok"))
+        assertEquals("https://host/jellyfin/Videos/i1/stream?ApiKey=tok", ApiUrls.withApiKey("https://host/jellyfin/Videos/i1/stream", "https://host/jellyfin", "tok"))
+    }
+
+    @Test
+    fun theTokenGoesOnlyIntoUrlsUnderTheServer() {
+        val server = "https://host/jellyfin"
+        assertNull(ApiUrls.withApiKey("https://host/other-app/Videos/i1/stream", server, "tok")) // same origin, another app
+        assertNull(ApiUrls.withApiKey("https://host/jellyfin/../other-app/x", server, "tok"))
+        assertNull(ApiUrls.withApiKey("https://host/jellyfin/Videos/..%2F..%2Fother-app/stream", server, "tok"))
+        assertNull(ApiUrls.withApiKey("https://cdn.example/jellyfin/Videos/i1/stream", server, "tok"))
     }
 
     @Test

@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.playback
 
+import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.UserItemDataDto
@@ -9,6 +10,8 @@ import dev.jellyfinrust.client.testing.testSession
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class PlaybackSourceResolverTest {
     private val item = movie("m1", positionTicks = 7_510_000_000).copy(
@@ -35,6 +38,26 @@ class PlaybackSourceResolverTest {
         assertEquals(PlaybackSource.Remote("http://h/Videos/m1/stream?static=true&mediaSourceId=ms1&ApiKey=tok"), resolved.source)
         assertEquals("ms1", resolved.mediaSourceId)
         assertEquals(item, resolved.item)
+    }
+
+    @Test
+    fun aServerUnderAPathGetsItsUrlsWithTheToken() = runTest {
+        val session = testSession.copy(serverUrl = "https://host/jellyfin")
+        val resolved = PlaybackSourceResolver(ItemSource { item }, { session }).resolve("m1")
+        assertEquals("https://host/jellyfin/Videos/m1/stream?static=true&mediaSourceId=ms1&ApiKey=tok", (resolved.source as PlaybackSource.Remote).url)
+        assertEquals("https://host/jellyfin/Videos/m1/ms1/Subtitles/3/Stream.srt?ApiKey=tok", resolved.subtitles.first().uri)
+    }
+
+    @Test
+    fun anIdThatWouldLeaveTheServersPathGetsNoToken() = runTest {
+        val session = testSession.copy(serverUrl = "https://host/jellyfin")
+        val escaping = item.copy(id = "../../other-app")
+        assertFailsWith<ApiException.InvalidResponse> { PlaybackSourceResolver(ItemSource { escaping }, { session }).resolve("x") }
+        // A media source id only escapes in the subtitles' path; the stream still plays without them.
+        val oddSource = item.copy(mediaSources = item.mediaSources!!.map { it.copy(id = "../../other-app") })
+        val resolved = PlaybackSourceResolver(ItemSource { oddSource }, { session }).resolve("m1")
+        assertEquals(emptyList(), resolved.subtitles)
+        assertTrue((resolved.source as PlaybackSource.Remote).url.endsWith("&ApiKey=tok"))
     }
 
     @Test

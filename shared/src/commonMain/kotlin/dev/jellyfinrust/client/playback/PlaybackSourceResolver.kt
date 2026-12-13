@@ -35,19 +35,19 @@ class PlaybackSourceResolver(
         val mediaSource = item.mediaSources?.firstOrNull()
         val subtitles = mediaSource?.mediaStreams.orEmpty()
             .filter { it.type == "Subtitle" && it.isExternal }
-            .map {
+            .mapNotNull {
+                val url = ApiUrls.subtitle(s.serverUrl, item.id, mediaSource!!.id, it.index, ApiUrls.subtitleFormat(it.codec))
                 ExternalSubtitle(
-                    uri = ApiUrls.withApiKey(
-                        ApiUrls.subtitle(s.serverUrl, item.id, mediaSource!!.id, it.index, ApiUrls.subtitleFormat(it.codec)),
-                        s.token,
-                    ),
+                    uri = ApiUrls.withApiKey(url, s.serverUrl, s.token) ?: return@mapNotNull null, // left out
                     title = it.title ?: it.displayTitle,
                     language = it.language,
                 )
             }
+        val stream = ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.serverUrl, s.token)
+            ?: throw ApiException.InvalidResponse(IllegalArgumentException("The item's id leads outside the server"))
         return ResolvedPlayback(
             item = item,
-            source = PlaybackSource.Remote(ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.token)),
+            source = PlaybackSource.Remote(stream),
             subtitles = subtitles,
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
