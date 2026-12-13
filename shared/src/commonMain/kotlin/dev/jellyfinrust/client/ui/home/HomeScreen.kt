@@ -1,6 +1,21 @@
 package dev.jellyfinrust.client.ui.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,10 +48,13 @@ fun HomeScreen(
     posterModel: (BaseItemDto) -> Any?,
     onOpen: (BaseItemDto) -> Unit,
     downloaded: (BaseItemDto) -> Boolean = { false },
+    landscapeModel: (BaseItemDto) -> Any? = { null },
+    libraryModel: (BaseItemDto) -> Any? = { null },
+    onOpenLibrary: (BaseItemDto) -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.onShown() }
-    HomeContent(state, posterModel, onOpen, model::reload, downloaded)
+    HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary)
 }
 
 @Composable
@@ -46,58 +64,113 @@ fun HomeContent(
     onOpen: (BaseItemDto) -> Unit,
     onRetry: () -> Unit,
     downloaded: (BaseItemDto) -> Boolean = { false },
+    landscapeModel: (BaseItemDto) -> Any? = { null },
+    libraryModel: (BaseItemDto) -> Any? = { null },
+    onOpenLibrary: (BaseItemDto) -> Unit = {},
 ) {
-    Box(Modifier.fillMaxSize().testTag("screen.home")) { HomeBody(state, posterModel, onOpen, onRetry, downloaded) }
-}
-
-@Composable
-private fun HomeBody(
-    state: Loadable<HomeData>,
-    posterModel: (BaseItemDto) -> Any?,
-    onOpen: (BaseItemDto) -> Unit,
-    onRetry: () -> Unit,
-    downloaded: (BaseItemDto) -> Boolean,
-) {
-    LoadableContent(state, onRetry) { data ->
-        if (data.resume.isEmpty() && data.latest.isEmpty()) {
-            EmptyView("Nothing here yet. Add media to a library on the server.")
-            return@LoadableContent
-        }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
-        ) {
-            if (data.resume.isNotEmpty()) {
-                item(key = "resume") { Section("Continue watching", data.resume, posterModel, onOpen, downloaded) }
+    Box(Modifier.fillMaxSize().testTag("screen.home")) {
+        LoadableContent(state, onRetry) { data ->
+            if (data.resume.isEmpty() && data.latest.isEmpty() && data.nextUp.isEmpty()) {
+                EmptyView("Nothing here yet. Add media to a library on the server.")
+                return@LoadableContent
             }
-            items(data.latest, key = { "latest-${it.library.id}" }) { row ->
-                Section("Latest in ${row.library.name}", row.items, posterModel, onOpen, downloaded)
+            // The web home's sections, in its order.
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(30.dp),
+            ) {
+                if (data.libraries.isNotEmpty()) {
+                    item(key = "media") {
+                        Section("My Media") {
+                            items(data.libraries, key = { it.id }) { library -> LibraryTile(library, libraryModel(library)) { onOpenLibrary(library) } }
+                        }
+                    }
+                }
+                if (data.resume.isNotEmpty()) {
+                    item(key = "resume") { LandscapeRow("Continue Watching", data.resume, landscapeModel, onOpen, downloaded) }
+                }
+                if (data.nextUp.isNotEmpty()) {
+                    item(key = "nextUp") { LandscapeRow("Next Up", data.nextUp, landscapeModel, onOpen, downloaded) }
+                }
+                items(data.latest, key = { "latest-${it.library.id}" }) { row ->
+                    Section("Recently Added in ${row.library.name}") {
+                        items(row.items, key = { it.id }) { item ->
+                            PosterCard(
+                                title = item.name,
+                                subtitle = posterSubtitle(item),
+                                imageModel = posterModel(item),
+                                progress = watchedFraction(item),
+                                downloaded = downloaded(item),
+                            ) { onOpen(item) }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Section(
+private fun Section(title: String, content: LazyListScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    }
+}
+
+/** 16:9 cards captioned as the web does: the series, then "S1E3 - Name"; a movie by its name and year. */
+@Composable
+private fun LandscapeRow(
     title: String,
     items: List<BaseItemDto>,
-    posterModel: (BaseItemDto) -> Any?,
+    landscapeModel: (BaseItemDto) -> Any?,
     onOpen: (BaseItemDto) -> Unit,
     downloaded: (BaseItemDto) -> Boolean,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(items, key = { it.id }) { item ->
-                PosterCard(
-                    title = if (item.type == "Episode") item.name else item.name,
-                    subtitle = posterSubtitle(item),
-                    imageModel = posterModel(item),
-                    progress = watchedFraction(item),
-                    downloaded = downloaded(item),
-                ) { onOpen(item) }
-            }
+    Section(title) {
+        items(items, key = { it.id }) { item ->
+            val episode = item.type == "Episode"
+            PosterCard(
+                title = if (episode) item.seriesName ?: item.name else item.name,
+                subtitle = if (episode) landscapeEpisodeLine(item) else item.productionYear?.toString(),
+                imageModel = landscapeModel(item),
+                progress = watchedFraction(item),
+                downloaded = downloaded(item),
+                width = LandscapeWidth,
+                aspect = 16f / 9f,
+                tag = "poster.${item.name}",
+            ) { onOpen(item) }
         }
     }
 }
+
+/** "S1E3 - Name", as under the web's landscape cards. */
+fun landscapeEpisodeLine(item: BaseItemDto): String {
+    val numbers = listOfNotNull(item.parentIndexNumber?.let { "S$it" }, item.indexNumber?.let { "E$it" }).joinToString("")
+    return if (numbers.isEmpty()) item.name else "$numbers - ${item.name}"
+}
+
+/** A My Media tile: the library's image dimmed under its name, or the web's dark blue with the name. */
+@Composable
+private fun LibraryTile(library: BaseItemDto, imageModel: Any?, onClick: () -> Unit) {
+    Box(
+        Modifier.width(LibraryTileWidth).aspectRatio(16f / 9f).clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFF004F6E))
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag("home.library.${library.name}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (imageModel != null) {
+            AsyncImage(
+                imageModel, contentDescription = null, contentScale = ContentScale.Crop,
+                colorFilter = ColorFilter.tint(Color.Black.copy(alpha = 0.45f), BlendMode.Darken),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Text(library.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+    }
+}
+
+private val LandscapeWidth = 272.dp
+private val LibraryTileWidth = 264.dp

@@ -6,6 +6,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.data.HomeData
 import dev.jellyfinrust.client.data.LatestRow
@@ -16,26 +19,51 @@ import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class HomeScreenUiTest {
     private val data = HomeData(
         resume = listOf(episode("e1", name = "Pilot")),
         latest = listOf(LatestRow(library("l1", "Movies", "movies"), listOf(movie("m1", "Test Movie")))),
+        libraries = listOf(library("l1", "Movies", "movies")),
+        nextUp = listOf(episode("e2", name = "Second")),
     )
 
     @Test
     fun showsSections() = runComposeUiTest {
         setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}) } }
-        onNodeWithText("Continue watching").assertExists()
-        onNodeWithText("Latest in Movies").assertExists()
+        // The web home's sections, in its order.
+        val titles = listOf("My Media", "Continue Watching", "Next Up", "Recently Added in Movies")
+        val tops = titles.map { onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
         onNodeWithTag("poster.Test Movie").assertExists()
+        onNodeWithTag("poster.Second").assertExists()
+    }
+
+    @Test
+    fun continueWatchingCardsAreWideAndPostersTall() = runComposeUiTest {
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}) } }
+        val wide = onNodeWithTag("poster.Pilot", useUnmergedTree = true).fetchSemanticsNode().children.first().size
+        val tall = onNodeWithTag("poster.Test Movie", useUnmergedTree = true).fetchSemanticsNode().children.first().size
+        assertTrue(wide.width > wide.height, "Continue Watching is 16:9")
+        assertTrue(tall.height > tall.width, "Recently Added is 2:3")
+    }
+
+    @Test
+    fun aLibraryTileOpensTheLibrary() = runComposeUiTest {
+        var opened: String? = null
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}, onOpenLibrary = { opened = it.id }) } }
+        onNodeWithTag("home.library.Movies").performClick()
+        assertEquals("l1", opened)
     }
 
     @Test
     fun clickOpensItem() = runComposeUiTest {
         var opened: String? = null
         setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, { opened = it.id }, {}) } }
+        // The fourth section, below the fold: scroll the page (the first scrollable) to it.
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3)
         onNodeWithTag("poster.Test Movie").performClick()
         assertEquals("m1", opened)
     }

@@ -38,6 +38,7 @@ import dev.jellyfinrust.client.ui.components.BackButton
 import dev.jellyfinrust.client.ui.components.SidebarItem
 import dev.jellyfinrust.client.ui.components.backdropModel
 import dev.jellyfinrust.client.ui.components.thumbModel
+import dev.jellyfinrust.client.ui.components.landscapeModel
 import dev.jellyfinrust.client.ui.details.MovieDetailsModel
 import dev.jellyfinrust.client.ui.details.MovieDetailsScreen
 import dev.jellyfinrust.client.ui.details.SeriesDetailsModel
@@ -92,6 +93,12 @@ fun App(graph: AppGraph) {
     val detailsPosterFor: (BaseItemDto) -> Any? = { item -> session?.let { posterModel(it, item, detailsPosterWidth) } }
     val backdropFor: (BaseItemDto) -> Any? = { item -> session?.let { backdropModel(it, item, BACKDROP_WIDTH_PX) } }
     val thumbFor: (BaseItemDto) -> Any? = { item -> session?.let { thumbModel(it, item, thumbWidth) } }
+    val landscapeWidth = posterWidthPx(272.dp)
+    val landscapeFor: (BaseItemDto) -> Any? = { item -> session?.let { landscapeModel(it, item, landscapeWidth) } }
+    val libraryWidth = posterWidthPx(264.dp)
+    val libraryImageFor: (BaseItemDto) -> Any? = { library ->
+        session?.let { s -> library.imageTags["Primary"]?.let { ApiUrls.image(s.serverUrl, library.id, tag = it, fillWidth = libraryWidth, fillHeight = libraryWidth * 9 / 16) } }
+    }
     val play: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id)) }
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
 
@@ -141,6 +148,9 @@ fun App(graph: AppGraph) {
                                     )
                                 },
                                 posterFor, open, isDownloaded,
+                                landscapeModel = landscapeFor,
+                                libraryModel = libraryImageFor,
+                                onOpenLibrary = { library -> navigator.push(Route.Library(library.id, library.name, library.collectionType)) },
                             )
                             Route.Downloads -> DownloadsScreen(
                                 navigator.model(entry) { DownloadsModel(graph.downloadManager) },

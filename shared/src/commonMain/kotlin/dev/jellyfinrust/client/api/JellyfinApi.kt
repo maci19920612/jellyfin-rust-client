@@ -278,6 +278,19 @@ class JellyfinApi(
         }.items
     }
 
+    /** The next episode to watch of each show in progress, as the web home's Next Up. */
+    suspend fun nextUp(limit: Int = 16): List<BaseItemDto> {
+        val c = creds()
+        return call(ItemsResult.serializer(), c) {
+            http.get("${c.baseUrl}/Shows/NextUp") {
+                auth(c.token)
+                parameter("UserId", c.userId)
+                parameter("Limit", limit)
+                parameter("Fields", "ProductionYear")
+            }
+        }.items
+    }
+
     suspend fun latest(parentId: String, limit: Int = 16): List<BaseItemDto> {
         val c = creds()
         return call(ListSerializer(BaseItemDto.serializer()), c) {

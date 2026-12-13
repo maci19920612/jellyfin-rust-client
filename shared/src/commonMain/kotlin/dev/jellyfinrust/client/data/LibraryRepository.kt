@@ -11,7 +11,13 @@ import kotlinx.coroutines.coroutineScope
 
 data class LatestRow(val library: BaseItemDto, val items: List<BaseItemDto>)
 
-data class HomeData(val resume: List<BaseItemDto>, val latest: List<LatestRow>)
+/** The web home's sections: My Media, Continue Watching, Next Up, then Recently Added per library. */
+data class HomeData(
+    val resume: List<BaseItemDto>,
+    val latest: List<LatestRow>,
+    val libraries: List<BaseItemDto> = emptyList(),
+    val nextUp: List<BaseItemDto> = emptyList(),
+)
 
 /** What the home screen needs. */
 fun interface HomeSource {
@@ -55,6 +61,7 @@ class LibraryRepository(
 
     override suspend fun home(): HomeData = coroutineScope {
         val resume = async { attempt { connectivity.guard { api.resume() } } }
+        val nextUp = async { attempt { connectivity.guard { api.nextUp() } } }
         // A broken library list leaves out the rows; offline or signed out still fails the screen.
         val libraries = attempt { libraries() }
         val latest = libraries.getOrDefault(emptyList()).map { library ->
@@ -63,9 +70,13 @@ class LibraryRepository(
         val resumeResult = resume.await()
         // Only what the app can open, and once each: rows key on item ids.
         fun shown(items: Result<List<BaseItemDto>>) = items.getOrDefault(emptyList()).filter { it.isOpenable() }.distinctBy { it.id }
+        val resumed = shown(resumeResult)
         val home = HomeData(
-            shown(resumeResult),
+            resumed,
             latest.map { (library, items) -> LatestRow(library, shown(items)) }.filter { it.items.isNotEmpty() },
+            libraries = libraries.getOrDefault(emptyList()),
+            // An episode already in Continue Watching isn't repeated, as on the web.
+            nextUp = shown(nextUp.await()).filter { next -> resumed.none { it.id == next.id } },
         )
         // Nothing to show because calls failed is an error with Retry, not an empty server.
         val failure = (listOf(resumeResult, libraries) + latest.map { it.second }).firstNotNullOfOrNull { it.exceptionOrNull() }

@@ -10,6 +10,7 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.inMemoryDb
 import dev.jellyfinrust.client.testing.library
+import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.series
 import io.ktor.client.engine.mock.respond
@@ -79,6 +80,19 @@ class LibraryRepositoryTest {
         val home = repo.home()
         assertEquals(listOf("m1"), home.resume.map { it.id })
         assertEquals(listOf("Movies"), home.latest.map { it.library.name })
+    }
+
+    @Test
+    fun homeHasTheLibrariesAndNextUpAsTheWebHomeDoes() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l3", "Shows", "tvshows"))))
+        server.json("/Users/u1/Items/Resume", items(emptyList()))
+        server.json("/Users/u1/Items/Latest", array(emptyList()))
+        server.json("/Shows/NextUp", items(listOf(episode("e2"))))
+        val home = repo.home()
+        assertEquals(listOf("Movies", "Shows"), home.libraries.map { it.name })
+        assertEquals(listOf("e2"), home.nextUp.map { it.id })
+        assertEquals("u1", server.requests.single { it.url.encodedPath == "/Shows/NextUp" }.url.parameters["UserId"])
     }
 
     @Test

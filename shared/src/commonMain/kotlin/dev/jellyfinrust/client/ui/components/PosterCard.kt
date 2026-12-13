@@ -56,6 +56,20 @@ fun posterModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     return ApiUrls.image(session.serverUrl, id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 3 / 2)
 }
 
+/**
+ * A 16:9 image for the web's landscape cards: an episode's own still, else the item's backdrop,
+ * else its thumb; null when it has none of them.
+ */
+fun landscapeModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
+    val (type, tag) = when {
+        item.type == "Episode" && item.imageTags["Primary"] != null -> "Primary" to item.imageTags.getValue("Primary")
+        item.backdropImageTags.isNotEmpty() -> "Backdrop" to item.backdropImageTags.first()
+        item.imageTags["Thumb"] != null -> "Thumb" to item.imageTags.getValue("Thumb")
+        else -> return null
+    }
+    return ApiUrls.image(session.serverUrl, item.id, type = type, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
+}
+
 /** A wide backdrop resized by the server, or null when the item has none. */
 fun backdropModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
     item.backdropImageTags.firstOrNull()?.let { tag ->
@@ -80,9 +94,9 @@ fun watchedFraction(item: BaseItemDto): Float? {
 fun posterWidthPx(width: Dp = PosterWidth): Int = with(LocalDensity.current) { width.roundToPx() }
 
 @Composable
-fun Poster(model: Any?, title: String, modifier: Modifier = Modifier) {
+fun Poster(model: Any?, title: String, modifier: Modifier = Modifier, aspect: Float = 2f / 3f) {
     Box(
-        modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier.aspectRatio(aspect).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         // The initial shows until the image arrives, and stays if there is none or it fails.
@@ -101,16 +115,20 @@ fun PosterCard(
     progress: Float?,
     downloaded: Boolean,
     width: Dp = PosterWidth,
+    /** 2:3 for posters, 16:9 for the web's landscape cards (Continue Watching, Next Up). */
+    aspect: Float = 2f / 3f,
+    tag: String = "poster.$title",
     onClick: () -> Unit,
 ) {
     Column(
         Modifier.width(width).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onClick)
             // Read as the title with a downloaded state: the badge must not replace the card's name.
             .semantics { if (downloaded) stateDescription = "Downloaded" }
-            .testTag("poster.$title"),
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally, // captions centred, as on the web
     ) {
         Box {
-            Poster(imageModel, title, Modifier.fillMaxWidth())
+            Poster(imageModel, title, Modifier.fillMaxWidth(), aspect)
             if (downloaded) {
                 Icon(
                     AppIcons.DownloadDone,
