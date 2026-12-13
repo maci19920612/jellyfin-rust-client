@@ -16,6 +16,8 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class AppGraphTest {
@@ -30,6 +32,43 @@ class AppGraphTest {
         graph.sessionRepository.signIn("http://h", "admin", "admin")
 
         withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        scope.cancel()
+    }
+
+    @Test
+    fun startupErrorIsReportedNotThrown() = runBlocking {
+        val platform = FakePlatformServices(database = { throw UnsatisfiedLinkError("no sqlite for this CPU") })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val result = AppGraph.startOrFail(platform, scope)
+        val failed = assertIs<Startup.Failed>(result)
+        assertEquals("no sqlite for this CPU", failed.reason)
+        assertEquals(platform.dirs.root.toString(), failed.dataFolder)
+        scope.cancel()
+    }
+
+    @Test
+    fun startupReturnsAStartedGraph() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        assertIs<Startup.Ready>(AppGraph.startOrFail(FakePlatformServices(), scope))
+        scope.cancel()
+    }
+
+    @Test
+    fun shutdownHookWaitsForPendingSignOut() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val logoutStarted = CompletableDeferred<Unit>()
+        var logoutDone = false
+        server.on("/Sessions/Logout") { logoutStarted.complete(Unit); delay(300); logoutDone = true; respond("", HttpStatusCode.NoContent) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+
+        graph.signOut()
+        logoutStarted.await()
+        pendingWorkShutdownHook(graph, timeoutMs = 2_000).run() // what the JVM runs on Cmd+Q or System.exit
+
+        assertTrue(logoutDone)
         scope.cancel()
     }
 

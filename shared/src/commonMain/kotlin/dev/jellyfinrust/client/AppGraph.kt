@@ -14,6 +14,7 @@ import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.ui.navigation.Navigator
 import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -24,6 +25,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+
+/** The outcome of starting the app. */
+sealed interface Startup {
+    data class Ready(val graph: AppGraph) : Startup
+    data class Failed(val dataFolder: String, val reason: String) : Startup
+}
 
 /** Builds and holds the app's long-lived objects. Create it with [AppGraph.create]. */
 class AppGraph private constructor(
@@ -88,6 +95,16 @@ class AppGraph private constructor(
     }
 
     companion object {
+        /** Builds and starts the graph, reporting any failure (including native library errors) instead of throwing. */
+        suspend fun startOrFail(platform: PlatformServices, scope: CoroutineScope): Startup = try {
+            Startup.Ready(create(platform, scope).also { it.start() })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            Startup.Failed(platform.dirs.root.toString(), e.message ?: e.toString())
+        }
+
         @OptIn(ExperimentalUuidApi::class)
         suspend fun create(
             platform: PlatformServices,

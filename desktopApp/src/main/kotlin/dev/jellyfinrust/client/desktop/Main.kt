@@ -6,6 +6,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.AppInfo
+import dev.jellyfinrust.client.Startup
+import dev.jellyfinrust.client.pendingWorkShutdownHook
 import dev.jellyfinrust.client.platform.DesktopPlatformServices
 import dev.jellyfinrust.client.ui.App
 import dev.jellyfinrust.client.ui.StartupErrorScreen
@@ -16,27 +18,23 @@ import kotlinx.coroutines.runBlocking
 
 fun main() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val platform = DesktopPlatformServices()
-    val graph = try {
-        runBlocking { AppGraph.create(platform, appScope).also { it.start() } }
-    } catch (e: Exception) {
-        e.printStackTrace()
-        application {
+    when (val startup = runBlocking { AppGraph.startOrFail(DesktopPlatformServices(), appScope) }) {
+        is Startup.Failed -> application {
             Window(onCloseRequest = ::exitApplication, title = AppInfo.NAME) {
-                StartupErrorScreen(platform.dirs.root.toString(), e.message ?: e.toString())
+                StartupErrorScreen(startup.dataFolder, startup.reason)
             }
         }
-        return
-    }
-    application {
-        Window(
-            onCloseRequest = ::exitApplication,
-            title = AppInfo.NAME,
-            state = rememberWindowState(width = 1280.dp, height = 800.dp),
-        ) {
-            App(graph)
+        is Startup.Ready -> {
+            Runtime.getRuntime().addShutdownHook(pendingWorkShutdownHook(startup.graph))
+            application {
+                Window(
+                    onCloseRequest = ::exitApplication,
+                    title = AppInfo.NAME,
+                    state = rememberWindowState(width = 1280.dp, height = 800.dp),
+                ) {
+                    App(startup.graph)
+                }
+            }
         }
     }
-    // Let a sign-out reach the server before the JVM exits.
-    runBlocking { graph.finishPendingWork(timeoutMs = 5_000) }
 }

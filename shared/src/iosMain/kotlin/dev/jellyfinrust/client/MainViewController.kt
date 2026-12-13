@@ -9,7 +9,6 @@ import androidx.compose.ui.window.ComposeUIViewController
 import dev.jellyfinrust.client.platform.IosPlatformServices
 import dev.jellyfinrust.client.ui.App
 import dev.jellyfinrust.client.ui.StartupErrorScreen
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
@@ -18,23 +17,17 @@ import platform.UIKit.UIViewController
 private val appScope = MainScope()
 
 /** The one AppGraph of the process, shared by every scene and view controller. */
-private val graph = appScope.async(start = CoroutineStart.LAZY) {
-    AppGraph.create(IosPlatformServices(), appScope).also { it.start() }
+private val startup = appScope.async(start = CoroutineStart.LAZY) {
+    AppGraph.startOrFail(IosPlatformServices(), appScope)
 }
 
 @Suppress("FunctionName", "unused") // Called from Swift.
 fun MainViewController(): UIViewController = ComposeUIViewController {
-    var ready by remember { mutableStateOf<AppGraph?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        try {
-            ready = graph.await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failure = e.message ?: e.toString()
-        }
+    var result by remember { mutableStateOf<Startup?>(null) }
+    LaunchedEffect(Unit) { result = startup.await() }
+    when (val s = result) {
+        is Startup.Ready -> App(s.graph)
+        is Startup.Failed -> StartupErrorScreen(s.dataFolder, s.reason)
+        null -> Unit
     }
-    failure?.let { StartupErrorScreen(IosPlatformServices().dirs.root.toString(), it) }
-    ready?.let { App(it) }
 }

@@ -17,10 +17,11 @@ import kotlinx.io.files.SystemTemporaryDirectory
 class FakePlatformServices(
     override val dirs: AppDirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-test-${System.nanoTime()}")),
     private val player: VideoPlayer? = null,
+    private val database: () -> RoomDatabase.Builder<AppDatabase> = { Room.inMemoryDatabaseBuilder<AppDatabase>() },
 ) : PlatformServices {
     override val deviceName = "Test"
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
-    override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> = Room.inMemoryDatabaseBuilder<AppDatabase>()
+    override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> = database()
     override fun createVideoPlayer(): VideoPlayer? = player
 
     @Composable
