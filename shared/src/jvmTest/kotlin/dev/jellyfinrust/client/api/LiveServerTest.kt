@@ -29,7 +29,7 @@ class LiveServerTest {
         val testMovie = api.item(page.items.first { it.name == "Test Movie" }.id)
         assertTrue(testMovie.mediaSources!!.first().size!! > 0)
         println("LIVE: views=${views.map { it.name }} movies=${page.items.map { it.name }} " +
-            "streams=${testMovie.mediaSources!!.first().mediaStreams.map { "${it.type}:${it.codec}:ext=${it.isExternal}" }}")
+            "streams=${testMovie.mediaSources.first().mediaStreams.map { "${it.type}:${it.codec}:ext=${it.isExternal}" }}")
         api.logout()
     }
 }

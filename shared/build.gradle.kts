@@ -12,6 +12,10 @@ plugins {
 
 kotlin {
     jvmToolchain(21)
+    compilerOptions {
+        // Room's generated database constructor is an expect/actual object.
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
 
     listOf(
         iosArm64(),

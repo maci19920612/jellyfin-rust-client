@@ -1,0 +1,80 @@
+package dev.jellyfinrust.client.data
+
+import dev.jellyfinrust.client.api.ApiException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ConnectivityTest {
+    @Test
+    fun startsUnknownThenOnline() = runTest {
+        val c = Connectivity(backgroundScope, probe = { true })
+        assertEquals(ConnectionState.Unknown, c.state.value)
+        c.start()
+        runCurrent()
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun offlineProbesEvery30s() = runTest {
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { calls++; false })
+        c.start()
+        advanceTimeBy(65_000)
+        runCurrent()
+        assertEquals(3, calls)
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun probeExceptionCountsAsOffline() = runTest {
+        val c = Connectivity(backgroundScope, probe = { throw IOException("down") })
+        c.start()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun failureTriggersProbe() = runTest {
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { calls++; true })
+        c.start()
+        runCurrent()
+        c.reportFailure()
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun guardReportsNetworkErrors() = runTest {
+        var calls = 0
+        var up = true
+        val c = Connectivity(backgroundScope, probe = { calls++; up })
+        c.start()
+        runCurrent()
+        up = false
+        assertFailsWith<ApiException.Network> { c.guard { throw ApiException.Network(IOException("x")) } }
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun recoversWhenServerComesBack() = runTest {
+        var up = false
+        val c = Connectivity(backgroundScope, probe = { up })
+        c.start()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
+        up = true
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+}

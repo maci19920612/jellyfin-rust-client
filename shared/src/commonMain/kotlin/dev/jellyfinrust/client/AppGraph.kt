@@ -1,0 +1,71 @@
+package dev.jellyfinrust.client
+
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.ClientInfo
+import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.Connectivity
+import dev.jellyfinrust.client.data.SessionRepository
+import dev.jellyfinrust.client.data.credentials
+import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.data.db.KeyValueEntity
+import dev.jellyfinrust.client.platform.PlatformServices
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+/** Builds and holds the app's long-lived objects. Create it with [AppGraph.create]. */
+class AppGraph private constructor(
+    val platform: PlatformServices,
+    val scope: CoroutineScope,
+    val database: AppDatabase,
+    val clientInfo: ClientInfo,
+    val http: HttpClient,
+) {
+    val sessionRepository: SessionRepository
+    val api: JellyfinApi
+    val connectivity: Connectivity
+
+    init {
+        lateinit var sessions: SessionRepository
+        api = JellyfinApi(http, clientInfo) { sessions.session.value?.credentials() }
+        sessions = SessionRepository(database.sessionDao(), api)
+        sessionRepository = sessions
+        connectivity = Connectivity(scope, probe = {
+            val session = sessions.session.value
+            session != null && try {
+                api.publicInfo(session.serverUrl)
+                true
+            } catch (_: ApiException) {
+                false
+            }
+        })
+    }
+
+    /** Loads the stored session and starts watching the server. */
+    suspend fun start() {
+        sessionRepository.load()
+        connectivity.start()
+    }
+
+    companion object {
+        @OptIn(ExperimentalUuidApi::class)
+        suspend fun create(platform: PlatformServices, scope: CoroutineScope): AppGraph {
+            val database = platform.databaseBuilder()
+                .setDriver(BundledSQLiteDriver())
+                .setQueryCoroutineContext(Dispatchers.IO)
+                .build()
+            val keyValues = database.keyValueDao()
+            val deviceId = keyValues.get(DEVICE_ID_KEY)
+                ?: Uuid.random().toString().also { keyValues.put(KeyValueEntity(DEVICE_ID_KEY, it)) }
+            val clientInfo = ClientInfo(deviceName = platform.deviceName, deviceId = deviceId)
+            return AppGraph(platform, scope, database, clientInfo, createHttpClient(platform.httpEngine))
+        }
+
+        private const val DEVICE_ID_KEY = "device_id"
+    }
+}
