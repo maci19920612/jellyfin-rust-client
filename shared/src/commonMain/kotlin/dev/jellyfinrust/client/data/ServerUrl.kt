@@ -5,10 +5,9 @@ package dev.jellyfinrust.client.data
  * scheme, and drops a trailing `/`, a `/web` page path, a query and a fragment.
  */
 fun normalizeServerUrl(input: String): String {
-    var url = input.trim()
+    var url = input.trim().substringBefore('#').substringBefore('?')
     require(url.isNotEmpty()) { "Enter a server address" }
-    if ("://" !in url) url = "http://$url"
-    url = url.substringBefore('#').substringBefore('?')
+    if (!Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(url)) url = "http://$url"
     val schemeEnd = url.indexOf("://") + 3
     val pathStart = url.indexOf('/', schemeEnd).takeIf { it >= 0 } ?: url.length
     var path = url.substring(pathStart)

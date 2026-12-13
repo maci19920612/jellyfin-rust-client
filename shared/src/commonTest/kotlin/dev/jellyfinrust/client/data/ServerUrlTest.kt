@@ -27,6 +27,10 @@ class ServerUrlTest {
     fun trimsSpaces() = assertEquals("http://h:8096", normalizeServerUrl("  http://h:8096  "))
 
     @Test
+    fun schemeInQueryDoesNotCount() =
+        assertEquals("http://192.168.1.10:8096", normalizeServerUrl("192.168.1.10:8096/web/index.html?redirect=http://x"))
+
+    @Test
     fun blankThrows() {
         val e = assertFailsWith<IllegalArgumentException> { normalizeServerUrl("   ") }
         assertEquals("Enter a server address", e.message)
