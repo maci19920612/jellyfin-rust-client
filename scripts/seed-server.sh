@@ -11,9 +11,11 @@ AUTH='MediaBrowser Client="seed-script", Device="cli", DeviceId="seed-script", V
 JSON=(-H "Content-Type: application/json")
 
 if curl -sf "$BASE/Startup/Configuration" >/dev/null 2>&1; then
+  # Each step may already be done by an earlier, interrupted run; keep going to Complete.
   curl -sf -X POST "$BASE/Startup/Configuration" "${JSON[@]}" \
-    -d '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}'
-  curl -sf -X POST "$BASE/Startup/User" "${JSON[@]}" -d '{"Name":"admin","Password":"admin"}'
+    -d '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}' || true
+  curl -sf -X POST "$BASE/Startup/User" "${JSON[@]}" -d '{"Name":"admin","Password":"admin"}' \
+    || echo "The first user already exists; continuing."
   curl -sf -X POST "$BASE/Startup/Complete"
   echo "Startup wizard completed."
 fi
