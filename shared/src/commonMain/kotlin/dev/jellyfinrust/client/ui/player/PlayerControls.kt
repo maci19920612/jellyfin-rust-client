@@ -1,6 +1,18 @@
 package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SliderDefaults
+import dev.jellyfinrust.client.ui.theme.JfColors
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Instant
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,8 +52,9 @@ import dev.jellyfinrust.client.ui.theme.AppIcons
 import kotlin.math.roundToInt
 
 /**
- * The bottom bar: play/pause, the seek bar and time, mute and volume, the audio and subtitle menus
- * (each shown only when there is something to pick), and fullscreen.
+ * The bottom bar, laid out as the web player's: the seek row (elapsed, seek bar, what is left),
+ * then rewind, play/pause, fast-forward and the end time on the left, and the subtitle and audio
+ * menus (each only when there is something to pick), volume and fullscreen on the right.
  */
 @Composable
 fun PlayerControls(
@@ -53,59 +66,83 @@ fun PlayerControls(
     onVolume: (Int) -> Unit,
     modifier: Modifier = Modifier,
     onMenuOpenChanged: (Boolean) -> Unit = {},
+    now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     val player = ui.player
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
-        ControlButton(
-            if (playing) AppIcons.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", "player.playPause",
-        ) { onAction(PlayerAction.TogglePause) }
-        SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
-        Text(
-            "${formatPosition(player.positionMs)} / ${formatPosition(player.durationMs)}",
-            color = Color.White,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("player.time"),
-        )
-        ControlButton(
-            if (player.muted) AppIcons.VolumeOff else AppIcons.VolumeUp, if (player.muted) "Unmute" else "Mute", "player.mute",
-        ) { onAction(PlayerAction.ToggleMute) }
-        VolumeSlider(player.volume, onVolume)
-        if (player.audioTracks.isNotEmpty()) {
-            TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
-                for (track in player.audioTracks) {
-                    TrackItem(track.label(), track.selected, "player.audio.${track.id}") {
+    val remainingMs = (player.durationMs - player.positionMs).coerceAtLeast(0)
+    Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TimeText(formatPosition(player.positionMs), "player.time")
+            SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
+            TimeText("-" + formatPosition(remainingMs), "player.remaining")
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
+            ControlButton(AppIcons.FastRewind, "Rewind 10 seconds", "player.rewind") { onAction(PlayerAction.SeekBy(-REWIND_MS)) }
+            ControlButton(
+                if (playing) AppIcons.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", "player.playPause",
+            ) { onAction(PlayerAction.TogglePause) }
+            ControlButton(AppIcons.FastForward, "Fast-forward 30 seconds", "player.fastForward") { onAction(PlayerAction.SeekBy(FAST_FORWARD_MS)) }
+            if (player.durationMs > 0) {
+                Text(
+                    endsAtLabel(now(), remainingMs),
+                    color = Color.White, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (player.subtitleTracks.isNotEmpty()) {
+                TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
+                    TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
                         dismiss()
-                        onSelectAudio(track.id)
+                        onSelectSubtitle(null)
+                    }
+                    for (track in player.subtitleTracks) {
+                        TrackItem(track.label(), track.selected, "player.subtitle.${track.id}") {
+                            dismiss()
+                            onSelectSubtitle(track.id)
+                        }
                     }
                 }
             }
-        }
-        if (player.subtitleTracks.isNotEmpty()) {
-            TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
-                TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
-                    dismiss()
-                    onSelectSubtitle(null)
-                }
-                for (track in player.subtitleTracks) {
-                    TrackItem(track.label(), track.selected, "player.subtitle.${track.id}") {
-                        dismiss()
-                        onSelectSubtitle(track.id)
+            if (player.audioTracks.isNotEmpty()) {
+                TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
+                    for (track in player.audioTracks) {
+                        TrackItem(track.label(), track.selected, "player.audio.${track.id}") {
+                            dismiss()
+                            onSelectAudio(track.id)
+                        }
                     }
                 }
             }
+            ControlButton(
+                if (player.muted) AppIcons.VolumeOff else AppIcons.VolumeUp, if (player.muted) "Unmute" else "Mute", "player.mute",
+            ) { onAction(PlayerAction.ToggleMute) }
+            VolumeSlider(player.volume, onVolume)
+            ControlButton(
+                if (ui.fullscreen) AppIcons.FullscreenExit else AppIcons.Fullscreen,
+                if (ui.fullscreen) "Leave fullscreen" else "Fullscreen",
+                "player.fullscreen",
+            ) { onAction(PlayerAction.ToggleFullscreen) }
         }
-        ControlButton(
-            if (ui.fullscreen) AppIcons.FullscreenExit else AppIcons.Fullscreen,
-            if (ui.fullscreen) "Leave fullscreen" else "Fullscreen",
-            "player.fullscreen",
-        ) { onAction(PlayerAction.ToggleFullscreen) }
     }
 }
+
+@Composable
+private fun TimeText(text: String, tag: String) {
+    Text(text, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(tag))
+}
+
+/** "Ends at 11:22 PM": when playing on from now would reach the end, to the minute. */
+fun endsAtLabel(nowMs: Long, remainingMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val end = Instant.fromEpochMilliseconds(nowMs + remainingMs).toLocalDateTime(zone)
+    val hour12 = if (end.hour % 12 == 0) 12 else end.hour % 12
+    val minute = end.minute.toString().padStart(2, '0')
+    return "Ends at $hour12:$minute ${if (end.hour < 12) "AM" else "PM"}"
+}
+
+private const val REWIND_MS = 10_000L
+private const val FAST_FORWARD_MS = 30_000L
 
 @Composable
 private fun ControlButton(icon: ImageVector, description: String, tag: String, onClick: () -> Unit) {
@@ -129,7 +166,10 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
             dragged = null
         },
         enabled = durationMs > 0,
-        modifier = modifier.testTag("player.seek"),
+        colors = WebSliderColors,
+        thumb = { WebThumb() },
+        track = { WebTrack(it.value / duration) },
+        modifier = modifier.height(20.dp).testTag("player.seek"),
     )
 }
 
@@ -141,7 +181,10 @@ private fun VolumeSlider(volume: Int, onVolume: (Int) -> Unit) {
     Slider(
         state = state,
         onValueChange = { onVolume(it.roundToInt()) },
-        modifier = Modifier.width(100.dp).testTag("player.volume"),
+        colors = WebSliderColors,
+        thumb = { WebThumb() },
+        track = { WebTrack(it.value / 100f) },
+        modifier = Modifier.width(100.dp).height(20.dp).testTag("player.volume"),
     )
 }
 
@@ -184,4 +227,27 @@ private fun TrackItem(label: String, selected: Boolean, tag: String, onClick: ()
         },
         modifier = Modifier.testTag(tag).semantics { this.selected = selected },
     )
+}
+
+/** The web player's sliders: a thin accent track on a faint one, and a small round thumb. */
+private val WebSliderColors
+    @Composable get() = SliderDefaults.colors(
+        thumbColor = JfColors.Accent,
+        activeTrackColor = JfColors.Accent,
+        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+        disabledThumbColor = Color.White.copy(alpha = 0.4f),
+        disabledInactiveTrackColor = Color.White.copy(alpha = 0.15f),
+    )
+
+@Composable
+private fun WebThumb() {
+    Box(Modifier.size(14.dp).background(JfColors.Accent, CircleShape))
+}
+
+@Composable
+private fun WebTrack(value: Float) {
+    val fraction = value.coerceIn(0f, 1f)
+    Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(2.dp))) {
+        Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(JfColors.Accent, RoundedCornerShape(2.dp)))
+    }
 }

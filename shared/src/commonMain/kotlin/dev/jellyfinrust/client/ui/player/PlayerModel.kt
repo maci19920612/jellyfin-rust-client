@@ -287,7 +287,14 @@ class PlayerModel(
     }
 
     private fun titleOf(item: BaseItemDto): String =
-        if (item.type == "Episode" && item.seriesName != null) "${item.seriesName} · ${episodeLabel(item)}" else item.name
+        if (item.type == "Episode" && item.seriesName != null) {
+            listOf(item.seriesName, episodeNumbers(item), item.name).filter { it.isNotEmpty() }.joinToString(" - ")
+        } else {
+            item.name
+        }
+
+    private fun episodeNumbers(item: BaseItemDto): String =
+        listOfNotNull(item.parentIndexNumber?.let { "S$it" }, item.indexNumber?.let { "E$it" }).joinToString(":")
 
     companion object {
         const val UNSUPPORTED = "Playback isn't supported on this device yet."

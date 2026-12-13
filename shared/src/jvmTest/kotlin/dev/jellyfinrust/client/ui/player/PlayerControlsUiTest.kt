@@ -134,4 +134,19 @@ class PlayerControlsUiTest {
         onNodeWithTag("player.subtitleMenu").assertDoesNotExist()
         onNodeWithTag("player.time").assertExists()
     }
+
+    @Test
+    fun rewindAndFastForwardStepLikeTheWebPlayer() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.rewind").performClick()
+        onNodeWithTag("player.fastForward").performClick()
+        assertEquals(listOf<PlayerAction>(PlayerAction.SeekBy(-10_000), PlayerAction.SeekBy(30_000)), actions)
+    }
+
+    @Test
+    fun endsAtIsNowPlusWhatIsLeft() {
+        // 30 s left at 23:59:45 UTC ends at 00:00:15: the next minute shown is 12:00 AM.
+        assertEquals("Ends at 12:00 AM", endsAtLabel(nowMs = 86_385_000, remainingMs = 30_000, zone = kotlinx.datetime.TimeZone.UTC))
+        assertEquals("Ends at 1:39 PM", endsAtLabel(nowMs = 12 * 3_600_000L, remainingMs = 5_969_000, zone = kotlinx.datetime.TimeZone.UTC))
+    }
 }

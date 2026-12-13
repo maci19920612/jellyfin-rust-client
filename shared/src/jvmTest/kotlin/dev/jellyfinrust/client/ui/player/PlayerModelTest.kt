@@ -87,7 +87,7 @@ class PlayerModelTest {
     fun episodeTitleNamesTheSeries() = runTest {
         val m = model(resolver = { resolved.copy(item = episode("e1", number = 2, name = "Pilot")) })
         runCurrent()
-        assertEquals("Series s1 · S1:E2 · Pilot", m.ui.value.title)
+        assertEquals("Series s1 - S1:E2 - Pilot", m.ui.value.title) // as the web player titles it
         m.dispose()
     }
 

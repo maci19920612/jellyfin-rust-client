@@ -35,7 +35,9 @@ class PlayerScreenUiTest {
     @Test
     fun showsTime() = runComposeUiTest {
         setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = {}, onSeek = {}) } }
-        onNodeWithTag("player.time").assertTextEquals("12:31 / 1:52:00")
+        // As on the web: elapsed on the left of the seek bar, what is left on its right.
+        onNodeWithTag("player.time").assertTextEquals("12:31")
+        onNodeWithTag("player.remaining").assertTextEquals("-1:39:29")
         onNodeWithText("Test Movie").assertExists()
     }
 
