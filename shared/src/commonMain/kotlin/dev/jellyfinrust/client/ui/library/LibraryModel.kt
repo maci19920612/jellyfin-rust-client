@@ -102,11 +102,18 @@ class LibraryModel(
         val start = nextStart
         scope.launch {
             try {
-                val paged = fetchUntilNew(current.value.items, start, LibraryRepository.PAGE_SIZE) { from ->
+                val before = current.value.items
+                val paged = fetchUntilNew(before, start, LibraryRepository.PAGE_SIZE) { from ->
                     source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE)
                 }
                 nextStart = paged.nextStart
-                current.update { it.copy(items = paged.items, endReached = paged.endReached, loadingMore = false) }
+                // Append only the new items to the list as it is now: a refresh may have swapped in
+                // newer copies of the loaded ones meanwhile.
+                val added = paged.items.drop(before.size)
+                current.update { s ->
+                    val shown = s.items.mapTo(HashSet()) { it.id }
+                    s.copy(items = s.items + added.filter { it.id !in shown }, endReached = paged.endReached, loadingMore = false)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

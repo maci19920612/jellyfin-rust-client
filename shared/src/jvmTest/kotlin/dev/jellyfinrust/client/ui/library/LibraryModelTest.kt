@@ -247,4 +247,32 @@ class LibraryModelTest {
         assertEquals(listOf(listOf("m3"), listOf("m3")), byIdRequests)
         assertEquals(60_000_000L, m.state.value.items[3].userData?.playbackPositionTicks)
     }
+
+    @Test
+    fun aPageLandingAfterTheRefreshKeepsTheRefreshedItem() = runTest {
+        val reportsIn = CompletableDeferred<Unit>()
+        val secondPage = CompletableDeferred<Unit>()
+        val source = PageSource { l, c, start, limit ->
+            if (start == 50) secondPage.await()
+            fake.page(l, c, start, limit)
+        }
+        val m = LibraryModel(
+            source, "l1", "movies", StandardTestDispatcher(testScheduler),
+            beforeRefresh = { reportsIn.await() }, changes = changes, byIds = byIds,
+        )
+        runCurrent()
+        changes.record(listOf("m3")) // played from 10 % to 60 %
+        positions = mapOf("m3" to 360_000_000L)
+        m.onShown() // 1. waits for the stop report
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40) // 2. the next page is asked for meanwhile
+        runCurrent()
+        reportsIn.complete(Unit) // 3. the refresh swaps in the new m3
+        runCurrent()
+        assertEquals(360_000_000L, m.state.value.items[3].userData?.playbackPositionTicks)
+        secondPage.complete(Unit) // 4. then the page lands
+        runCurrent()
+        assertEquals(100, m.state.value.items.size)
+        assertEquals(360_000_000L, m.state.value.items[3].userData?.playbackPositionTicks)
+    }
 }
