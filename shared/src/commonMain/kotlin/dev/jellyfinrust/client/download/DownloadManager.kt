@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -102,10 +103,14 @@ class DownloadManager(
     private val ioContext: CoroutineContext = Dispatchers.IO,
 ) : DownloadsSource, DownloadControls {
     private class Running(val owner: Owner, val itemId: String, val job: Job)
+    private data class ItemKey(val owner: Owner, val itemId: String)
 
-    /** Guards row state changes against the running transfer, and [running]. */
+    /** Guards row state changes against the running transfer, [running] and [deleting]. */
     private val mutex = Mutex()
     private var running: Running? = null
+
+    /** Items whose delete is removing files; the worker doesn't start them until it is done. */
+    private val deleting = mutableMapOf<ItemKey, Int>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var started = false
 
@@ -164,22 +169,25 @@ class DownloadManager(
             "Series" -> return@withContext requestSeries(itemId)
             "Season" -> return@withContext requestSeason(item.seriesId ?: throw ApiException.NotFound(), itemId)
         }
+        val o = s.owner()
         val seriesId = item.seriesId
-        if (item.type == "Episode" && seriesId != null) {
-            val o = s.owner()
+        val plan = if (item.type == "Episode" && seriesId != null) {
             val series = if (containers.get(o.serverId, o.userId, seriesId) == null) api.item(seriesId) else null
             val seasonId = item.seasonId
             val season = when {
                 seasonId == null || containers.get(o.serverId, o.userId, seasonId) != null -> null
                 else -> try {
                     api.item(seasonId)
-                } catch (e: ApiException.NotFound) {
-                    syntheticSeason(item)
+                } catch (_: ApiException.NotFound) {
+                    null
                 }
             }
-            writeContainers(o, seriesId, series, listOfNotNull(season))
+            // The made-up rows cover a series or season row a delete removed after the check above.
+            ContainerPlan(seriesId, listOfNotNull(series, season), listOfNotNull(syntheticSeries(item), seasonId?.let { syntheticSeason(item) }))
+        } else {
+            null
         }
-        queue(s.owner(), listOf(item), seriesId)
+        queue(o, listOf(item), seriesId, plan)
     }
 
     /** Queues every episode the season has now. */
@@ -188,8 +196,7 @@ class DownloadManager(
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
         val episodes = api.episodes(seriesId, seasonId)
-        writeContainers(s.owner(), seriesId, series, seasonsOf(episodes, seasons, seriesId))
-        queue(s.owner(), episodes, seriesId)
+        queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
     /** Queues every episode the series has now. */
@@ -198,19 +205,28 @@ class DownloadManager(
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
         val episodes = api.episodes(seriesId)
-        writeContainers(s.owner(), seriesId, series, seasonsOf(episodes, seasons, seriesId))
-        queue(s.owner(), episodes, seriesId)
+        queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
     private fun requireSession(): Session = session.value ?: throw ApiException.Unauthorized()
 
-    /** The seasons the episodes belong to, from the server's list or else made up from the episode. */
-    private fun seasonsOf(episodes: List<BaseItemDto>, seasons: List<BaseItemDto>, seriesId: String): List<BaseItemDto> {
+    /**
+     * Series and season rows to write with a request's episodes. [fetched] ones come from the server
+     * and replace what is stored; [fallback] ones are made up from an episode and only fill a gap.
+     */
+    private class ContainerPlan(val seriesId: String, val fetched: List<BaseItemDto>, val fallback: List<BaseItemDto>)
+
+    /** The series, and the seasons its episodes belong to: from the server's list, or else made up from an episode. */
+    private fun containerPlan(seriesId: String, series: BaseItemDto, seasons: List<BaseItemDto>, episodes: List<BaseItemDto>): ContainerPlan {
         val byId = seasons.associateBy { it.id }
-        return episodes.mapNotNull { it.seasonId }.distinct().map { id ->
-            byId[id] ?: syntheticSeason(episodes.first { it.seasonId == id })
-        }.map { if (it.seriesId == null) it.copy(seriesId = seriesId) else it }
+        val used = episodes.mapNotNull { it.seasonId }.distinct()
+        val known = used.mapNotNull { byId[it] }
+        val madeUp = used.filter { it !in byId }.map { id -> syntheticSeason(episodes.first { it.seasonId == id }) }
+        return ContainerPlan(seriesId, listOf(series) + known, madeUp)
     }
+
+    private fun syntheticSeries(episode: BaseItemDto) =
+        BaseItemDto(id = episode.seriesId!!, name = episode.seriesName ?: "Unknown show", type = "Series")
 
     private fun syntheticSeason(episode: BaseItemDto) = BaseItemDto(
         id = episode.seasonId!!,
@@ -220,27 +236,31 @@ class DownloadManager(
         indexNumber = episode.parentIndexNumber,
     )
 
-    private suspend fun writeContainers(o: Owner, seriesId: String, series: BaseItemDto?, seasons: List<BaseItemDto>) {
-        val now = clock()
-        suspend fun put(item: BaseItemDto, kind: String, parent: String?, sortKey: Long) {
-            val createdAt = containers.get(o.serverId, o.userId, item.id)?.createdAt ?: now
+    /** Call under the lock, with the episode rows, so a delete's clean-up never runs in between. */
+    private suspend fun writeContainers(o: Owner, plan: ContainerPlan, now: Long) {
+        suspend fun put(item: BaseItemDto, existing: OfflineContainerEntity?) {
+            val isSeries = item.type == "Series"
             containers.upsert(
                 OfflineContainerEntity(
-                    itemId = AppDirs.safeId(item.id), serverId = o.serverId, userId = o.userId, kind = kind,
-                    seriesId = parent, title = item.name, sortKey = sortKey,
+                    itemId = AppDirs.safeId(item.id), serverId = o.serverId, userId = o.userId,
+                    kind = if (isSeries) "Series" else "Season",
+                    seriesId = if (isSeries) null else plan.seriesId,
+                    title = item.name,
+                    sortKey = if (isSeries) 0 else (item.indexNumber ?: 0).toLong(),
                     metadataJson = ApiJson.encodeToString(BaseItemDto.serializer(), item.copy(mediaSources = null)),
-                    createdAt = createdAt,
+                    createdAt = existing?.createdAt ?: now,
                 ),
             )
         }
-        if (series != null) put(series, "Series", null, 0)
-        for (season in seasons) put(season, "Season", seriesId, (season.indexNumber ?: 0).toLong())
+        for (item in plan.fetched) put(item, containers.get(o.serverId, o.userId, item.id))
+        for (item in plan.fallback) if (containers.get(o.serverId, o.userId, item.id) == null) put(item, null)
     }
 
     /** Adds rows for [items]; done, queued and running ones are left alone, paused and failed ones re-queued. */
-    private suspend fun queue(o: Owner, items: List<BaseItemDto>, seriesId: String?) {
+    private suspend fun queue(o: Owner, items: List<BaseItemDto>, seriesId: String?, plan: ContainerPlan?) {
         val now = clock()
         mutex.withLock {
+            plan?.let { writeContainers(o, it, now) }
             for (item in items) {
                 AppDirs.safeId(item.id)
                 val existing = dao.get(o.serverId, o.userId, item.id)
@@ -315,16 +335,32 @@ class DownloadManager(
     override suspend fun delete(itemId: String): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         AppDirs.safeId(itemId)
+        val key = ItemKey(o, itemId)
         var row: DownloadEntity? = null
         val job = mutex.withLock {
             row = dao.get(o.serverId, o.userId, itemId)
             dao.delete(o.serverId, o.userId, itemId)
+            deleting[key] = (deleting[key] ?: 0) + 1
             runningJob(o, itemId)?.also { it.cancel() }
         }
-        job?.join() // the transfer has closed the part file before it goes
-        deleteTree(dirs.downloadDir(o, itemId))
-        dirs.imageFile(o, itemId).parent?.let(::deleteTree)
-        row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
+        try {
+            job?.join() // the transfer has closed the part file before it goes
+        } finally {
+            // The same item downloaded again meanwhile starts only after this, on a clean folder.
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    try {
+                        deleteTree(dirs.downloadDir(o, itemId))
+                        dirs.imageFile(o, itemId).parent?.let(::deleteTree)
+                        row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
+                    } finally {
+                        val left = (deleting[key] ?: 1) - 1
+                        if (left > 0) deleting[key] = left else deleting.remove(key)
+                    }
+                }
+                wake.trySend(Unit)
+            }
+        }
     }
 
     /** Deletes every episode of a series and its offline series and season rows. */
@@ -332,9 +368,14 @@ class DownloadManager(
         val o = currentOwner() ?: return@withContext
         if (seriesId.isBlank()) return@withContext
         for (row in dao.forSeries(o.serverId, o.userId, seriesId)) delete(row.itemId)
-        for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
+        mutex.withLock {
+            if (dao.forSeries(o.serverId, o.userId, seriesId).isEmpty()) {
+                for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
+            }
+        }
     }
 
+    /** Call under the lock. */
     private suspend fun removeEmptyContainers(o: Owner, seriesId: String?, seasonId: String?) {
         if (seasonId != null && dao.forSeason(o.serverId, o.userId, seasonId).isEmpty()) removeContainer(o, seasonId)
         if (seriesId != null && dao.forSeries(o.serverId, o.userId, seriesId).isEmpty()) {
@@ -397,8 +438,13 @@ class DownloadManager(
             wake.receive()
             return
         }
+        var deletePending = false
         val job = mutex.withLock {
             if (session.value != s) return@withLock null
+            if (ItemKey(o, next.itemId) in deleting) {
+                deletePending = true // its old files are still being removed; the delete wakes the worker
+                return@withLock null
+            }
             val row = dao.get(o.serverId, o.userId, next.itemId)?.takeIf { it.state == DownloadState.Queued } ?: return@withLock null
             dao.updateState(o.serverId, o.userId, row.itemId, DownloadState.Downloading, null)
             scope.launch(ioContext, CoroutineStart.LAZY) {
@@ -411,7 +457,11 @@ class DownloadManager(
                     println("Download of ${row.itemId} stopped: $e")
                 }
             }.also { running = Running(o, row.itemId, it) }
-        } ?: return
+        }
+        if (job == null) {
+            if (deletePending) wake.receive()
+            return
+        }
         job.start()
         job.join()
         mutex.withLock {

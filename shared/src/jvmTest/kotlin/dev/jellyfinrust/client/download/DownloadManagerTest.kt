@@ -27,6 +27,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -413,6 +414,47 @@ class DownloadManagerTest {
         val failed = h.await("m1", DownloadState.Failed)
 
         assertEquals("Download stopped unexpectedly", failed.error)
+    }
+
+    @Test
+    fun downloadingAgainRightAfterDeleteKeepsTheNewDownload() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+
+        val delete = async { h.manager.delete("m1") }
+        val again = async { h.manager.requestItem("m1") }
+        delete.await()
+        again.await()
+        range.chunkDelayMs = 0
+        h.await("m1", DownloadState.Done)
+
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+        assertTrue(exists(dirs.imageFile(owner, "m1")))
+        assertTrue(exists(dirs.subtitleFile(owner, "m1", 2, "vtt")))
+    }
+
+    @Test
+    fun downloadingAnEpisodeAgainRightAfterDeleteKeepsItsShow() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        val range = h.ranges.getValue("e1").apply { chunkDelayMs = 100; chunkSize = 4_000 }
+        h.manager.requestItem("e1")
+        advanceTimeBy(300)
+        runCurrent()
+
+        val delete = async { h.manager.delete("e1") }
+        val again = async { h.manager.requestItem("e1") }
+        delete.await()
+        again.await()
+        range.chunkDelayMs = 0
+        h.await("e1", DownloadState.Done)
+
+        assertContentEquals(episodeBytes.getValue("e1"), read(dirs.mediaFile(owner, "e1", "mp4")))
+        assertTrue(exists(dirs.imageFile(owner, "e1")))
+        assertEquals(setOf("s1", "season-1"), h.manager.containers().first().map { it.itemId }.toSet())
     }
 
     @Test
