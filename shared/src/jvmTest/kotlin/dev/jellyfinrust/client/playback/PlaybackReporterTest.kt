@@ -41,7 +41,8 @@ class PlaybackReporterTest {
 
     private var credentialsFail = false
 
-    private fun TestScope.reporter(online: Boolean = true, queue: ReportQueue = ReportQueue(backgroundScope)): PlaybackReporter {
+    /** [online] is what the server probe finds: true, false, or null for nothing to check (signed out). */
+    private fun TestScope.reporter(online: Boolean? = true, queue: ReportQueue = ReportQueue(backgroundScope)): PlaybackReporter {
         val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) {
             check(!credentialsFail) { "unexpected failure" }
             testSession.credentials()
@@ -134,6 +135,15 @@ class PlaybackReporterTest {
         r.flush()
         assertEquals(300_000_000, stored()!!.positionTicks)
         assertEquals(9_000, stored()!!.updatedAt)
+    }
+
+    @Test
+    fun reportsStillGoOutWhenConnectivityIsUnknown() = runTest {
+        val r = reporter(online = null) // signing out leaves nothing to probe: Unknown, not Offline
+        r.begin(item, "ms1", storeLocally = false)
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(listOf("/Sessions/Playing", "/Sessions/Playing/Stopped"), server.requests.map { it.url.encodedPath })
     }
 
     @Test
