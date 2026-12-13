@@ -11,7 +11,11 @@ import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSNumber
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIDevice
@@ -23,6 +27,11 @@ class IosPlatformServices : PlatformServices {
             "JellyfinRust",
         ),
     )
+
+    init {
+        excludeFromBackup(dirs.root)
+    }
+
     override val deviceName: String = UIDevice.currentDevice.name
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
 
@@ -35,4 +44,15 @@ class IosPlatformServices : PlatformServices {
 
     @Composable
     override fun VideoSurface(player: VideoPlayer, modifier: Modifier) = Unit
+}
+
+/**
+ * Keeps the data folder (database with the session token, downloads) out of iCloud and computer
+ * backups, as Android does with allowBackup=false.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun excludeFromBackup(folder: Path) {
+    SystemFileSystem.createDirectories(folder)
+    NSURL.fileURLWithPath(folder.toString(), isDirectory = true)
+        .setResourceValue(NSNumber(bool = true), forKey = NSURLIsExcludedFromBackupKey, error = null)
 }
