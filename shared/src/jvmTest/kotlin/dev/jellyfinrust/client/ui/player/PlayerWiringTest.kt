@@ -124,4 +124,42 @@ class PlayerWiringTest {
         assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
         scope.cancel()
     }
+
+    @Test
+    fun onASlowServerTheStopReportStillGoesOutBeforeTheLogout() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        val events = mutableListOf<String>()
+        fun event(what: String) = synchronized(events) { events += what }
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        // Each report takes 2.5 s: under a report's own timeout, longer than the old 2 s wait.
+        server.on("/Sessions/Playing/Progress") { delay(2_500); event("progress answered"); respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { delay(2_500); event("stopped answered"); respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Logout") { event("logout"); respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 20_000, durationMs = 60_000)
+        withTimeout(2_000) { model.ui.first { it.player.status == PlayerStatus.Playing } }
+        player.state.value = PlayerState(status = PlayerStatus.Paused, positionMs = 30_000, durationMs = 60_000) // reports progress
+        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing/Progress" }) delay(10) }
+
+        withContext(Dispatchers.Main) { // the stop report waits behind the progress report in flight
+            model.close()
+            graph.navigator.pop()
+            graph.signOut()
+        }
+        pendingWorkShutdownHook(graph).run() // and the app quits at once, with the default exit budget
+
+        assertEquals(listOf("progress answered", "stopped answered", "logout"), synchronized(events) { events.toList() })
+        scope.cancel()
+    }
 }

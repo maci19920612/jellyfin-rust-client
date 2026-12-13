@@ -138,8 +138,11 @@ class AppGraph private constructor(
     }
 
     companion object {
-        /** How long a sign-out lets playback reports made with the session go out before revoking it. */
-        const val REPORTS_BEFORE_LOGOUT_MS = 2_000L
+        /**
+         * How long a sign-out lets playback reports made with the session go out before revoking it:
+         * the stop report may wait behind one still in flight, each up to its own timeout.
+         */
+        const val REPORTS_BEFORE_LOGOUT_MS = 2 * JellyfinApi.REPORT_TIMEOUT_MS + 1_000L
 
         /** How long the app waits at exit for pending work: a sign-out's report wait and logout, with a margin. */
         const val EXIT_WAIT_MS = REPORTS_BEFORE_LOGOUT_MS + JellyfinApi.LOGOUT_TIMEOUT_MS + 1_000L
