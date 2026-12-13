@@ -18,7 +18,7 @@ class LiveServerTest {
         val api = JellyfinApi(http, ClientInfo("live-test", "live-test")) { creds }
 
         assertTrue(api.publicInfo(base!!).id.isNotEmpty())
-        val auth = api.authenticate(base, "admin", "admin")
+        val auth = api.authenticate(base, "admin", "admin").result
         creds = Credentials(base, auth.user.id, auth.accessToken)
 
         val views = api.userViews()

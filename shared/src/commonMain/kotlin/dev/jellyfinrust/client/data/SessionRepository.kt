@@ -64,11 +64,12 @@ class SessionRepository(
         }
         val server = resolved.baseUrl
         if (base.startsWith("https://") && !server.startsWith("https://")) throw insecureRedirect()
-        // Over plain http the password would go, unencrypted, to an address the user never saw.
-        if (!server.startsWith("https://") && !sameOrigin(server, base)) {
+        // The password goes only where the user typed, or to https on that same host.
+        val upgrade = base.startsWith("http://") && server.startsWith("https://") && sameHost(server, base)
+        if (!sameOrigin(server, base) && !upgrade) {
             throw SignInError.Other("The server moved to $server. Type that address to sign in there.")
         }
-        val result = try {
+        val authenticated = try {
             api.authenticate(server, username, password)
         } catch (e: ApiException) {
             throw when (e) {
@@ -78,9 +79,10 @@ class SessionRepository(
                 else -> SignInError.Other(e.message ?: "Sign-in failed.")
             }
         }
+        val result = authenticated.result
         val serverId = result.serverId.ifEmpty { resolved.info.id }
         if (serverId.isEmpty()) throw SignInError.NotAServer()
-        val session = Session(server, serverId, result.user.id, result.user.name, result.accessToken)
+        val session = Session(authenticated.baseUrl, serverId, result.user.id, result.user.name, result.accessToken)
         dao.upsert(session.toEntity())
         current.value = session
         return session
@@ -118,6 +120,12 @@ class SessionRepository(
     private suspend fun clear() {
         current.value = null
         dao.clear()
+    }
+
+    private fun sameHost(a: String, b: String): Boolean = try {
+        io.ktor.http.Url(a).host.equals(io.ktor.http.Url(b).host, ignoreCase = true)
+    } catch (e: Exception) {
+        false
     }
 
     private fun insecureRedirect() = SignInError.Other("The server redirected to an insecure http:// address. Sign-in stopped.")

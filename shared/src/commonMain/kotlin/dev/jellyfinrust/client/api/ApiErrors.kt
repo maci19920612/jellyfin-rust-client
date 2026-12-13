@@ -5,6 +5,8 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
     class Unauthorized : ApiException("Not signed in, or the session has expired")
     class NotFound : ApiException("Not found on the server")
     class Http(val status: Int) : ApiException("The server answered $status")
+    /** A signed-in request was redirected to another server, which (without the token) refused it. */
+    class ServerMoved(val newBase: String) : ApiException("The server moved to $newBase. Sign out, then sign in with that address.")
     /** The server redirected a request that carries a password to a different address. */
     class RedirectedElsewhere(val location: String) : ApiException("The server redirected to $location")
     class Network(cause: Throwable) : ApiException("Can't reach the server", cause)

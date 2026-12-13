@@ -48,7 +48,7 @@ class JellyfinApiTest {
                 HttpStatusCode.OK, json,
             )
         }
-        val result = api.authenticate("http://s:8096", "admin", "pw")
+        val result = api.authenticate("http://s:8096", "admin", "pw").result
 
         assertEquals("tok", result.accessToken)
         assertEquals("u1", result.user.id)
@@ -128,6 +128,40 @@ class JellyfinApiTest {
         val api = api { respond("", HttpStatusCode.Unauthorized) }
         assertFailsWith<ApiException.Unauthorized> { api.item("i1") }
         assertEquals(listOf("tok"), rejected)
+    }
+
+    @Test
+    fun signInMovedUnderANewBaseReportsThatBase() = runTest {
+        val api = api(credentials = null) { request ->
+            if (request.url.encodedPath == "/Users/AuthenticateByName") {
+                respond("", HttpStatusCode.PermanentRedirect, headersOf(HttpHeaders.Location, "/jf/Users/AuthenticateByName"))
+            } else {
+                respond("""{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok","ServerId":"srv"}""", HttpStatusCode.OK, json)
+            }
+        }
+        assertEquals("http://s:8096/jf", api.authenticate("http://s:8096", "admin", "pw").baseUrl)
+    }
+
+    @Test
+    fun signInMovedToAnUnexpectedPathIsRefused() = runTest {
+        val api = api(credentials = null) {
+            respond("", HttpStatusCode.PermanentRedirect, headersOf(HttpHeaders.Location, "/login"))
+        }
+        assertFailsWith<ApiException.RedirectedElsewhere> { api.authenticate("http://s:8096", "admin", "pw") }
+    }
+
+    @Test
+    fun tokenDroppedByARedirectToAnotherServerIsNotASignOut() = runTest {
+        val api = api { request ->
+            if (request.url.port == 8096) {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://s:8920${request.url.encodedPath}"))
+            } else {
+                respond("", HttpStatusCode.Unauthorized) // the client dropped the token on the way
+            }
+        }
+        val moved = assertFailsWith<ApiException.ServerMoved> { api.item("i1") }
+        assertEquals("https://s:8920", moved.newBase)
+        assertTrue(rejected.isEmpty())
     }
 
     @Test

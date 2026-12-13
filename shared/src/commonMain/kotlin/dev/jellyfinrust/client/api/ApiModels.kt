@@ -117,3 +117,6 @@ object Fields {
     val GRID = listOf("ProductionYear")
     val DETAILS = listOf("Overview", "MediaSources", "Genres", "OfficialRating", "CommunityRating", "ProductionYear")
 }
+
+/** A successful sign-in and the base URL it answered under (after any redirect). */
+data class Authenticated(val result: AuthenticationResult, val baseUrl: String)

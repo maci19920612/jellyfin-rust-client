@@ -54,16 +54,19 @@ class JellyfinApi(
         return ResolvedServer(baseAfterRedirect(baseUrl, finalUrl), info)
     }
 
+    /** `scheme://host[:port]`, with IPv6 hosts bracketed and default ports left out. */
+    private fun originOf(url: Url): String = buildString {
+        val host = url.host
+        append(url.protocol.name).append("://").append(if (":" in host && !host.startsWith("[")) "[$host]" else host)
+        if (url.port != url.protocol.defaultPort) append(':').append(url.port)
+    }
+
     /** The base URL a redirected `/System/Info/Public` request ended up under. */
     private fun baseAfterRedirect(original: String, final: Url?): String {
         if (final == null) return original
         val path = final.encodedPath.trimEnd('/')
         val endpoint = "/System/Info/Public"
-        val origin = buildString {
-            val host = final.host
-            append(final.protocol.name).append("://").append(if (":" in host && !host.startsWith("[")) "[$host]" else host)
-            if (final.port != final.protocol.defaultPort) append(':').append(final.port)
-        }
+        val origin = originOf(final)
         return if (path.endsWith(endpoint, ignoreCase = true)) {
             origin + path.dropLast(endpoint.length)
         } else {
@@ -73,27 +76,32 @@ class JellyfinApi(
     }
 
     /**
-     * Posts the credentials. A redirect is followed only within the same scheme, host and port,
-     * so the password never goes to an address the user didn't type.
+     * Posts the credentials. A redirect is followed only within the same scheme, host and port and
+     * only to another `/Users/AuthenticateByName`, so the password never goes to an address the user
+     * didn't type. The result carries the base URL sign-in finally answered under.
      */
-    suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult {
+    suspend fun authenticate(baseUrl: String, username: String, password: String): Authenticated {
         val body = ApiJson.encodeToString(AuthenticateRequest(username, password))
-        var url = "$baseUrl/Users/AuthenticateByName"
+        var base = baseUrl
         var lastStatus = 0
         repeat(MAX_POST_REDIRECTS + 1) {
-            val target = url
+            val target = base + AUTHENTICATE_PATH
             var location: String? = null
             try {
-                return call(AuthenticationResult.serializer(), rejected = null) {
+                val result = call(AuthenticationResult.serializer(), rejected = null) {
                     http.post(target) {
                         auth(null)
                         jsonBody(body)
                     }.also { if (it.status.value in 300..399) location = it.headers[HttpHeaders.Location] }
                 }
+                return Authenticated(result, base)
             } catch (e: ApiException.Http) {
-                val next = location?.takeIf { e.status in 300..399 }?.let { URLBuilder(target).takeFrom(it).buildString() } ?: throw e
-                if (!sameOrigin(next, target)) throw ApiException.RedirectedElsewhere(next)
-                url = next
+                val next = location?.takeIf { e.status in 300..399 }?.let { URLBuilder(target).takeFrom(it).build() } ?: throw e
+                val path = next.encodedPath
+                if (!sameOrigin(next.toString(), target) || !path.endsWith(AUTHENTICATE_PATH, ignoreCase = true)) {
+                    throw ApiException.RedirectedElsewhere(next.toString())
+                }
+                base = originOf(next) + path.dropLast(AUTHENTICATE_PATH.length)
                 lastStatus = e.status
             }
         }
@@ -266,7 +274,12 @@ class JellyfinApi(
         }
         when {
             response.status == HttpStatusCode.Unauthorized -> {
-                if (rejected != null) onUnauthorized(rejected)
+                if (rejected != null) {
+                    // A redirect to another server drops the token, so its 401 says nothing about the session.
+                    val landed = response.call.request.url
+                    if (!isUnder(landed, rejected.baseUrl)) throw ApiException.ServerMoved(originOf(landed))
+                    onUnauthorized(rejected)
+                }
                 throw ApiException.Unauthorized()
             }
             response.status == HttpStatusCode.NotFound -> throw ApiException.NotFound()
@@ -281,7 +294,14 @@ class JellyfinApi(
         }
     }
 
+    private fun isUnder(url: Url, base: String): Boolean {
+        if (!sameOrigin(url.toString(), base)) return false
+        val basePath = try { Url(base).encodedPath.trimEnd('/') } catch (e: Exception) { return false }
+        return url.encodedPath.startsWith("$basePath/")
+    }
+
     private companion object {
         const val MAX_POST_REDIRECTS = 5
+        const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
     }
 }

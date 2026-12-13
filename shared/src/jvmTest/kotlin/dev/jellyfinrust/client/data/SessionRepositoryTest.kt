@@ -163,6 +163,34 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun httpsRedirectToAnotherHostAsksToTypeIt() = runTest {
+        server.on("/System/Info/Public") { request ->
+            if (request.url.host == "media.example.com") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://other.example.net/System/Info/Public"))
+            } else {
+                respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        server.auth()
+        val error = assertFailsWith<SignInError.Other> { repo().signIn("https://media.example.com", "admin", "admin") }
+        assertEquals("The server moved to https://other.example.net. Type that address to sign in there.", error.message)
+        assertTrue(server.requests.none { it.url.encodedPath == "/Users/AuthenticateByName" })
+    }
+
+    @Test
+    fun upgradeToHttpsOnTheSameHostIsFollowed() = runTest {
+        server.on("/System/Info/Public") { request ->
+            if (request.url.protocol.name == "http") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://nas:8920/System/Info/Public"))
+            } else {
+                respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        server.auth()
+        assertEquals("https://nas:8920", repo().signIn("http://nas:8096", "admin", "admin").serverUrl)
+    }
+
+    @Test
     fun samePlaceRedirectToASubPathIsFollowed() = runTest {
         server.on("/System/Info/Public") { respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://h/jf/System/Info/Public")) }
         server.json("/jf/System/Info/Public", """{"Id":"srv1"}""")
@@ -203,7 +231,9 @@ class SessionRepositoryTest {
             respond("", HttpStatusCode.PermanentRedirect, headersOf(HttpHeaders.Location, "http://h/jf/Users/AuthenticateByName"))
         }
         server.json("/jf/Users/AuthenticateByName", """{"User":{"Id":"u1","Name":"admin"},"AccessToken":"tok","ServerId":"srv1"}""")
-        assertEquals("tok", repo().signIn("http://h", "admin", "admin").token)
+        val session = repo().signIn("http://h", "admin", "admin")
+        assertEquals("tok", session.token)
+        assertEquals("http://h/jf", session.serverUrl) // later calls go where sign-in went
         assertEquals(HttpMethod.Post, server.requests.last().method)
     }
 
