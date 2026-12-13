@@ -16,7 +16,8 @@ import kotlin.coroutines.CoroutineContext
 
 data class LibraryState(
     val items: List<BaseItemDto> = emptyList(),
-    val total: Int? = null,
+    /** True once the server has nothing more to give. */
+    val endReached: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
 )
@@ -49,15 +50,27 @@ class LibraryModel(
         loadNext()
     }
 
+    /** The server offset of the next page; it differs from items.size once repeats are dropped. */
+    private var nextStart = 0
+
     private fun loadNext() {
         val s = current.value
-        if (s.loadingMore || (s.total != null && s.items.size >= s.total)) return
+        if (s.loadingMore || s.endReached) return
         current.update { it.copy(loadingMore = true) }
+        val start = nextStart
         scope.launch {
             try {
-                val page = source.page(libraryId, collectionType, s.items.size, LibraryRepository.PAGE_SIZE)
-                current.update {
-                    it.copy(items = it.items + page.items, total = page.totalRecordCount, loadingMore = false)
+                val page = source.page(libraryId, collectionType, start, LibraryRepository.PAGE_SIZE)
+                nextStart = start + page.items.size
+                val total = page.totalRecordCount
+                val end = page.items.isEmpty() ||
+                    (total != null && nextStart >= total) ||
+                    (total == null && page.items.size < LibraryRepository.PAGE_SIZE)
+                current.update { state ->
+                    // Offset paging can repeat an item when the library changes mid-scroll; the grid keys on ids.
+                    val seen = state.items.mapTo(HashSet()) { it.id }
+                    val fresh = page.items.filter { seen.add(it.id) }
+                    state.copy(items = state.items + fresh, endReached = end, loadingMore = false)
                 }
             } catch (e: CancellationException) {
                 throw e

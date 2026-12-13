@@ -14,6 +14,7 @@ import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryModelTest {
@@ -32,7 +33,7 @@ class LibraryModelTest {
         val m = model(fake)
         runCurrent()
         assertEquals(50, m.state.value.items.size)
-        assertEquals(120, m.state.value.total)
+        assertEquals(false, m.state.value.endReached)
         assertEquals(listOf(0), starts)
     }
 
@@ -71,6 +72,44 @@ class LibraryModelTest {
         runCurrent()
         repeat(5) { m.loadMoreIfNeeded(m.state.value.items.lastIndex); runCurrent() }
         assertEquals(listOf(0, 50, 100), starts)
+    }
+
+    @Test
+    fun emptyPageEndsPagingEvenIfTotalSaysMore() = runTest {
+        val m = model { _, _, start, limit -> ItemsResult(all.take(100).drop(start).take(limit), 120, start).also { starts += start } }
+        runCurrent()
+        repeat(6) { m.loadMoreIfNeeded(m.state.value.items.lastIndex); runCurrent() }
+        assertEquals(listOf(0, 50, 100), starts)
+        assertEquals(100, m.state.value.items.size)
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun missingTotalPagesUntilAShortPage() = runTest {
+        val m = model { _, _, start, limit -> ItemsResult(all.drop(start).take(limit), null, start).also { starts += start } }
+        runCurrent()
+        repeat(6) { m.loadMoreIfNeeded(m.state.value.items.lastIndex); runCurrent() }
+        assertEquals(listOf(0, 50, 100), starts)
+        assertEquals(120, m.state.value.items.size)
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun itemRepeatedOnTheNextPageIsShownOnce() = runTest {
+        // Page 2 starts one item early, as when an item was added to page 1 between requests.
+        val m = model { _, _, start, limit ->
+            val from = if (start == 0) 0 else start - 1
+            ItemsResult(all.drop(from).take(limit), all.size + 1, start).also { starts += start }
+        }
+        runCurrent()
+        m.loadMoreIfNeeded(49)
+        runCurrent()
+        val ids = m.state.value.items.map { it.id }
+        assertEquals(ids.distinct(), ids)
+        assertEquals(99, ids.size)
+        m.loadMoreIfNeeded(98)
+        runCurrent()
+        assertEquals(listOf(0, 50, 100), starts) // offsets follow the server, not the deduplicated count
     }
 
     @Test

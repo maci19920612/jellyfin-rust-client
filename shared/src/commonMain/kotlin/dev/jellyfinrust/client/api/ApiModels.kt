@@ -69,7 +69,8 @@ data class MediaStream(
 @Serializable
 data class ItemsResult(
     @SerialName("Items") val items: List<BaseItemDto> = emptyList(),
-    @SerialName("TotalRecordCount") val totalRecordCount: Int = 0,
+    /** Null when the server leaves it out; paging then stops at a short page. */
+    @SerialName("TotalRecordCount") val totalRecordCount: Int? = null,
     @SerialName("StartIndex") val startIndex: Int = 0,
 )
 

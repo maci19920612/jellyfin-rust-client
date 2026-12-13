@@ -54,7 +54,7 @@ fun LibraryContent(
 ) {
     when {
         state.items.isEmpty() && state.error != null -> return ErrorView(state.error, onRetry)
-        state.items.isEmpty() && state.total == 0 -> return EmptyView("This library is empty")
+        state.items.isEmpty() && state.endReached -> return EmptyView("This library is empty")
         state.items.isEmpty() -> return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
     val nearEnd by rememberUpdatedState(onNearEnd)

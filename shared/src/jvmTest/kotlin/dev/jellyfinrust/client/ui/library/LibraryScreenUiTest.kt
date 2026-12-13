@@ -16,7 +16,7 @@ class LibraryScreenUiTest {
     @Test
     fun scrollingToEndRequestsMore() = runComposeUiTest {
         var reported = -1
-        val state = LibraryState(items = (0 until 50).map { movie("m$it", "Movie $it") }, total = 120)
+        val state = LibraryState(items = (0 until 50).map { movie("m$it", "Movie $it") })
         setContent {
             JellyfinTheme { LibraryContent("Movies", state, LazyGridState(), { null }, {}, { reported = maxOf(reported, it) }, {}) }
         }
@@ -27,13 +27,13 @@ class LibraryScreenUiTest {
 
     @Test
     fun showsEmptyState() = runComposeUiTest {
-        setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(total = 0), LazyGridState(), { null }, {}, {}, {}) } }
+        setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(endReached = true), LazyGridState(), { null }, {}, {}, {}) } }
         onNodeWithText("This library is empty").assertExists()
     }
 
     @Test
     fun showsTitle() = runComposeUiTest {
-        setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(items = listOf(movie("m1")), total = 1), LazyGridState(), { null }, {}, {}, {}) } }
+        setContent { JellyfinTheme { LibraryContent("Movies", LibraryState(items = listOf(movie("m1")), endReached = true), LazyGridState(), { null }, {}, {}, {}) } }
         onNodeWithText("Movies").assertExists()
     }
 }
