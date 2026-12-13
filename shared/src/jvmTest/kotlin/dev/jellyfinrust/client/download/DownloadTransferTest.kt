@@ -115,8 +115,18 @@ class DownloadTransferTest {
     }
 
     @Test
-    fun bodyLongerThanExpectedIsAMismatch() = runTest {
+    fun bodyWithoutALengthIsNotCutToStaleMetadata() = runTest {
         server.hideLength = true
+
+        assertEquals(source.size.toLong(), run(expected = source.size - 1_000L)) // the item's Size is out of date
+
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun resumedBodyLongerThanTheFileIsAMismatch() = runTest {
+        prewrite(source.copyOf(1_000))
+        server.hideLength = true // a 206 without Content-Range: only the size this part started with to go by
 
         val e = assertFailsWith<TransferException.SizeMismatch> { run(expected = source.size - 1_000L) }
 
@@ -157,9 +167,22 @@ class DownloadTransferTest {
     }
 
     @Test
-    fun unknownSizeFails() = runTest {
-        server.hideLength = true
+    fun resumeWithoutAnySizeFails() = runTest {
+        prewrite(source.copyOf(1_000))
+        server.hideLength = true // a 206 with neither Content-Range nor Content-Length
         assertFailsWith<TransferException.UnknownSize> { run(expected = null) }
+    }
+
+    @Test
+    fun bodyWithoutALengthIsReadToItsEnd() = runTest {
+        server.hideLength = true // chunked: a clean end means the server sent it all
+        var total: Long? = null
+
+        val size = DownloadTransfer(http).run(URL, headers, part, null, onTotal = { total = it }) {}
+
+        assertEquals(source.size.toLong(), size)
+        assertEquals(source.size.toLong(), total)
+        assertContentEquals(source, readPart())
     }
 
     @Test

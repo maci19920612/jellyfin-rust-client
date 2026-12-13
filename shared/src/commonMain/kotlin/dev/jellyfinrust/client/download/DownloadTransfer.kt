@@ -48,8 +48,8 @@ class DownloadTransfer(
 ) {
     /**
      * Downloads [url] into [part] and returns the file's total size. [onTotal] gets that size once the
-     * server has answered, before any byte is written (keep it: a resume must be checked against it,
-     * not against item metadata that can be stale). [onProgress] gets the bytes on disk after every
+     * server has answered, before any byte is written, or at the end for a body without a length (keep
+     * it: a resume must be checked against it, not against item metadata that can be stale). [onProgress] gets the bytes on disk after every
      * buffer. Throws [TransferException] on every failure.
      */
     suspend fun run(
@@ -130,13 +130,20 @@ class DownloadTransfer(
         // A part of a file that has changed since (its size with it) is no use: fetch the file whole.
         if (append && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) throw StartOver()
         // From the start, the stream knows its size better than the item's metadata (a replaced file not yet rescanned).
-        val total = serverTotal ?: expectedBytes ?: throw TransferException.UnknownSize()
-        onTotal(total)
+        // A whole body without a length (chunked) is read to its end: a clean end means the server sent it all,
+        // and stale metadata must not cut it short. Only a resumed part needs a size to check against.
+        val total = serverTotal ?: if (append) expectedBytes ?: throw TransferException.UnknownSize() else null
+        if (total != null) onTotal(total)
 
         val written = writeBody(response, part, append, start, total, onProgress)
+        val onDisk = fs.metadataOrNull(part)?.size ?: written
+        if (total == null) {
+            if (onDisk != written) throw TransferException.SizeMismatch(written, onDisk)
+            onTotal(written)
+            return written
+        }
         // Ended early without an error (a restarting server, a proxy): what arrived is good, so resume later.
         if (written < total) throw TransferException.Network(EOFException("The body ended after $written of $total bytes"))
-        val onDisk = fs.metadataOrNull(part)?.size ?: written
         if (written != total || onDisk != total) throw TransferException.SizeMismatch(total, if (written != total) written else onDisk)
         return total
     }
@@ -146,7 +153,7 @@ class DownloadTransfer(
         part: Path,
         append: Boolean,
         start: Long,
-        total: Long,
+        total: Long?,
         onProgress: suspend (Long) -> Unit,
     ): Long {
         val sink = try {
@@ -163,7 +170,7 @@ class DownloadTransfer(
             while (true) {
                 val n = channel.readAvailable(buffer, 0, buffer.size)
                 if (n < 0) break
-                if (written + n > total) throw TransferException.SizeMismatch(total, written + n)
+                if (total != null && written + n > total) throw TransferException.SizeMismatch(total, written + n)
                 try {
                     sink.write(buffer, 0, n)
                 } catch (e: IOException) {

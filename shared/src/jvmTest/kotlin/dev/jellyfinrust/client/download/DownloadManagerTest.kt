@@ -707,9 +707,9 @@ class DownloadManagerTest {
     }
 
     @Test
-    fun bodyLongerThanTheFileDeletesThePart() = runTest {
+    fun chunkedBodyLongerThanStaleMetadataCompletes() = runTest {
         val h = Harness(this)
-        h.serveMovie().hideLength = true
+        h.serveMovie().hideLength = true // chunked, no Content-Length
         h.server.json(
             "/Users/u1/Items/m1",
             ApiJson.encodeToString(
@@ -719,11 +719,10 @@ class DownloadManagerTest {
         )
 
         h.manager.requestItem("m1")
-        val failed = h.await("m1", DownloadState.Failed)
+        val done = h.await("m1", DownloadState.Done)
 
-        assertEquals("The file on the server changed. Retry to download it again.", failed.error)
-        assertFalse(exists(dirs.partFile(owner, "m1", "mkv")))
-        assertFalse(exists(dirs.mediaFile(owner, "m1", "mkv")))
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+        assertEquals(movieBytes.size.toLong(), done.expectedBytes)
     }
 
     @Test
