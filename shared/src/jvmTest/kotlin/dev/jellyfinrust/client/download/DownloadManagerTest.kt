@@ -28,7 +28,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -36,6 +38,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import kotlinx.io.buffered
@@ -106,8 +109,19 @@ class DownloadManagerTest {
             return real.nextQueued(serverId, userId)
         }
 
+        /** Holds each progress write this long, cancel or not (a slow disk): stopping the transfer waits for it. */
+        var progressWriteMs = 0L
+        var writingProgress = false
+
         override suspend fun updateProgress(serverId: String, userId: String, itemId: String, bytes: Long) {
             progressWrites++
+            if (progressWriteMs > 0) {
+                withContext(NonCancellable) {
+                    writingProgress = true
+                    delay(progressWriteMs)
+                    writingProgress = false
+                }
+            }
             real.updateProgress(serverId, userId, itemId, bytes)
         }
 
@@ -600,6 +614,32 @@ class DownloadManagerTest {
         assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
         assertTrue(exists(dirs.imageFile(owner, "m1")))
         assertTrue(exists(dirs.subtitleFile(owner, "m1", 2, "vtt")))
+    }
+
+    @Test
+    fun downloadPressedWhileADeleteIsStillStoppingTheTransferIsntLost() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        h.manager.requestItem("m1")
+        advanceTimeBy(300)
+        runCurrent()
+        h.dao.progressWriteMs = 5_000
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(h.dao.writingProgress, "the transfer is in a write that a cancel must wait for")
+
+        val delete = async { h.manager.delete("m1") }
+        runCurrent() // the delete has cancelled the transfer and waits for it to stop
+        val again = async { h.manager.requestItem("m1") }
+        runCurrent()
+        h.dao.progressWriteMs = 0
+        range.chunkDelayMs = 0
+        delete.await()
+        again.await()
+
+        assertNotNull(h.row("m1"), "the new request outlives the delete before it")
+        h.await("m1", DownloadState.Done)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
     }
 
     @Test

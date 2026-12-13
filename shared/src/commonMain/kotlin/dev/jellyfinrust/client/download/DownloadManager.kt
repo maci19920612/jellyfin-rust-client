@@ -30,6 +30,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -118,6 +119,9 @@ class DownloadManager(
 
     /** Items whose delete is removing files; the worker doesn't start them until it is done. */
     private val deleting = mutableMapOf<ItemKey, Int>()
+
+    /** Counts finished deletes, for a request waiting on one. */
+    private val deletesDone = MutableStateFlow(0L)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var started = false
 
@@ -284,26 +288,38 @@ class DownloadManager(
             plan?.let { p -> listOf(p.seriesId) + (p.fetched + p.fallback).map { it.id } }.orEmpty()
         ids.forEach { AppDirs.safeId(it) }
         val now = clock()
-        mutex.withLock {
-            // The calls above ran as whoever was signed in then: rows for an account that has gone (or
-            // with another account's answers) are never written.
-            if (session.value != s) throw AccountChanged()
-            plan?.let { writeContainers(o, it, now) }
-            for (item in items) {
-                val existing = dao.get(o.serverId, o.userId, item.id)
-                when (existing?.state) {
-                    DownloadState.Queued, DownloadState.Downloading -> Unit
-                    DownloadState.Failed -> if (existing.error != CANT_DELETE) {
-                        dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
-                    }
-                    DownloadState.Paused -> dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
-                    // A done row whose file has gone downloads again.
-                    DownloadState.Done -> if (!onDisk(dirs.mediaFile(o, item.id, existing.container))) dao.upsert(newRow(o, item, seriesId, now))
-                    null -> dao.upsert(newRow(o, item, seriesId, now))
-                }
-            }
+        while (true) {
+            val pendingDelete = mutex.withLock {
+                // The calls above ran as whoever was signed in then: rows for an account that has gone (or
+                // with another account's answers) are never written.
+                if (session.value != s) throw AccountChanged()
+                // A delete of one of these is still stopping its transfer, and would remove the new row
+                // after it: queue once it is done instead.
+                if (items.any { ItemKey(o, it.id) in deleting }) return@withLock deletesDone.value
+                write(o, items, seriesId, plan, now)
+                null
+            } ?: break
+            deletesDone.first { it != pendingDelete }
         }
         wake.trySend(Unit)
+    }
+
+    /** Call under the lock. */
+    private suspend fun write(o: Owner, items: List<BaseItemDto>, seriesId: String?, plan: ContainerPlan?, now: Long) {
+        plan?.let { writeContainers(o, it, now) }
+        for (item in items) {
+            val existing = dao.get(o.serverId, o.userId, item.id)
+            when (existing?.state) {
+                DownloadState.Queued, DownloadState.Downloading -> Unit
+                DownloadState.Failed -> if (existing.error != CANT_DELETE) {
+                    dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
+                }
+                DownloadState.Paused -> dao.updateState(o.serverId, o.userId, item.id, DownloadState.Queued, null)
+                // A done row whose file has gone downloads again.
+                DownloadState.Done -> if (!onDisk(dirs.mediaFile(o, item.id, existing.container))) dao.upsert(newRow(o, item, seriesId, now))
+                null -> dao.upsert(newRow(o, item, seriesId, now))
+            }
+        }
     }
 
     private fun newRow(o: Owner, item: BaseItemDto, seriesId: String?, now: Long): DownloadEntity {
@@ -393,6 +409,7 @@ class DownloadManager(
                         } finally {
                             val left = (deleting[key] ?: 1) - 1
                             if (left > 0) deleting[key] = left else deleting.remove(key)
+                            deletesDone.value++
                         }
                     }
                 } finally {
