@@ -26,3 +26,22 @@ Android and iOS must keep compiling, but they cannot be run or tested on this ma
 - **Everything is bundled.** Users install nothing: the packaged app ships its own Java
   runtime and libmpv. Never add a runtime dependency on something installed on the system.
 - **Downloads stay in the app's private data folder** and nowhere else.
+
+## Commands
+
+```bash
+./gradlew :shared:jvmTest                     # unit and Compose UI tests (desktop JVM)
+./gradlew :shared:jvmTest --tests '*Login*'   # tests filtered by class name
+./gradlew :desktopApp:run                     # run the desktop app
+./gradlew :androidApp:assembleDebug           # Android: compile only, not run or tested yet
+xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
+  -configuration Debug build CODE_SIGNING_ALLOWED=NO SYMROOT=$PWD/iosApp/build   # iOS: compile only
+```
+
+- Gradle runs on any JDK 17+ (`JAVA_HOME`); the build compiles with a JDK 21 toolchain that
+  Gradle downloads itself (foojay).
+- Android needs SDK Platform 37.2 (`sdkmanager "platforms;android-37.2"`); `local.properties`
+  holds `sdk.dir` and is not committed.
+- iOS builds only for Apple Silicon simulators and devices (`iosSimulatorArm64`, `iosArm64`).
+  `xcodebuild -scheme … -destination 'generic/platform=iOS Simulator'` doesn't work here, so
+  build the target directly as above.
