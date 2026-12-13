@@ -6,7 +6,7 @@ import dev.jellyfinrust.client.api.BaseItemDto
 fun routeFor(item: BaseItemDto): Route? = when (item.type) {
     "Movie", "Video" -> Route.Movie(item.id)
     "Series" -> Route.Series(item.id)
-    "Season" -> item.seriesId?.let { Route.Series(it) }
+    "Season" -> item.seriesId?.let { Route.Series(it, seasonId = item.id) }
     "Episode" -> Route.Player(item.id)
     else -> null
 }

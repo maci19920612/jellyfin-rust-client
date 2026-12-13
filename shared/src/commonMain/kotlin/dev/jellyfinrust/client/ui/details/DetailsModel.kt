@@ -56,7 +56,10 @@ class SeriesDetailsModel(
     private val source: SeriesSource,
     private val seriesId: String,
     context: CoroutineContext = Dispatchers.Main,
+    initialSeasonId: String? = null,
 ) : ScreenModel(context) {
+    /** The season to show after a (re)load: the one opened, then the one last picked. */
+    private var preferredSeasonId = initialSeasonId
     private val current = MutableStateFlow<Loadable<SeriesData>>(Loadable.Loading)
     val state: StateFlow<Loadable<SeriesData>> = current.asStateFlow()
     private var episodesJob: Job? = null
@@ -74,9 +77,9 @@ class SeriesDetailsModel(
             try {
                 val series = source.item(seriesId)
                 val seasons = source.seasons(seriesId)
-                val first = seasons.firstOrNull()?.id
-                current.value = Loadable.Ready(SeriesData(series, seasons, first, Loadable.Loading))
-                if (first != null) selectSeason(first) else setEpisodes(Loadable.Ready(emptyList()))
+                val pick = seasons.firstOrNull { it.id == preferredSeasonId }?.id ?: seasons.firstOrNull()?.id
+                current.value = Loadable.Ready(SeriesData(series, seasons, pick, Loadable.Loading))
+                if (pick != null) selectSeason(pick) else setEpisodes(Loadable.Ready(emptyList()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -87,6 +90,7 @@ class SeriesDetailsModel(
 
     fun selectSeason(seasonId: String) {
         val ready = current.value as? Loadable.Ready ?: return
+        preferredSeasonId = seasonId
         current.value = Loadable.Ready(ready.value.copy(selectedSeasonId = seasonId, episodes = Loadable.Loading))
         episodesJob?.cancel()
         episodesJob = scope.launch {

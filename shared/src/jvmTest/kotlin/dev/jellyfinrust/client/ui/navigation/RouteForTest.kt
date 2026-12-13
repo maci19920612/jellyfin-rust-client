@@ -13,7 +13,7 @@ class RouteForTest {
         assertEquals(Route.Movie("i1"), routeFor(item("Movie")))
         assertEquals(Route.Movie("i1"), routeFor(item("Video")))
         assertEquals(Route.Series("i1"), routeFor(item("Series")))
-        assertEquals(Route.Series("s9"), routeFor(item("Season", seriesId = "s9")))
+        assertEquals(Route.Series("s9", seasonId = "i1"), routeFor(item("Season", seriesId = "s9")))
         assertEquals(Route.Player("i1"), routeFor(item("Episode")))
     }
 

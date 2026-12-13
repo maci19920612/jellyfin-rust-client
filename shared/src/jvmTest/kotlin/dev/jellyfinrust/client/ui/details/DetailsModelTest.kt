@@ -51,6 +51,22 @@ class DetailsModelTest {
     }
 
     @Test
+    fun openingASeasonSelectsIt() = runTest {
+        val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler), initialSeasonId = "season-2")
+        runCurrent()
+        val data = (m.state.value as Loadable.Ready).value
+        assertEquals("season-2", data.selectedSeasonId)
+        assertEquals(listOf("e3"), (data.episodes as Loadable.Ready).value.map { it.id })
+    }
+
+    @Test
+    fun unknownSeasonFallsBackToTheFirst() = runTest {
+        val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler), initialSeasonId = "gone")
+        runCurrent()
+        assertEquals("season-1", (m.state.value as Loadable.Ready).value.selectedSeasonId)
+    }
+
+    @Test
     fun selectSeasonReloadsEpisodes() = runTest {
         val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
         runCurrent()

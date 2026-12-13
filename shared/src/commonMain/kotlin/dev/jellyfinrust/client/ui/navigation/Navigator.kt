@@ -8,7 +8,8 @@ sealed interface Route {
     data object Home : Route
     data class Library(val id: String, val name: String, val collectionType: String?) : Route
     data class Movie(val itemId: String) : Route
-    data class Series(val itemId: String) : Route
+    /** [seasonId] picks the season tab to open on; null opens the first. */
+    data class Series(val itemId: String, val seasonId: String? = null) : Route
     data object Downloads : Route
     data class Player(val itemId: String) : Route
 }

@@ -112,7 +112,7 @@ fun App(graph: AppGraph) {
                                 backdropFor, detailsPosterFor, play,
                             ) {}
                             is Route.Series -> SeriesDetailsScreen(
-                                navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId) },
+                                navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
                             )
                             is Route.Player -> Placeholder("Player", "screen.player")
