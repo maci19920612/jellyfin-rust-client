@@ -21,11 +21,17 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "dev.jellyfinrust.client.desktop.MainKt"
+        // Package with the JDK 21 toolchain: it has jpackage, and its jlink trims the bundled runtime.
+        javaHome = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+        }.get().metadata.installationPath.asFile.absolutePath
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Jellyfin Rust"
             packageVersion = providers.gradleProperty("app.version").get()
+            // From `./gradlew :desktopApp:suggestRuntimeModules`; re-run it when dependencies change.
+            modules("java.instrument", "jdk.unsupported")
             linux {
                 // Debian package names must be lowercase without spaces.
                 packageName = "jellyfin-rust"
