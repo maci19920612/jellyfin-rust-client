@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.data.fetchUntilNew
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +30,8 @@ class LibraryModel(
     private val libraryId: String,
     private val collectionType: String?,
     context: CoroutineContext = Dispatchers.Main,
+    /** Runs before the refresh when the screen is shown again (see [onShown]). */
+    private val beforeRefresh: suspend () -> Unit = {},
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = current.asStateFlow()
@@ -44,6 +47,43 @@ class LibraryModel(
         val s = current.value
         if (s.error != null) return // wait for an explicit retry
         if (lastVisibleIndex >= s.items.size - PREFETCH_DISTANCE) loadNext()
+    }
+
+    private var shown = false
+    private var refreshing: Job? = null
+
+    /**
+     * Called each time the screen is shown. After the first time (coming back from an item, maybe
+     * from playing it), re-fetches the pages loaded so far after [beforeRefresh] and updates those
+     * items in place, so posters show the new progress while the items, their order, the paging
+     * and the scroll position stay. A failed refresh leaves the grid as it was.
+     */
+    fun onShown() {
+        if (!shown) {
+            shown = true
+            return
+        }
+        val loadedUpTo = nextStart
+        if (loadedUpTo == 0) return
+        refreshing?.cancel()
+        refreshing = scope.launch {
+            try {
+                beforeRefresh()
+                val fresh = HashMap<String, BaseItemDto>()
+                var from = 0
+                while (from < loadedUpTo) {
+                    val page = source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE).items
+                    if (page.isEmpty()) break
+                    page.forEach { fresh[it.id] = it }
+                    from += LibraryRepository.PAGE_SIZE
+                }
+                current.update { s -> s.copy(items = s.items.map { fresh[it.id] ?: it }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep what's shown; the next visit tries again.
+            }
+        }
     }
 
     fun retry() {

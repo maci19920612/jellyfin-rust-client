@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.filterNotNull
 @Composable
 fun LibraryScreen(name: String, model: LibraryModel, posterModel: (BaseItemDto) -> Any?, onOpen: (BaseItemDto) -> Unit) {
     val state by model.state.collectAsState()
+    LaunchedEffect(model) { model.onShown() }
     LibraryContent(name, state, model.gridState, posterModel, onOpen, model::loadMoreIfNeeded, model::retry)
 }
 

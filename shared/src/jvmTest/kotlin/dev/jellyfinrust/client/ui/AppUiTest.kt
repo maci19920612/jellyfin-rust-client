@@ -1,6 +1,10 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -99,6 +103,34 @@ class AppUiTest {
             server.requests.map { it.url.encodedPath }.filter { it.startsWith("/Sessions/Playing") },
         )
         waitUntil { player.released }
+    }
+
+    @Test
+    fun libraryPostersShowTheNewProgressWhenComingBack() = runComposeUiTest {
+        fun library(positionTicks: Long) = server.json(
+            "/Users/u1/Items",
+            """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie","RunTimeTicks":600000000,""" +
+                """"UserData":{"PlaybackPositionTicks":$positionTicks}}],"TotalRecordCount":1}""",
+        )
+        library(60_000_000) // 10 %
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.resetTo(Route.Library("l1", "Movies", "movies")) }
+        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("poster.progress", useUnmergedTree = true).assert(hasProgress(0.1f))
+        onNodeWithTag("poster.Test Movie").performClick()
+        waitUntil { onAllNodes(hasText("A test.")).fetchSemanticsNodes().isNotEmpty() }
+        library(360_000_000) // watched on to 60 % meanwhile
+        onNodeWithTag("nav.back").performClick()
+        waitUntil {
+            onAllNodes(hasTestTag("poster.progress") and hasProgress(0.6f), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun hasProgress(fraction: Float) = SemanticsMatcher("progress $fraction") { node ->
+        node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current?.let { kotlin.math.abs(it - fraction) < 0.001f } == true
     }
 
     @Test

@@ -155,4 +155,54 @@ class LibraryModelTest {
         assertEquals(100, m.state.value.items.size)
         assertNull(m.state.value.error)
     }
+
+    @Test
+    fun comingBackRefreshesTheLoadedItemsInPlace() = runTest {
+        var positions = mapOf("m3" to 60_000_000L) // 10 % of the 10 min runtime
+        val source = PageSource { _, _, start, limit ->
+            starts += start
+            val page = all.drop(start).take(limit).map { movie(it.id, positionTicks = positions[it.id] ?: 0) }
+            ItemsResult(page, all.size, start)
+        }
+        val waited = mutableListOf<String>()
+        val m = LibraryModel(source, "l1", "movies", StandardTestDispatcher(testScheduler), beforeRefresh = { waited += "reports" })
+        m.onShown() // first shown: nothing more to fetch
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        assertEquals(100, m.state.value.items.size)
+        assertEquals(emptyList(), waited)
+        starts.clear()
+
+        positions = mapOf("m3" to 360_000_000L, "m70" to 120_000_000L) // watched on to 60 %, and another
+        m.onShown() // back from the details and the player
+        runCurrent()
+        assertEquals(listOf("reports"), waited) // after the stop report reached the server
+        assertEquals(listOf(0, 50), starts) // the loaded pages, nothing beyond
+        val items = m.state.value.items
+        assertEquals(all.take(100).map { it.id }, items.map { it.id }) // same items in the same order
+        assertEquals(360_000_000L, items[3].userData?.playbackPositionTicks)
+        assertEquals(120_000_000L, items[70].userData?.playbackPositionTicks)
+        assertEquals(false, m.state.value.endReached)
+        m.loadMoreIfNeeded(lastVisibleIndex = 90) // paging carries on where it was
+        runCurrent()
+        assertEquals(listOf(0, 50, 100), starts)
+        assertEquals(120, m.state.value.items.size)
+    }
+
+    @Test
+    fun aFailedRefreshKeepsWhatIsShown() = runTest {
+        var fail = false
+        val m = LibraryModel(
+            { l, c, start, limit -> if (fail) throw ApiException.Network(IOException("x")) else fake.page(l, c, start, limit) },
+            "l1", "movies", StandardTestDispatcher(testScheduler),
+        )
+        m.onShown()
+        runCurrent()
+        fail = true
+        m.onShown()
+        runCurrent()
+        assertEquals(50, m.state.value.items.size)
+        assertNull(m.state.value.error) // a quiet refresh: no error over the grid
+    }
 }
