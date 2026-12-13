@@ -10,7 +10,7 @@ class ClientInfoTest {
     @Test
     fun headerWithoutToken() {
         assertEquals(
-            "MediaBrowser Client=\"Jellyfin%20Rust\", Device=\"Mac\", DeviceId=\"abc\", Version=\"1.0.0\"",
+            "MediaBrowser Client=\"Jellyfin Rust\", Device=\"Mac\", DeviceId=\"abc\", Version=\"1.0.0\"",
             authorizationHeader(info, token = null),
         )
     }
@@ -21,8 +21,15 @@ class ClientInfoTest {
     }
 
     @Test
-    fun headerEncodesQuotesAndNonAscii() {
-        val header = authorizationHeader(ClientInfo(deviceName = "Dávid \"M\"", deviceId = "abc"), null)
-        assertTrue("Device=\"D%C3%A1vid%20%22M%22\"" in header, header)
+    fun headerEscapesQuotesAndBackslashes() {
+        val header = authorizationHeader(ClientInfo(deviceName = "My \"Mac\" \\ 1", deviceId = "abc"), null)
+        assertTrue("Device=\"My \\\"Mac\\\" \\\\ 1\"" in header, header)
+    }
+
+    @Test
+    fun headerPercentEncodesOnlyNonAscii() {
+        // HTTP header values must be ASCII; plain ASCII stays readable on servers that don't decode.
+        val header = authorizationHeader(ClientInfo(deviceName = "Dávid's PC", deviceId = "abc"), null)
+        assertTrue("Device=\"D%C3%A1vid's PC\"" in header, header)
     }
 }
