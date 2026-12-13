@@ -1,11 +1,26 @@
 package dev.jellyfinrust.client.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import dev.jellyfinrust.client.ui.theme.JfColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,7 +42,7 @@ sealed interface Loadable<out T> {
 fun <T> LoadableContent(state: Loadable<T>, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
     when (state) {
         Loadable.Loading -> Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            PageSpinner()
         }
         is Loadable.Failed -> ErrorView(state.message, onRetry)
         is Loadable.Ready -> content(state.value)
@@ -48,5 +63,31 @@ fun ErrorView(message: String, onRetry: () -> Unit) {
 fun EmptyView(message: String) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * The web client's spinner (jf-web `.jf-page-spinner`): a 4dp ring, white 14%, with an accent arc
+ * over its top and right turning every 0.8s. The turn is a layer rotation, so a frame redraws one
+ * cached ring and recomposes nothing.
+ */
+@Composable
+fun PageSpinner(size: Dp = 52.dp, modifier: Modifier = Modifier) {
+    val turn by rememberInfiniteTransition(label = "spinner").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing)),
+        label = "turn",
+    )
+    Canvas(
+        modifier.testTag("loading.spinner").size(size).progressSemantics()
+            .graphicsLayer { rotationZ = turn },
+    ) {
+        val stroke = 4.dp.toPx()
+        val inset = stroke / 2
+        val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
+        drawArc(Color.White.copy(alpha = 0.14f), 0f, 360f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
+        // The CSS colours border-top and border-right: from 135° before 12 o'clock round to 45° after 3.
+        drawArc(JfColors.Accent, -135f, 180f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
     }
 }
