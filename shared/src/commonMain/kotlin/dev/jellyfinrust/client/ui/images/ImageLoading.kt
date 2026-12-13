@@ -17,6 +17,8 @@ private const val DISK_CACHE_BYTES = 200L * 1024 * 1024
 /**
  * An HTTP client for images that adds the session's auth header to requests for the session's
  * server only ([authFor] returns null for any other URL), so the token never leaves for other hosts.
+ * A redirect to another host doesn't carry it either: Ktor's HttpRedirect drops Authorization on
+ * cross-authority redirects (pinned by ImageLoadingTest.tokenIsNotCarriedThroughARedirectToAnotherHost).
  */
 fun imageHttpClient(base: HttpClient, authFor: (url: String) -> String?): HttpClient = base.config {
     install(
