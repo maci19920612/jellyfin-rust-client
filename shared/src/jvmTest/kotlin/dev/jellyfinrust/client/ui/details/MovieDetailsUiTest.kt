@@ -1,6 +1,14 @@
 package dev.jellyfinrust.client.ui.details
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -47,5 +55,21 @@ class MovieDetailsUiTest {
         setContent { JellyfinTheme { MovieDetailsContent(movie("m1").copy(overview = "A test."), null, null, {}) {} } }
         onNodeWithText("A test.").assertExists()
         onNodeWithText("2020 · 1m").assertExists()
+    }
+
+    @Test
+    fun onANarrowScreenTheDownloadButtonKeepsItsLabelOnOneLine() = runComposeUiTest {
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.width(560.dp)) {
+                    MovieDetailsContent(movie("m1", positionTicks = 290_000_000), null, null, {}) {
+                        Button(onClick = {}, modifier = Modifier.testTag("details.download")) { Text("Download") }
+                    }
+                }
+            }
+        }
+        val play = onNodeWithTag("details.play").getUnclippedBoundsInRoot()
+        val download = onNodeWithTag("details.download").getUnclippedBoundsInRoot()
+        assertEquals(play.bottom - play.top, download.bottom - download.top) // a squeezed button wraps its label onto a second line
     }
 }

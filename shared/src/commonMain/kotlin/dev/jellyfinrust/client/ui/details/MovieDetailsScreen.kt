@@ -1,7 +1,7 @@
 package dev.jellyfinrust.client.ui.details
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -48,7 +48,12 @@ fun MovieDetailsContent(
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("screen.movie")) {
         DetailsHeader(item, backdropModel, posterModel) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            // A button that doesn't fit goes to the next line whole rather than squeezing its label.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 PlayButton(item, onPlay)
                 downloadSlot()
             }
