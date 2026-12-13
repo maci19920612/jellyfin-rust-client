@@ -14,6 +14,8 @@ import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -42,7 +44,9 @@ class PlayerModelTest {
         createPlayer: () -> VideoPlayer? = { fake },
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        return PlayerModel("m1", resolver, createPlayer, reporter, window, dispatcher, dispatcher)
+        // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
+        val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
+        return PlayerModel("m1", resolver, createPlayer, reporter, window, context, dispatcher)
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -316,6 +320,19 @@ class PlayerModelTest {
         runCurrent()
         m.dispose()
         assertEquals("end 5000/0 ended=false", reporter.events.last())
+    }
+
+    @Test
+    fun anErrorAfterWatchingKeepsTheLastPosition() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 50_000)
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.") // the network dropped
+        runCurrent()
+        m.close()
+        assertEquals("end 50000/0 ended=false", reporter.events.last())
+        m.dispose()
     }
 
     @Test

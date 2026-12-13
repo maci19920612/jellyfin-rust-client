@@ -68,6 +68,9 @@ class PlayerModel(
     private var playing: ResolvedPlayback? = null
     private var reporting = false
 
+    /** The last position the player reported while the file was loaded; null until it has loaded. */
+    private var lastLoadedPositionMs: Long? = null
+
     init {
         scope.launch { start() }
         scope.launch { window.isFullscreen.collect { fs -> current.update { it.copy(fullscreen = fs) } } }
@@ -122,18 +125,21 @@ class PlayerModel(
     }
 
     /**
-     * Until the file has loaded, the player's position isn't where the user is: report the resume
-     * point instead, so closing early or a file that fails never resets the server's position.
+     * Only a loaded file's position is where the user is. Otherwise (still loading, or failed) report
+     * the last loaded position, or the resume point if it never loaded, so closing early or a
+     * failure never moves the server's position back.
      */
-    private fun reportablePosition(state: PlayerState): Long = when (state.status) {
-        PlayerStatus.Playing, PlayerStatus.Paused, PlayerStatus.Buffering, PlayerStatus.Ended -> state.positionMs
-        else -> playing?.startPositionMs ?: state.positionMs
-    }
+    private fun reportablePosition(state: PlayerState): Long =
+        if (state.status.isLoaded()) state.positionMs else lastLoadedPositionMs ?: playing?.startPositionMs ?: state.positionMs
+
+    private fun PlayerStatus.isLoaded() =
+        this == PlayerStatus.Playing || this == PlayerStatus.Paused || this == PlayerStatus.Buffering || this == PlayerStatus.Ended
 
     /** The player's own state is newer than [ui]'s copy, which is updated a moment later. */
     private fun latestPlayerState(): PlayerState = created.value?.state?.value ?: current.value.player
 
     private fun onPlayerState(state: PlayerState) {
+        if (state.status.isLoaded()) lastLoadedPositionMs = state.positionMs
         val previous = current.value.player.status
         current.update {
             it.copy(player = state, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
