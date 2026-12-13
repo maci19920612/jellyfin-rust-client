@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,16 +63,22 @@ fun Sidebar(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
         )
-        if (showHome) SidebarItem(Icons.Filled.Home, "Home", homeSelected, onHome, "nav.home")
-        libraries()
-        SidebarItem(
-            AppIcons.Download,
-            if (downloadsBadge > 0) "Downloads ($downloadsBadge)" else "Downloads",
-            downloadsSelected,
-            onDownloads,
-            "nav.downloads",
-        )
-        Spacer(Modifier.weight(1f))
+        // Takes the room left above Sign out; many libraries scroll, Downloads stays right below them.
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showHome) SidebarItem(Icons.Filled.Home, "Home", homeSelected, onHome, "nav.home")
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = libraries,
+            )
+            SidebarItem(
+                AppIcons.Download,
+                if (downloadsBadge > 0) "Downloads ($downloadsBadge)" else "Downloads",
+                downloadsSelected,
+                onDownloads,
+                "nav.downloads",
+            )
+        }
         SidebarItem(Icons.AutoMirrored.Filled.ExitToApp, "Sign out", false, onSignOut, "nav.signOut")
     }
 }
