@@ -37,8 +37,6 @@ class LoginModel(
     private val current = MutableStateFlow(LoginState())
     val state: StateFlow<LoginState> = current.asStateFlow()
 
-    fun clearError() = current.update { if (it.error == null) it else it.copy(error = null) }
-
     fun submit() {
         if (current.value.busy) return
         val server = form.server.text.toString()
@@ -48,7 +46,8 @@ class LoginModel(
             current.update { it.copy(error = "Enter your username.") }
             return
         }
-        current.update { it.copy(busy = true, error = null) }
+        // The last message stays until this attempt ends, as on the web, so the form doesn't jump.
+        current.update { it.copy(busy = true) }
         scope.launch {
             val error = try {
                 signIn.signIn(server, username.trim(), password)

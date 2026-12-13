@@ -39,8 +39,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.drop
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -67,21 +70,15 @@ import dev.jellyfinrust.client.data.sendsPasswordInClear
 @Composable
 fun LoginScreen(model: LoginModel) {
     val state by model.state.collectAsState()
-    LoginContent(model.form, state, model::clearError, model::submit)
+    LoginContent(model.form, state, model::submit)
 }
 
 @Composable
 fun LoginContent(
     form: LoginForm,
     state: LoginState,
-    onEdit: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    LaunchedEffect(form) {
-        snapshotFlow { Triple(form.server.text.toString(), form.username.text.toString(), form.password.text.toString()) }
-            .drop(1)
-            .collect { onEdit() }
-    }
     // Enter works like the keyboard's own action: next field, and sign in from the password.
     val focus = LocalFocusManager.current
     fun onEnter(action: () -> Unit) = Modifier.onPreviewKeyEvent {
@@ -116,7 +113,7 @@ fun LoginContent(
                 Text("Please Sign In", fontSize = 13.sp, color = JfColors.TextMuted)
                 Spacer(Modifier.height(20.dp))
                 if (state.error != null) {
-                    ErrorBanner(state.error)
+                    ErrorBanner(state.error, busy = state.busy)
                     Spacer(Modifier.height(14.dp))
                 }
                 LabeledField("Server") {
@@ -195,20 +192,34 @@ private fun fieldDecorator(interaction: MutableInteractionSource, placeholder: S
                 .border(1.dp, if (focused) JfColors.Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
-            if (placeholder != null && empty) Text(placeholder, style = fieldText.copy(color = JfColors.TextMuted.copy(alpha = 0.6f)))
+            if (placeholder != null && empty) {
+                // One line, like the text it stands for, so the field keeps the others' height.
+                Text(placeholder, style = fieldText.copy(color = JfColors.TextMuted.copy(alpha = 0.6f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             inner()
         }
     }
 
+/**
+ * Announced to screen readers, and scrolled into view whenever an attempt ends with it: on a
+ * phone with the keyboard up the top of the card is often off screen.
+ */
 @Composable
-private fun ErrorBanner(message: String) {
+private fun ErrorBanner(message: String, busy: Boolean) {
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(message, busy) { if (!busy) requester.bringIntoView() }
     Box(
-        Modifier.fillMaxWidth()
+        Modifier.fillMaxWidth().bringIntoViewRequester(requester)
             .background(JfColors.Error.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
             .border(1.dp, JfColors.Error.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(message, fontSize = 13.sp, color = JfColors.ErrorText, modifier = Modifier.testTag("login.error"))
+        Text(
+            message,
+            fontSize = 13.sp,
+            color = JfColors.ErrorText,
+            modifier = Modifier.testTag("login.error").semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
 }
 

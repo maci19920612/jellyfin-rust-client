@@ -78,12 +78,22 @@ class LoginModelTest {
         }
     }
 
+
     @Test
-    fun editingClearsError() = runTest {
-        val m = model { _, _, _ -> throw SignInError.InvalidCredentials() }
+    fun theLastErrorStaysUntilTheNextAttemptEnds() = runTest {
+        var gate = CompletableDeferred<Session>()
+        val m = model { _, _, _ -> gate.await() }
+        gate.completeExceptionally(SignInError.InvalidCredentials())
         m.submit()
         runCurrent()
-        m.clearError()
+        assertEquals("Wrong username or password.", m.state.value.error)
+        gate = CompletableDeferred()
+        m.submit()
+        runCurrent()
+        assertTrue(m.state.value.busy)
+        assertEquals("Wrong username or password.", m.state.value.error, "kept while the new attempt runs")
+        gate.complete(session)
+        runCurrent()
         assertNull(m.state.value.error)
     }
 }
