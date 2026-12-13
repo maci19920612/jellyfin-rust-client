@@ -13,6 +13,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,6 +94,26 @@ class PlayerScreenUiTest {
             listOf(PlayerAction.TogglePause, PlayerAction.SeekBy(-10_000), PlayerAction.VolumeBy(5), PlayerAction.ToggleFullscreen, PlayerAction.Close),
             actions,
         )
+    }
+
+    @Test
+    fun keysStillWorkAfterChoosingFromAMenu() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        val subtitles = mutableListOf<Int?>()
+        val withTracks = playing.copy(
+            player = playing.player.copy(subtitleTracks = listOf(Track(1, "English", "eng", "srt", selected = false, external = true))),
+        )
+        setContent {
+            JellyfinTheme {
+                PlayerContent(withTracks, surface = {}, onAction = { actions += it }, onSeek = {}, onSelectSubtitle = { subtitles += it })
+            }
+        }
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.1").performClick()
+        waitForIdle()
+        onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Spacebar) }
+        assertEquals(listOf<Int?>(1), subtitles)
+        assertEquals(listOf<PlayerAction>(PlayerAction.TogglePause), actions)
     }
 
     @Test
