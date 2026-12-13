@@ -3,6 +3,9 @@ package dev.jellyfinrust.client.download
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.testing.RangeServer
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.http.headersOf
+import io.ktor.http.HttpHeaders
+import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -20,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -252,6 +256,28 @@ class DownloadTransferTest {
         val client = createHttpClient(MockEngine { auth = it.headers["Authorization"]; server.handle(this, it) })
         run(DownloadTransfer(client))
         assertEquals("MediaBrowser Token=\"tok\"", auth)
+    }
+
+    @Test
+    fun aRedirectToAnotherHostDoesNotCarryTheToken() = runTest {
+        val seen = mutableListOf<io.ktor.client.request.HttpRequestData>()
+        val client = createHttpClient(
+            MockEngine { request ->
+                seen += request
+                if (request.url.host == "h") {
+                    respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "http://cdn.example.com/media.mkv"))
+                } else {
+                    server.handle(this, request)
+                }
+            },
+        )
+
+        run(DownloadTransfer(client))
+
+        assertEquals(listOf("h", "cdn.example.com"), seen.map { it.url.host })
+        assertNotNull(seen[0].headers[HttpHeaders.Authorization])
+        assertNull(seen[1].headers[HttpHeaders.Authorization], "the token stays with the server")
+        assertContentEquals(source, readPart())
     }
 
     @Test
