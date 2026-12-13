@@ -98,6 +98,18 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun episodePagesAskForWhatTheListShowsOnly() = runTest {
+        val (repo) = repo()
+        server.json("/Shows/s1/Episodes", items(listOf(movie("e1"))))
+        repo.episodePage("s1", "season-1", startIndex = 100, limit = 100)
+        val request = server.requests.last()
+        assertEquals("Overview", request.url.parameters["Fields"])
+        assertEquals("100", request.url.parameters["StartIndex"])
+        assertEquals("100", request.url.parameters["Limit"])
+        assertEquals("season-1", request.url.parameters["seasonId"])
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))

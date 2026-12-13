@@ -31,8 +31,8 @@ fun interface ItemSource {
 /** A series, its seasons and their episodes. */
 interface SeriesSource : ItemSource {
     suspend fun seasons(seriesId: String): List<BaseItemDto>
-    /** The episodes of one season, or of the whole series when [seasonId] is null. */
-    suspend fun episodes(seriesId: String, seasonId: String?): List<BaseItemDto>
+    /** A page of one season's episodes, or of the whole series when [seasonId] is null. */
+    suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult
 }
 
 /**
@@ -74,8 +74,8 @@ class LibraryRepository(
 
     override suspend fun seasons(seriesId: String): List<BaseItemDto> = connectivity.guard { api.seasons(seriesId) }
 
-    override suspend fun episodes(seriesId: String, seasonId: String?): List<BaseItemDto> =
-        connectivity.guard { api.episodes(seriesId, seasonId) }
+    override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult =
+        connectivity.guard { api.episodePage(seriesId, seasonId, startIndex, limit) }
 
     companion object {
         const val PAGE_SIZE = 50

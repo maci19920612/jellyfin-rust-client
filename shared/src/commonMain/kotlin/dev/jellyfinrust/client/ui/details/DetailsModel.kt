@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.details
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.SeriesSource
+import dev.jellyfinrust.client.data.appendPage
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
@@ -50,6 +51,10 @@ data class SeriesData(
     val seasons: List<BaseItemDto>,
     val selectedSeasonId: String?,
     val episodes: Loadable<List<BaseItemDto>>,
+    /** More episodes are on the server; the list asks for them as it nears its end. */
+    val moreEpisodes: Boolean = false,
+    /** Why the last page failed; the list shows Retry. */
+    val moreEpisodesError: String? = null,
 )
 
 class SeriesDetailsModel(
@@ -104,22 +109,54 @@ class SeriesDetailsModel(
         }
     }
 
+    private var episodesSeasonId: String? = null
+    private var nextEpisodeStart = 0
+
     private fun loadEpisodes(seasonId: String?) {
         episodesJob?.cancel()
+        episodesSeasonId = seasonId
+        nextEpisodeStart = 0
         episodesJob = scope.launch {
-            setEpisodes(
-                try {
-                    Loadable.Ready(source.episodes(seriesId, seasonId))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failure(e)
-                },
-            )
+            try {
+                val page = source.episodePage(seriesId, seasonId, 0, EPISODE_PAGE_SIZE)
+                val paged = appendPage(emptyList(), page, 0, EPISODE_PAGE_SIZE)
+                nextEpisodeStart = paged.nextStart
+                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached, moreEpisodesError = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateData { it.copy(episodes = failure(e), moreEpisodes = false) }
+            }
         }
     }
 
-    private fun setEpisodes(episodes: Loadable<List<BaseItemDto>>) {
-        current.update { state -> if (state is Loadable.Ready) Loadable.Ready(state.value.copy(episodes = episodes)) else state }
+    /** Fetches the next page of episodes, if there is one and none is on its way. */
+    fun loadMoreEpisodes() {
+        val data = (current.value as? Loadable.Ready)?.value ?: return
+        val shown = (data.episodes as? Loadable.Ready)?.value ?: return
+        if (!data.moreEpisodes || episodesJob?.isActive == true) return
+        val start = nextEpisodeStart
+        val seasonId = episodesSeasonId
+        updateData { it.copy(moreEpisodesError = null) }
+        episodesJob = scope.launch {
+            try {
+                val page = source.episodePage(seriesId, seasonId, start, EPISODE_PAGE_SIZE)
+                val paged = appendPage(shown, page, start, EPISODE_PAGE_SIZE)
+                nextEpisodeStart = paged.nextStart
+                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateData { it.copy(moreEpisodesError = e.message ?: "Couldn't load more episodes") }
+            }
+        }
+    }
+
+    private fun updateData(change: (SeriesData) -> SeriesData) {
+        current.update { state -> if (state is Loadable.Ready) Loadable.Ready(change(state.value)) else state }
+    }
+
+    private companion object {
+        const val EPISODE_PAGE_SIZE = 100
     }
 }

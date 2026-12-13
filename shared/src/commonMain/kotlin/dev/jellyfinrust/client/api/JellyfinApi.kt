@@ -170,6 +170,27 @@ class JellyfinApi(
         }.items
     }
 
+    /** One page of a season's episodes, or the series' when [seasonId] is null, with the fields a list shows. */
+    suspend fun episodePage(
+        seriesId: String,
+        seasonId: String?,
+        startIndex: Int,
+        limit: Int,
+        fields: List<String> = listOf("Overview"),
+    ): ItemsResult {
+        val c = creds()
+        return call(ItemsResult.serializer(), c) {
+            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
+                auth(c.token)
+                parameter("userId", c.userId)
+                if (seasonId != null) parameter("seasonId", seasonId)
+                parameter("Fields", fields.joinToString(","))
+                parameter("StartIndex", startIndex)
+                parameter("Limit", limit)
+            }
+        }
+    }
+
     suspend fun episodes(
         seriesId: String,
         seasonId: String? = null,

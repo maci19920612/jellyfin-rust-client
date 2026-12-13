@@ -21,6 +21,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,7 +54,7 @@ fun SeriesDetailsScreen(
     val state by model.state.collectAsState()
     LoadableContent(state, model::reload) { data ->
         SeriesDetailsContent(
-            data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes,
+            data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes, model::loadMoreEpisodes,
             backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
             seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
             episodeDownloadSlot = episodeDownloadSlot,
@@ -67,6 +69,7 @@ fun SeriesDetailsContent(
     onSelectSeason: (String) -> Unit,
     onPlayEpisode: (BaseItemDto) -> Unit,
     onRetryEpisodes: () -> Unit = {},
+    onLoadMoreEpisodes: () -> Unit = {},
     backdropModel: Any? = null,
     posterModel: Any? = null,
     seriesDownloadSlot: @Composable () -> Unit = {},
@@ -101,8 +104,23 @@ fun SeriesDetailsContent(
                 item(key = "episodes-empty") {
                     Text("No episodes yet", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(32.dp))
                 }
-            } else items(episodes.value, key = { it.id }) { episode ->
-                EpisodeRow(episode, thumbModel(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
+            } else {
+                items(episodes.value, key = { it.id }) { episode ->
+                    EpisodeRow(episode, thumbModel(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
+                }
+                if (data.moreEpisodes) {
+                    // Composed only when scrolled near: asks for the next page then.
+                    item(key = "episodes-more") {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            if (data.moreEpisodesError != null) {
+                                OutlinedButton(onClick = onLoadMoreEpisodes) { Text("Retry") }
+                            } else {
+                                LaunchedEffect(episodes.value.size) { onLoadMoreEpisodes() }
+                                CircularProgressIndicator()
+                            }
+                        }
+                    }
+                }
             }
         }
     }

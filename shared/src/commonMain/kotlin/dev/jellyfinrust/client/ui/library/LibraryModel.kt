@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.PageSource
+import dev.jellyfinrust.client.data.appendPage
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,16 +62,10 @@ class LibraryModel(
         scope.launch {
             try {
                 val page = source.page(libraryId, collectionType, start, LibraryRepository.PAGE_SIZE)
-                nextStart = start + page.items.size
-                val total = page.totalRecordCount
-                val end = page.items.isEmpty() ||
-                    (total != null && nextStart >= total) ||
-                    (total == null && page.items.size < LibraryRepository.PAGE_SIZE)
                 current.update { state ->
-                    // Offset paging can repeat an item when the library changes mid-scroll; the grid keys on ids.
-                    val seen = state.items.mapTo(HashSet()) { it.id }
-                    val fresh = page.items.filter { seen.add(it.id) }
-                    state.copy(items = state.items + fresh, endReached = end, loadingMore = false)
+                    val paged = appendPage(state.items, page, start, LibraryRepository.PAGE_SIZE)
+                    nextStart = paged.nextStart
+                    state.copy(items = paged.items, endReached = paged.endReached, loadingMore = false)
                 }
             } catch (e: CancellationException) {
                 throw e

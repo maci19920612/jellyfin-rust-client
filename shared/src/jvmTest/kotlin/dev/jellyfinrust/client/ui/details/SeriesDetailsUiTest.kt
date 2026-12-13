@@ -12,6 +12,7 @@ import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class SeriesDetailsUiTest {
@@ -58,5 +59,25 @@ class SeriesDetailsUiTest {
         val empty = SeriesData(series("s1"), emptyList(), null, Loadable.Ready(emptyList()))
         setContent { JellyfinTheme { SeriesDetailsContent(empty, { null }, {}, {}) } }
         onNodeWithText("No episodes yet").assertExists()
+    }
+
+    @Test
+    fun reachingTheEndOfTheEpisodesAsksForMore() = runComposeUiTest {
+        var asked = 0
+        setContent { JellyfinTheme { SeriesDetailsContent(data.copy(moreEpisodes = true), { null }, {}, {}, onLoadMoreEpisodes = { asked++ }) } }
+        waitForIdle()
+        assertTrue(asked >= 1)
+    }
+
+    @Test
+    fun failedPageShowsRetry() = runComposeUiTest {
+        var asked = 0
+        setContent {
+            JellyfinTheme {
+                SeriesDetailsContent(data.copy(moreEpisodes = true, moreEpisodesError = "Can't reach the server"), { null }, {}, {}, onLoadMoreEpisodes = { asked++ })
+            }
+        }
+        onNodeWithText("Retry").performClick()
+        assertEquals(1, asked)
     }
 }

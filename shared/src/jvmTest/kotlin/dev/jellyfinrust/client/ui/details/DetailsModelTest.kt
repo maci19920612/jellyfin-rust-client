@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.details
 
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.ItemsResult
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.testing.episode
@@ -28,9 +29,10 @@ class DetailsModelTest {
     private val source = object : SeriesSource {
         override suspend fun item(id: String) = series(id, "Test Show")
         override suspend fun seasons(seriesId: String) = seasons
-        override suspend fun episodes(seriesId: String, seasonId: String?): List<BaseItemDto> {
+        override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
             if (failEpisodes) throw ApiException.Network(IOException("x"))
-            return if (seasonId == "season-1") listOf(episode("e1", number = 1), episode("e2", number = 2)) else listOf(episode("e3", season = 2))
+            val all = if (seasonId == "season-1") listOf(episode("e1", number = 1), episode("e2", number = 2)) else listOf(episode("e3", season = 2))
+            return pageOf(all, startIndex, limit)
         }
     }
 
@@ -71,14 +73,37 @@ class DetailsModelTest {
         val flat = object : SeriesSource {
             override suspend fun item(id: String) = series(id, "Flat Show")
             override suspend fun seasons(seriesId: String) = emptyList<BaseItemDto>()
-            override suspend fun episodes(seriesId: String, seasonId: String?) =
-                if (seasonId == null) listOf(episode("e1"), episode("e2", number = 2)) else emptyList()
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int) =
+                pageOf(if (seasonId == null) listOf(episode("e1"), episode("e2", number = 2)) else emptyList(), startIndex, limit)
         }
         val m = SeriesDetailsModel(flat, "s1", StandardTestDispatcher(testScheduler))
         runCurrent()
         val data = (m.state.value as Loadable.Ready).value
         assertEquals(null, data.selectedSeasonId)
         assertEquals(listOf("e1", "e2"), (data.episodes as Loadable.Ready).value.map { it.id })
+    }
+
+    @Test
+    fun longSeasonIsLoadedAPageAtATime() = runTest {
+        val all = (1..250).map { episode("e$it", number = it) }
+        val starts = mutableListOf<Int>()
+        val long = object : SeriesSource {
+            override suspend fun item(id: String) = series(id)
+            override suspend fun seasons(seriesId: String) = seasons.take(1)
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
+                starts += startIndex
+                return pageOf(all, startIndex, limit)
+            }
+        }
+        val m = SeriesDetailsModel(long, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        fun data() = (m.state.value as Loadable.Ready).value
+        assertEquals(100, (data().episodes as Loadable.Ready).value.size)
+        assertEquals(true, data().moreEpisodes)
+        repeat(4) { m.loadMoreEpisodes(); runCurrent() }
+        assertEquals(250, (data().episodes as Loadable.Ready).value.size)
+        assertEquals(false, data().moreEpisodes)
+        assertEquals(listOf(0, 100, 200), starts)
     }
 
     @Test
@@ -139,3 +164,5 @@ class DetailsModelTest {
         assertIs<Loadable.Ready<*>>((m.state.value as Loadable.Ready).value.episodes)
     }
 }
+
+private fun pageOf(all: List<BaseItemDto>, start: Int, limit: Int) = ItemsResult(all.drop(start).take(limit), all.size, start)
