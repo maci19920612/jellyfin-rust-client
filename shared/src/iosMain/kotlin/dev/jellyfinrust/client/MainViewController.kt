@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.jellyfinrust.client.platform.IosPlatformServices
 import dev.jellyfinrust.client.ui.App
@@ -22,7 +23,8 @@ private val startup = appScope.async(start = CoroutineStart.LAZY) {
 }
 
 @Suppress("FunctionName", "unused") // Called from Swift.
-fun MainViewController(): UIViewController = ComposeUIViewController {
+// The app pads for the keyboard itself (WindowInsets.safeDrawing); the controller must not pan as well.
+fun MainViewController(): UIViewController = ComposeUIViewController(configure = { onFocusBehavior = OnFocusBehavior.DoNothing }) {
     var result by remember { mutableStateOf<Startup?>(null) }
     LaunchedEffect(Unit) { result = startup.await() }
     when (val s = result) {
