@@ -3,13 +3,18 @@ package dev.jellyfinrust.client.player.mpv
 import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Paths
+import kotlin.test.fail
 
-/** The staged libmpv (`jfr.mpv.dir`, set by Gradle) and the test clip. Tests that need libmpv skip without it. */
+/**
+ * The staged libmpv (`jfr.mpv.dir`, set by Gradle) and the test clip. Tests that need libmpv skip
+ * without it, except under `:shared:mpvTest` (`jfr.mpv.required`), where they fail.
+ */
 object MpvTestSupport {
     fun libraryDirOrSkip(): String {
         val dir = System.getProperty("jfr.mpv.dir")
         val present = dir != null && File(dir, MpvLibraryLoader.libraryFileName(System.getProperty("os.name"))).isFile
-        assumeTrue("libmpv isn't staged; run ./gradlew :desktopApp:prepareMpv", present)
+        if (!present && System.getProperty("jfr.mpv.required").toBoolean()) fail("libmpv isn't staged in $dir")
+        assumeTrue("libmpv isn't staged; run ./gradlew :shared:mpvTest (or :desktopApp:prepareMpv)", present)
         return dir!!
     }
 

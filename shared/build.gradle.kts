@@ -94,20 +94,33 @@ dependencies {
 }
 
 // The libmpv tests load the copy :desktopApp:prepareMpv stages for this machine (mpv-dist/<os>-<arch>).
+// :shared:jvmTest doesn't stage it (that downloads archives, or needs Docker on Linux and bash on
+// Windows): its libmpv tests skip when nothing is staged. :shared:mpvTest stages it and runs them,
+// failing instead of skipping without it. -Pjfr.mpvDir=<folder> uses a copy staged elsewhere (for
+// example a Linux bundle in a container) and skips prepareMpv.
 val mpvPlatform: String = run {
     val os = System.getProperty("os.name").lowercase()
     val osPart = if (os.startsWith("mac")) "macos" else if (os.startsWith("windows")) "windows" else "linux"
     val archPart = if (System.getProperty("os.arch").lowercase() in setOf("aarch64", "arm64")) "arm64" else "x64"
     "$osPart-$archPart"
 }
-// -Pjfr.mpvDir=<folder> uses an already staged copy instead (for example a Linux bundle in a container).
-tasks.named<Test>("jvmTest") {
-    val stagedElsewhere = providers.gradleProperty("jfr.mpvDir").orNull
-    if (stagedElsewhere == null) dependsOn(":desktopApp:prepareMpv")
-    systemProperty(
-        "jfr.mpv.dir",
-        stagedElsewhere ?: rootProject.layout.projectDirectory.dir("desktopApp/mpv-dist/$mpvPlatform").asFile.absolutePath,
-    )
+val stagedMpvElsewhere: String? = providers.gradleProperty("jfr.mpvDir").orNull
+val stagedMpvDir: String =
+    stagedMpvElsewhere ?: rootProject.layout.projectDirectory.dir("desktopApp/mpv-dist/$mpvPlatform").asFile.absolutePath
+
+val jvmTestTask = tasks.named<Test>("jvmTest") {
+    systemProperty("jfr.mpv.dir", stagedMpvDir)
+}
+
+tasks.register<Test>("mpvTest") {
+    group = "verification"
+    description = "Stages libmpv and runs the libmpv tests against it; they fail, not skip, without it."
+    if (stagedMpvElsewhere == null) dependsOn(":desktopApp:prepareMpv")
+    testClassesDirs = jvmTestTask.get().testClassesDirs
+    classpath = jvmTestTask.get().classpath
+    filter { includeTestsMatching("dev.jellyfinrust.client.player.mpv.*") }
+    systemProperty("jfr.mpv.dir", stagedMpvDir)
+    systemProperty("jfr.mpv.required", "true")
 }
 
 // Live-server tests run only with -Pjfr.liveServer=http://127.0.0.1:8150 (see scripts/dev-server.sh).
