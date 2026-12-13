@@ -859,6 +859,51 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aSeasonPosterThatCantBeRemovedDoesntKeepTheShowsRowsOrFailTheDelete() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeason("s1", "season-1")
+        h.await("e1", DownloadState.Done)
+        h.await("e2", DownloadState.Done)
+        h.manager.delete("e1")
+        val stuck = java.io.File(dirs.imageFile(owner, "season-1").parent.toString())
+
+        stuck.setWritable(false) // a poster Windows holds open
+        val failure = try {
+            runCatching { h.manager.delete("e2") }.exceptionOrNull()
+        } finally {
+            stuck.setWritable(true)
+        }
+
+        assertNull(failure, "the download itself is gone")
+        assertNull(h.row("e2"))
+        assertTrue(h.manager.containers().first().isEmpty(), "no series or season row left for nothing")
+        assertFalse(exists(dirs.imageFile(owner, "s1")), "the other posters still go")
+    }
+
+    @Test
+    fun deleteSeriesIsntStoppedByAPosterThatCantBeRemoved() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+        val stuck = java.io.File(dirs.imageFile(owner, "season-1").parent.toString())
+
+        stuck.setWritable(false)
+        val failure = try {
+            runCatching { h.manager.deleteSeries("s1") }.exceptionOrNull()
+        } finally {
+            stuck.setWritable(true)
+        }
+
+        assertNull(failure)
+        assertTrue(h.manager.downloads().first().isEmpty())
+        assertTrue(h.manager.containers().first().isEmpty())
+        assertFalse(exists(dirs.imageFile(owner, "s1")))
+        assertFalse(exists(dirs.imageFile(owner, "season-2")))
+    }
+
+    @Test
     fun aDeleteThatCantRemoveTheFilesKeepsTheRow() = runTest {
         val h = Harness(this)
         h.serveMovie()

@@ -428,7 +428,7 @@ class DownloadManager(
         }
         mutex.withLock {
             if (dao.forSeries(o.serverId, o.userId, seriesId).isEmpty()) {
-                for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
+                removeContainers(o, containers.forSeries(o.serverId, o.userId, seriesId).map { it.itemId })
             }
         }
         if (failures.isNotEmpty()) throw DeleteFailed(failures)
@@ -436,15 +436,28 @@ class DownloadManager(
 
     /** Call under the lock. */
     private suspend fun removeEmptyContainers(o: Owner, seriesId: String?, seasonId: String?) {
-        if (seasonId != null && dao.forSeason(o.serverId, o.userId, seasonId).isEmpty()) removeContainer(o, seasonId)
-        if (seriesId != null && dao.forSeries(o.serverId, o.userId, seriesId).isEmpty()) {
-            for (container in containers.forSeries(o.serverId, o.userId, seriesId)) removeContainer(o, container.itemId)
+        val empty = buildList {
+            if (seasonId != null && dao.forSeason(o.serverId, o.userId, seasonId).isEmpty()) add(seasonId)
+            if (seriesId != null && dao.forSeries(o.serverId, o.userId, seriesId).isEmpty()) {
+                containers.forSeries(o.serverId, o.userId, seriesId).forEach { add(it.itemId) }
+            }
         }
+        removeContainers(o, empty.distinct())
     }
 
-    private suspend fun removeContainer(o: Owner, itemId: String) {
-        containers.delete(o.serverId, o.userId, itemId)
-        dirs.imageFile(o, itemId).parent?.let(::deleteTree)
+    /**
+     * Call under the lock. Every row goes first; the posters after, as far as they can: one held open
+     * (a viewer on Windows) must not keep the rows, or fail a delete whose download is already gone.
+     */
+    private suspend fun removeContainers(o: Owner, itemIds: List<String>) {
+        for (id in itemIds) containers.delete(o.serverId, o.userId, id)
+        for (id in itemIds) {
+            try {
+                dirs.imageFile(o, id).parent?.let(::deleteTree)
+            } catch (e: Exception) {
+                println("Couldn't remove the poster of $id: $e")
+            }
+        }
     }
 
     // --- Lookup ---------------------------------------------------------------------------------
