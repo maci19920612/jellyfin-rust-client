@@ -200,24 +200,29 @@ class PlaybackReporterTest {
     }
 
     @Test
-    fun ninetyPercentIsPlayed() = runTest {
+    fun ninetyPercentIsPlayedAndStartsOverNextTime() = runTest {
         val r = reporter()
         r.begin(item, "ms1", storeLocally = true)
         r.progress(539_999, 600_000, paused = false)
         r.flush()
         assertFalse(stored()!!.played)
+        assertEquals(5_399_990_000, stored()!!.positionTicks)
         r.end(540_000, 600_000, ended = false)
         r.flush()
         assertTrue(stored()!!.played)
+        assertEquals(0, stored()!!.positionTicks) // as the server resets it when it marks the item played
+        // The server still hears where playback stopped, so it can apply its own threshold.
+        assertEquals(5_400_000_000, reports("/Sessions/Playing/Stopped").single().positionTicks)
     }
 
     @Test
-    fun endedIsPlayed() = runTest {
+    fun endedIsPlayedAndStartsOverNextTime() = runTest {
         val r = reporter()
         r.begin(item, "ms1", storeLocally = true)
         r.end(10_000, 0, ended = true)
         r.flush()
         assertTrue(stored()!!.played)
+        assertEquals(0, stored()!!.positionTicks)
     }
 
     @Test

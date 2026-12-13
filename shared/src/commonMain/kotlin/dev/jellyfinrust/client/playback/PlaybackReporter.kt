@@ -111,7 +111,8 @@ class PlaybackReporter(
                     serverId = playback.serverId,
                     userId = playback.userId,
                     itemId = playback.itemId,
-                    positionTicks = positionMs * TICKS_PER_MS,
+                    // A finished item starts over next time, as the server resets it when it marks it played.
+                    positionTicks = if (played) 0 else positionMs * TICKS_PER_MS,
                     played = played,
                     updatedAt = clock(),
                     synced = synced,

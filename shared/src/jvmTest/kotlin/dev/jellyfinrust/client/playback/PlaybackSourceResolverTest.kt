@@ -61,10 +61,10 @@ class PlaybackSourceResolverTest {
     }
 
     @Test
-    fun playedItemStartsAtZero() = runTest {
+    fun aPlayedItemWithAPositionResumesFromIt() = runTest {
         val played = item.copy(userData = UserItemDataDto(playbackPositionTicks = 7_510_000_000, played = true))
         val r = PlaybackSourceResolver(ItemSource { played }, { testSession }, clientInfo)
-        assertEquals(0, r.resolve("m1").startPositionMs)
+        assertEquals(751_000, r.resolve("m1").startPositionMs)
     }
 
     @Test

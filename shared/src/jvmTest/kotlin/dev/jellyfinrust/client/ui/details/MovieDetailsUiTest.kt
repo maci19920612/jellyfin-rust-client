@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
@@ -17,6 +18,13 @@ class MovieDetailsUiTest {
     fun resumeLabelWhenPartlyWatched() = runComposeUiTest {
         setContent { JellyfinTheme { MovieDetailsContent(movie("m1", positionTicks = 7_510_000_000), null, null, {}) {} } }
         onNodeWithTag("details.play").assertTextContains("Resume 12:31")
+    }
+
+    @Test
+    fun resumeLabelForAPlayedItemWithAPosition() = runComposeUiTest {
+        val rewatched = movie("m1").copy(userData = UserItemDataDto(playbackPositionTicks = 250_000_000, played = true))
+        setContent { JellyfinTheme { MovieDetailsContent(rewatched, null, null, {}) {} } }
+        onNodeWithTag("details.play").assertTextContains("Resume 0:25")
     }
 
     @Test

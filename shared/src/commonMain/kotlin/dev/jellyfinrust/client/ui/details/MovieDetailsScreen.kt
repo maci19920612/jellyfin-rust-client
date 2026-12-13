@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.resumePositionMs
 import dev.jellyfinrust.client.ui.components.LoadableContent
 
 @Composable
@@ -57,7 +58,7 @@ fun MovieDetailsContent(
 
 @Composable
 fun PlayButton(item: BaseItemDto, onPlay: () -> Unit) {
-    val positionMs = (item.userData?.playbackPositionTicks ?: 0) / 10_000
+    val positionMs = resumePositionMs(item.userData) // the same rule the player starts from
     Button(onClick = onPlay, modifier = Modifier.testTag("details.play")) {
         Icon(Icons.Filled.PlayArrow, contentDescription = null)
         Text(if (positionMs > 0) "Resume ${formatPosition(positionMs)}" else "Play")

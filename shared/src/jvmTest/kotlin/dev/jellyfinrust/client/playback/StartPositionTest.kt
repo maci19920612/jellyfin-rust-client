@@ -36,11 +36,20 @@ class StartPositionTest {
     }
 
     @Test
-    fun playedStartsAtZero() {
-        assertEquals(0, chooseStartPositionMs(local(noon, played = true), server("2026-12-13T11:00:00Z")))
-        assertEquals(0, chooseStartPositionMs(local(noon - hour), server("2026-12-13T12:00:00Z", played = true)))
-        // The loser's played flag doesn't count.
-        assertEquals(30_000, chooseStartPositionMs(local(noon), server("2026-12-13T11:00:00Z", played = true)))
+    fun aPlayedItemWithAPositionResumesFromIt() {
+        // Rewatching a played movie and stopping partway: the server keeps Played and the position.
+        assertEquals(30_000, chooseStartPositionMs(local(noon, played = true), server("2026-12-13T11:00:00Z")))
+        assertEquals(10_000, chooseStartPositionMs(local(noon - hour), server("2026-12-13T12:00:00Z", played = true)))
+        // Finishing resets the position (the server does, and so do we), so a finished item starts over.
+        assertEquals(0, chooseStartPositionMs(local(noon, ticks = 0, played = true), server("2026-12-13T11:00:00Z")))
+    }
+
+    @Test
+    fun theDetailsButtonAndThePlayerAgree() {
+        val playedWithPosition = server("2026-12-13T12:00:00Z", ticks = 250_000_000, played = true)
+        assertEquals(25_000, resumePositionMs(playedWithPosition))
+        assertEquals(resumePositionMs(playedWithPosition), chooseStartPositionMs(null, playedWithPosition))
+        assertEquals(0, resumePositionMs(null))
     }
 
     @Test
