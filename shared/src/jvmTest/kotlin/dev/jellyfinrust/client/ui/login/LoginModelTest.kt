@@ -117,7 +117,7 @@ class LoginModelTest {
     fun eachErrorNamesTheFieldToFix() = runTest {
         val cases = listOf(
             SignInError.InvalidCredentials() to LoginField.Password,
-            SignInError.Refused("The server answered 403") to LoginField.Username,
+            SignInError.Refused(403) to LoginField.Username,
             SignInError.ServerUnreachable() to LoginField.Server,
             SignInError.NotAServer() to LoginField.Server,
             SignInError.Other("Enter a server address") to LoginField.Server,

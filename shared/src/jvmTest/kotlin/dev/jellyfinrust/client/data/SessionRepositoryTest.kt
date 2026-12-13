@@ -61,15 +61,22 @@ class SessionRepositoryTest {
         // Upstream answers 403 for a disabled account or one without remote access.
         server.publicInfo(); server.auth(HttpStatusCode.Forbidden)
         val error = assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
-        assertEquals("The server answered 403", error.message)
+        assertEquals("This account isn't allowed to sign in. Ask the server's admin.", error.message)
         assertNull(repo.session.value)
     }
 
     @Test
     fun overloadedOrFailingSignInIsRefusedToo() = runTest {
-        for (status in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.InternalServerError)) {
+        // Each says what to do, not only the status.
+        val expected = mapOf(
+            HttpStatusCode.TooManyRequests to "Too many sign-in attempts. Wait a minute, then try again.",
+            HttpStatusCode.InternalServerError to "The server couldn't sign you in (error 500). Try again later.",
+            HttpStatusCode.ServiceUnavailable to "The server couldn't sign you in (error 503). Try again later.",
+        )
+        for ((status, message) in expected) {
             server.publicInfo(); server.auth(status)
-            assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
+            val error = assertFailsWith<SignInError.Refused> { repo().signIn("http://h", "admin", "admin") }
+            assertEquals(message, error.message)
         }
     }
 
