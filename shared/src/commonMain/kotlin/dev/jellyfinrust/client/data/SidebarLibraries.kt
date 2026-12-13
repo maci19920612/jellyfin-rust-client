@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -21,9 +22,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /**
- * The libraries listed in the sidebar. Loaded on sign-in; a failed load is tried again when the
- * server comes back online, when [retry] is called, and on its own after a growing wait
- * (5 s, doubling up to 5 min), so the list never stays empty for the session.
+ * The libraries listed in the sidebar. Loaded on sign-in, and loaded again when the server comes
+ * back online and when [retry] is called (the Home screen's reload), so added or removed libraries
+ * show up. Until a first load works it is also tried on its own after a growing wait (5 s, doubling
+ * up to 5 min); a failed refresh keeps the list already shown.
  */
 class SidebarLibraries(
     private val source: suspend () -> List<BaseItemDto>,
@@ -44,9 +46,9 @@ class SidebarLibraries(
                     var loaded = false
                     var wait = FIRST_RETRY_MS
                     var scheduled: Job? = null
-                    val comeBack = online.distinctUntilChanged().filter { it }.map { }
+                    // Changes only: being online already at sign-in is covered by the first load.
+                    val comeBack = online.distinctUntilChanged().drop(1).filter { it }.map { }
                     merge(flowOf(Unit), comeBack, retries.receiveAsFlow()).collect {
-                        if (loaded) return@collect
                         scheduled?.cancel()
                         try {
                             current.value = source()
@@ -54,6 +56,7 @@ class SidebarLibraries(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
+                            if (loaded) return@collect // keep the list shown; the next trigger refreshes it
                             val delayMs = wait
                             wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
                             scheduled = launch {

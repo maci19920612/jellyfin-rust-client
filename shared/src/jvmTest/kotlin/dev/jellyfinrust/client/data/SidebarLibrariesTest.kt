@@ -102,18 +102,39 @@ class SidebarLibrariesTest {
     }
 
     @Test
-    fun loadedListIsNotFetchedAgain() = runTest {
+    fun retryRefreshesALoadedList() = runTest {
+        var list = movies
+        val s = SidebarLibraries(source = { calls++; list }, token = token, online = online).also { it.start(backgroundScope) }
+        token.value = "t1"
+        runCurrent()
+        list = movies + library("l2", "Documentaries", "movies") // added on the server
+        s.retry()
+        runCurrent()
+        assertEquals(listOf("Movies", "Documentaries"), s.names())
+    }
+
+    @Test
+    fun comingBackOnlineRefreshes() = runTest {
+        var list = movies
+        val s = SidebarLibraries(source = { calls++; list }, token = token, online = online).also { it.start(backgroundScope) }
+        token.value = "t1"
+        runCurrent()
+        list = emptyList() // removed on the server while we were offline
+        online.value = true
+        runCurrent()
+        assertEquals(emptyList(), s.names())
+    }
+
+    @Test
+    fun failedRefreshKeepsTheList() = runTest {
         val s = sidebar()
         token.value = "t1"
         runCurrent()
-        online.value = true
-        runCurrent()
-        online.value = false
-        runCurrent()
-        online.value = true
+        fail = true
         s.retry()
         runCurrent()
-        assertEquals(1, calls)
+        advanceTimeBy(600_000)
         assertEquals(listOf("Movies"), s.names())
+        assertEquals(2, calls) // no growing-wait retries while a list is shown
     }
 }
