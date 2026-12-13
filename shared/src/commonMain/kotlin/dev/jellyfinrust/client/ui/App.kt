@@ -10,9 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,11 +35,11 @@ import dev.jellyfinrust.client.ui.images.buildImageLoader
 import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
 import dev.jellyfinrust.client.ui.theme.AppIcons
-import kotlinx.coroutines.CancellationException
 import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
 import dev.jellyfinrust.client.ui.login.LoginScreen
 import dev.jellyfinrust.client.ui.navigation.Route
+import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
 /** The root of the UI on every platform. */
@@ -58,16 +55,7 @@ fun App(graph: AppGraph) {
     }
 
     setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
-    var libraries by remember { mutableStateOf(emptyList<BaseItemDto>()) }
-    LaunchedEffect(session?.token) {
-        libraries = if (session == null) emptyList() else try {
-            graph.libraryRepository.libraries()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList() // the home screen shows the error and a retry
-        }
-    }
+    val libraries by graph.sidebarLibraries.libraries.collectAsState()
     val posterWidth = posterWidthPx()
     val detailsPosterWidth = posterWidthPx(200.dp)
     val thumbWidth = posterWidthPx(160.dp)
@@ -76,13 +64,7 @@ fun App(graph: AppGraph) {
     val backdropFor: (BaseItemDto) -> Any? = { item -> session?.let { backdropModel(it, item, BACKDROP_WIDTH_PX) } }
     val thumbFor: (BaseItemDto) -> Any? = { item -> session?.let { thumbModel(it, item, thumbWidth) } }
     val play: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id)) }
-    val open: (BaseItemDto) -> Unit = { item ->
-        when (item.type) {
-            "Series" -> navigator.push(Route.Series(item.id))
-            "Episode" -> navigator.push(Route.Player(item.id))
-            else -> navigator.push(Route.Movie(item.id))
-        }
-    }
+    val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
 
     JellyfinTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -117,7 +99,7 @@ fun App(graph: AppGraph) {
                     Box(Modifier.weight(1f).fillMaxSize()) {
                         when (route) {
                             Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
-                            Route.Home -> HomeScreen(navigator.model(entry) { HomeModel(graph.libraryRepository) }, posterFor, open)
+                            Route.Home -> HomeScreen(navigator.model(entry) { HomeModel(graph.libraryRepository, onReload = graph.sidebarLibraries::retry) }, posterFor, open)
                             Route.Downloads -> Placeholder("Downloads", "screen.downloads")
                             is Route.Library -> LibraryScreen(
                                 route.name,

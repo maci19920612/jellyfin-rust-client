@@ -6,7 +6,10 @@ import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.authorizationHeader
 import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.Connectivity
+import dev.jellyfinrust.client.data.SidebarLibraries
+import dev.jellyfinrust.client.data.isUnderServer
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.SessionRepository
 import dev.jellyfinrust.client.data.changesFrom
@@ -24,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
@@ -48,11 +52,12 @@ class AppGraph private constructor(
     val api: JellyfinApi
     val connectivity: Connectivity
     val libraryRepository: LibraryRepository
+    val sidebarLibraries: SidebarLibraries
 
     /** For images: adds the auth header to requests for the session's server, and only those. */
     val imageHttp: HttpClient = imageHttpClient(http) { url ->
         sessionRepository.session.value
-            ?.takeIf { url.startsWith(it.serverUrl + "/") }
+            ?.takeIf { isUnderServer(url, it.serverUrl) }
             ?.let { authorizationHeader(clientInfo, it.token) }
     }
 
@@ -74,6 +79,11 @@ class AppGraph private constructor(
         }
         connectivity = Connectivity(scope, probe)
         libraryRepository = LibraryRepository(api, connectivity)
+        sidebarLibraries = SidebarLibraries(
+            source = { libraryRepository.libraries() },
+            token = sessions.session.map { it?.token },
+            online = connectivity.state.map { it == ConnectionState.Online },
+        )
     }
 
     /**
@@ -114,6 +124,7 @@ class AppGraph private constructor(
         // A new session means a server to check now, not at the next retry.
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
+        sidebarLibraries.start(scope)
     }
 
     companion object {
