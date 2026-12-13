@@ -31,7 +31,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.AppInfo
 import dev.jellyfinrust.client.data.sendsPasswordInClear
@@ -63,7 +67,11 @@ fun LoginContent(
         }
     }
     Box(Modifier.fillMaxSize().testTag("screen.login"), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(360.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Scrolls when the keyboard leaves too little room; the focused field is brought into view.
+        Column(
+            Modifier.width(360.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(AppInfo.NAME, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
             Text("Sign in to your server", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
@@ -72,7 +80,7 @@ fun LoginContent(
                 label = { Text("Server") },
                 placeholder = { Text("http://192.168.1.10:8096") },
                 lineLimits = TextFieldLineLimits.SingleLine,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth().testTag("login.server").then(submitOnEnter),
             )
             if (sendsPasswordInClear(form.server.text.toString())) {
@@ -87,6 +95,7 @@ fun LoginContent(
                 state = form.username,
                 label = { Text("Username") },
                 lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth().testTag("login.username").then(submitOnEnter),
             )
             OutlinedSecureTextField(
