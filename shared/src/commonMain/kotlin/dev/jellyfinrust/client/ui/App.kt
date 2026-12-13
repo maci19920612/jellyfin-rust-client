@@ -44,7 +44,6 @@ import dev.jellyfinrust.client.ui.login.LoginModel
 import dev.jellyfinrust.client.ui.login.LoginScreen
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
-import kotlinx.coroutines.launch
 
 /** The root of the UI on every platform. */
 @Composable
