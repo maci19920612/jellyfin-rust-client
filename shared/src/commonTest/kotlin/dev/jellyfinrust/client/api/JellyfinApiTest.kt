@@ -132,6 +132,30 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun downloadableEpisodeIdsGoOnPastShortPagesUntilTheTotal() = runTest {
+        val api = api { request ->
+            val start = request.url.parameters["StartIndex"]!!.toInt()
+            val limit = minOf(request.url.parameters["Limit"]!!.toInt(), 50) // a server capping Limit at 50
+            val items = (start until minOf(start + limit, 120)).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }
+            respond("""{"Items":[$items],"TotalRecordCount":120}""", HttpStatusCode.OK, json)
+        }
+
+        assertEquals((0 until 120).map { "e$it" }.toSet(), api.downloadableEpisodeIds("s1"))
+        assertEquals(listOf("0", "50", "100"), requests.map { it.url.parameters["StartIndex"] })
+    }
+
+    @Test
+    fun downloadableEpisodeIdsWithoutATotalStopAtAShortPage() = runTest {
+        val api = api {
+            val items = (0 until 30).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }
+            respond("""{"Items":[$items]}""", HttpStatusCode.OK, json)
+        }
+
+        assertEquals(30, api.downloadableEpisodeIds("s1").size)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun downloadableEpisodeIdsStopWhenTheServerIgnoresPaging() = runTest {
         val api = api {
             val items = (0 until 100).joinToString(",") { "{\"Id\":\"e$it\",\"MediaSources\":[{\"Id\":\"e$it\"}]}" }

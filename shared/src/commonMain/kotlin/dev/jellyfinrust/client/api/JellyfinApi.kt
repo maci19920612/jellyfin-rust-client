@@ -13,6 +13,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import dev.jellyfinrust.client.data.appendPage
 import dev.jellyfinrust.client.data.sameOrigin
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
@@ -216,8 +217,7 @@ class JellyfinApi(
         pageSize: Int = EPISODE_PAGE,
     ): List<BaseItemDto> {
         val c = creds()
-        val seen = mutableSetOf<String>()
-        val episodes = mutableListOf<BaseItemDto>()
+        var listed = emptyList<BaseItemDto>()
         var start = 0
         while (true) {
             val page = call(ItemsResult.serializer(), c) {
@@ -233,12 +233,13 @@ class JellyfinApi(
                     parameter("EnableUserData", false)
                 }
             }
-            val new = page.items.filter { seen.add(it.id) }
-            new.filterTo(episodes) { it.isDownloadable }
-            start += page.items.size
-            val total = page.totalRecordCount
-            // Done at a short page or the total; and when a page brings nothing new (a server ignoring StartIndex).
-            if (page.items.size < pageSize || new.isEmpty() || (total != null && start >= total)) return episodes
+            val before = listed.size
+            val paged = appendPage(listed, page, start, pageSize)
+            listed = paged.items
+            start = paged.nextStart
+            // The library lists' end (an empty page, the total reached, or a short page only without a total:
+            // a server may cap Limit), or a page of only repeats (a server ignoring StartIndex).
+            if (paged.endReached || listed.size == before) return listed.filter { it.isDownloadable }
         }
     }
 
