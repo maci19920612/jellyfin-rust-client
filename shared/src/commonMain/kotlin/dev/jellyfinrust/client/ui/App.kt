@@ -108,7 +108,17 @@ fun App(graph: AppGraph) {
                     Box(Modifier.weight(1f).fillMaxSize()) {
                         when (route) {
                             Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
-                            Route.Home -> HomeScreen(navigator.model(entry) { HomeModel(graph.libraryRepository, onReload = graph.sidebarLibraries::retry) }, posterFor, open)
+                            Route.Home -> HomeScreen(
+                                // Coming back from the player, the refresh waits for its stop report.
+                                navigator.model(entry) {
+                                    HomeModel(
+                                        graph.libraryRepository,
+                                        onReload = graph.sidebarLibraries::retry,
+                                        beforeRefresh = { graph.finishPendingWork(5_000) },
+                                    )
+                                },
+                                posterFor, open,
+                            )
                             Route.Downloads -> Placeholder("Downloads", "screen.downloads")
                             is Route.Library -> LibraryScreen(
                                 route.name,

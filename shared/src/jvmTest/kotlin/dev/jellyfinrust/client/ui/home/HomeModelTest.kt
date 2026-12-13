@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.testing.library
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.components.Loadable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -46,6 +47,40 @@ class HomeModelTest {
         assertEquals(Loadable.Failed("Can't reach the server"), model.state.value)
         fail = false
         model.reload()
+        runCurrent()
+        assertEquals(Loadable.Ready(data), model.state.value)
+    }
+
+    @Test
+    fun comingBackRefreshesQuietlyAfterPendingReports() = runTest {
+        var resume = listOf(movie("m1", positionTicks = 0))
+        var fetches = 0
+        val stopReported = CompletableDeferred<Unit>()
+        val model = HomeModel(
+            HomeSource { fetches++; HomeData(resume, emptyList()) }, StandardTestDispatcher(testScheduler),
+            beforeRefresh = { stopReported.await() },
+        )
+        model.onShown() // the first showing is the initial load
+        runCurrent()
+        resume = listOf(movie("m1", positionTicks = 300_000_000)) // watched for 30 s in the player
+        model.onShown()
+        runCurrent()
+        assertEquals(1, fetches) // waits for the stop report
+        assertIs<Loadable.Ready<*>>(model.state.value) // no spinner meanwhile
+        stopReported.complete(Unit)
+        runCurrent()
+        assertEquals(300_000_000, (model.state.value as Loadable.Ready).value.resume.single().userData!!.playbackPositionTicks)
+    }
+
+    @Test
+    fun failedRefreshKeepsTheRows() = runTest {
+        var fail = false
+        val data = HomeData(listOf(movie("m1")), emptyList())
+        val model = HomeModel(HomeSource { if (fail) throw ApiException.Network(IOException("x")) else data }, StandardTestDispatcher(testScheduler))
+        model.onShown()
+        runCurrent()
+        fail = true
+        model.onShown()
         runCurrent()
         assertEquals(Loadable.Ready(data), model.state.value)
     }

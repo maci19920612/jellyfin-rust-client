@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import dev.jellyfinrust.client.ui.components.watchedFraction
 @Composable
 fun HomeScreen(model: HomeModel, posterModel: (BaseItemDto) -> Any?, onOpen: (BaseItemDto) -> Unit) {
     val state by model.state.collectAsState()
+    LaunchedEffect(model) { model.onShown() }
     HomeContent(state, posterModel, onOpen, model::reload)
 }
 

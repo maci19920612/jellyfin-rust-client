@@ -16,6 +16,8 @@ import kotlin.coroutines.CoroutineContext
 class HomeModel(
     private val source: HomeSource,
     context: CoroutineContext = Dispatchers.Main,
+    /** Runs before a refresh; waits for a playback stop report still on its way to the server. */
+    private val beforeRefresh: suspend () -> Unit = {},
     /** Called on every reload after the first, so a retry here also retries the sidebar. */
     private val onReload: () -> Unit = {},
 ) : ScreenModel(context) {
@@ -42,6 +44,30 @@ class HomeModel(
                 throw e
             } catch (e: Exception) {
                 Loadable.Failed(e.message ?: "Couldn't load the home screen")
+            }
+        }
+    }
+
+    private var shown = false
+
+    /**
+     * The screen is showing (again). Coming back, for example from the player, reloads quietly, so
+     * "Continue watching" shows the new positions; the old rows stay if that fails.
+     */
+    fun onShown() {
+        if (!shown) {
+            shown = true
+            return
+        }
+        if (current.value !is Loadable.Ready) return reload()
+        loading?.cancel()
+        loading = scope.launch {
+            try {
+                beforeRefresh()
+                current.value = Loadable.Ready(source.home())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
