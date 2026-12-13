@@ -55,12 +55,16 @@ class DownloadAssets(
         for (sub in stored.subtitles) {
             bestEffort("subtitle ${sub.index} of ${item.id}") {
                 val format = ApiUrls.subtitleFormat(sub.codec)
-                save(auth, ApiUrls.subtitle(base, item.id, mediaSourceId, sub.index, format)) { response ->
+                val saved = save(auth, ApiUrls.subtitle(base, item.id, mediaSourceId, sub.index, format)) { response ->
                     // Some servers (../rust-impl) answer WebVTT whatever format was asked for.
                     val vtt = response.headers[HttpHeaders.ContentType]?.startsWith("text/vtt", ignoreCase = true) == true
-                    val ext = if (vtt) "vtt" else format
-                    SUBTITLE_EXTENSIONS.filter { it != ext }.forEach { fs.delete(dirs.subtitleFile(owner, item.id, sub.index, it), mustExist = false) }
-                    dirs.subtitleFile(owner, item.id, sub.index, ext)
+                    dirs.subtitleFile(owner, item.id, sub.index, if (vtt) "vtt" else format)
+                }
+                // Only once the new copy is in place: one that fails to arrive must not cost the copy saved before.
+                if (saved != null) {
+                    SUBTITLE_EXTENSIONS.map { dirs.subtitleFile(owner, item.id, sub.index, it) }
+                        .filter { it.toString() != saved.toString() }
+                        .forEach { fs.delete(it, mustExist = false) }
                 }
             }
         }
@@ -71,12 +75,15 @@ class DownloadAssets(
         save(auth, url) { target }
     }
 
-    /** Streams [url] to a temporary file and moves it to the path [target] picks from the response. */
-    private suspend fun save(auth: String, url: String, target: (HttpResponse) -> Path) {
+    /**
+     * Streams [url] to a temporary file and moves it to the path [target] picks from the response.
+     * Returns that path once the file is in place, or null if the server had nothing to send.
+     */
+    private suspend fun save(auth: String, url: String, target: (HttpResponse) -> Path): Path? =
         http.prepareGet(url) { header(HttpHeaders.Authorization, auth) }.execute { response ->
             if (!response.status.isSuccess()) {
                 println("Download asset skipped: $url answered ${response.status.value}")
-                return@execute
+                return@execute null
             }
             val path = target(response)
             val tmp = Path(path.parent!!, path.name + ".tmp")
@@ -102,8 +109,8 @@ class DownloadAssets(
                     }
                 }
             }
+            path
         }
-    }
 
     private suspend fun bestEffort(what: String, block: suspend () -> Unit) {
         try {
