@@ -79,6 +79,19 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun episodeCountLeavesOutMissingEpisodesAndLoadsNone() = runTest {
+        val api = api { respond("""{"Items":[],"TotalRecordCount":12}""", HttpStatusCode.OK, json) }
+
+        assertEquals(12, api.episodeCount("s1"))
+
+        val url = requests.single().url
+        assertEquals("/Shows/s1/Episodes", url.encodedPath)
+        assertEquals("false", url.parameters["IsMissing"])
+        assertEquals("0", url.parameters["Limit"])
+        assertEquals("u1", url.parameters["userId"])
+    }
+
+    @Test
     fun parsesItemWithUnknownFields() = runTest {
         val api = api {
             respond(

@@ -207,6 +207,19 @@ class JellyfinApi(
         }.items
     }
 
+    /** How many episodes with a file a series has (missing ones left out), without loading any. */
+    suspend fun episodeCount(seriesId: String): Int {
+        val c = creds()
+        return call(ItemsResult.serializer(), c) {
+            http.get("${c.baseUrl}/Shows/${seriesId.path()}/Episodes") {
+                auth(c.token)
+                parameter("userId", c.userId)
+                parameter("IsMissing", false)
+                parameter("Limit", 0)
+            }
+        }.totalRecordCount
+    }
+
     suspend fun resume(limit: Int = 12): List<BaseItemDto> {
         val c = creds()
         return call(ItemsResult.serializer(), c) {

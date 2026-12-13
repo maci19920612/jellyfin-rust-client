@@ -197,7 +197,7 @@ class DownloadManager(
         val s = requireSession()
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
-        val episodes = api.episodes(seriesId, seasonId)
+        val episodes = downloadable(api.episodes(seriesId, seasonId, EPISODE_FIELDS))
         queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
@@ -206,11 +206,14 @@ class DownloadManager(
         val s = requireSession()
         val series = api.item(seriesId)
         val seasons = api.seasons(seriesId)
-        val episodes = api.episodes(seriesId)
+        val episodes = downloadable(api.episodes(seriesId, fields = EPISODE_FIELDS))
         queue(s.owner(), episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
     private fun requireSession(): Session = session.value ?: throw ApiException.Unauthorized()
+
+    /** Missing (virtual) episodes are listed without a file: there is nothing to download. */
+    private fun downloadable(episodes: List<BaseItemDto>) = episodes.filter { !it.mediaSources.isNullOrEmpty() }
 
     /**
      * Series and season rows to write with a request's episodes. [fetched] ones come from the server
@@ -641,6 +644,8 @@ class DownloadManager(
 
     companion object {
         const val FREE_SPACE_MARGIN = 500L * 1024 * 1024
+        /** What a queued episode keeps: its file details, and its overview for browsing offline. */
+        private val EPISODE_FIELDS = listOf("Overview", "MediaSources")
         private const val ERROR_PAUSE_MS = 5_000L
         private const val MISSING_FILE = "File is missing"
         private val RETRYABLE_STATUS = setOf(502, 503, 504)

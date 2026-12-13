@@ -49,13 +49,12 @@ class LibraryRepositoryTest {
     private fun array(list: List<BaseItemDto>) = ApiJson.encodeToString(ListSerializer(BaseItemDto.serializer()), list)
 
     @Test
-    fun episodeCountAsksForNoItems() = runTest {
+    fun episodeCountAsksTheEpisodeListTheQueueUses() = runTest {
         val (repo) = repo()
-        server.json("/Users/u1/Items", """{"Items":[],"TotalRecordCount":42,"StartIndex":0}""")
+        server.json("/Shows/s1/Episodes", """{"Items":[],"TotalRecordCount":42,"StartIndex":0}""")
         assertEquals(42, repo.episodeCount("s1"))
-        val request = server.requests.last { it.url.encodedPath == "/Users/u1/Items" }
-        assertEquals("s1", request.url.parameters["ParentId"])
-        assertEquals("Episode", request.url.parameters["IncludeItemTypes"])
+        val request = server.requests.last { it.url.encodedPath == "/Shows/s1/Episodes" }
+        assertEquals("false", request.url.parameters["IsMissing"])
         assertEquals("0", request.url.parameters["Limit"])
     }
 

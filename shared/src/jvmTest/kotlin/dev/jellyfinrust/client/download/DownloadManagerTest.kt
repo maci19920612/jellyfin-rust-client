@@ -166,6 +166,9 @@ class DownloadManagerTest {
             return serve(movie("m1", "Test Movie"), movieBytes, listOf(embeddedSub, externalSub))
         }
 
+        /** Episodes the server lists without a file (missing or virtual ones), on top of e1 to e3. */
+        val virtualEpisodes = mutableListOf<BaseItemDto>()
+
         fun serveSeries() {
             server.json("/Users/u1/Items/s1", ApiJson.encodeToString(BaseItemDto.serializer(), series("s1", "Test Show")))
             serveImage("s1")
@@ -183,7 +186,7 @@ class DownloadManagerTest {
             episodes.forEach { serve(it, episodeBytes.getValue(it.id), container = "mp4") }
             server.on("/Shows/s1/Episodes") { request ->
                 val season = request.url.parameters["seasonId"]
-                val list = episodes.filter { season == null || it.seasonId == season }
+                val list = (episodes + virtualEpisodes).filter { season == null || it.seasonId == season }
                 respond(
                     ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(list, list.size)),
                     HttpStatusCode.OK,
@@ -269,6 +272,22 @@ class DownloadManagerTest {
         assertTrue(exists(dirs.imageFile(owner, "s1")))
         assertTrue(exists(dirs.imageFile(owner, "season-1")))
         assertTrue(exists(dirs.imageFile(owner, "season-2")))
+    }
+
+    @Test
+    fun episodesWithoutAFileAreNotQueued() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.virtualEpisodes += episode("e4", number = 3) // listed, but no media source
+        h.virtualEpisodes += episode("e9", season = 9, number = 1)
+
+        h.manager.requestSeries("s1")
+        h.await("e3", DownloadState.Done)
+
+        assertEquals(listOf("e1", "e2", "e3"), h.manager.downloads().first().map { it.itemId })
+        assertTrue(h.manager.containers().first().none { it.itemId == "season-9" }, "no season row for a season with nothing to download")
+        val episodesRequest = h.server.requests.first { it.url.encodedPath == "/Shows/s1/Episodes" }
+        assertTrue("MediaSources" in episodesRequest.url.parameters["Fields"].orEmpty())
     }
 
     @Test

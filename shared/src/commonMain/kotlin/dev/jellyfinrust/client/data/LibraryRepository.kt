@@ -89,10 +89,8 @@ class LibraryRepository(
     override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult =
         connectivity.guard { api.episodePage(seriesId, seasonId, startIndex, limit) }
 
-    /** How many episodes a series has, without loading them. */
-    suspend fun episodeCount(seriesId: String): Int = connectivity.guard {
-        api.items(seriesId, listOf("Episode"), startIndex = 0, limit = 0, fields = emptyList()).totalRecordCount
-    }
+    /** How many episodes with a file a series has, from the same list the download queue uses. */
+    suspend fun episodeCount(seriesId: String): Int = connectivity.guard { api.episodeCount(seriesId) }
 
     companion object {
         const val PAGE_SIZE = 50
