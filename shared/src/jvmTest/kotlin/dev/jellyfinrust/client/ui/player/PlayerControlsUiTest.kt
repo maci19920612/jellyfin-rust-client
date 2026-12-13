@@ -2,7 +2,14 @@ package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,6 +69,26 @@ class PlayerControlsUiTest {
         onNodeWithTag("player.subtitleMenu").performClick()
         onNodeWithTag("player.subtitle.off").performClick()
         assertEquals(listOf(1, null), subtitles)
+    }
+
+    @Test
+    fun theCheckedTrackKeepsItsLabelForAccessibility() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.subtitleMenu").performClick()
+        // Each item is one node read as its label, with the check as a state, not as a name.
+        onNodeWithTag("player.subtitle.2").assertTrackItem("ENG (srt)", selected = true)
+        onNodeWithTag("player.subtitle.1").assertTrackItem("English (embedded)", selected = false)
+        onNodeWithTag("player.subtitle.off").assertTrackItem("Off", selected = false)
+        onNodeWithTag("player.subtitle.2").performClick()
+        onNodeWithTag("player.audioMenu").performClick()
+        onNodeWithTag("player.audio.1").assertTrackItem("eng", selected = true)
+        onNodeWithTag("player.audio.2").assertTrackItem("Commentary", selected = false)
+    }
+
+    private fun SemanticsNodeInteraction.assertTrackItem(label: String, selected: Boolean) {
+        assert(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(label))))
+        assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        if (selected) assertIsSelected() else assertIsNotSelected()
     }
 
     @Test

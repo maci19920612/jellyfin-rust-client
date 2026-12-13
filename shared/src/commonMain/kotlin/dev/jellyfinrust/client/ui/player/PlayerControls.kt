@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.Track
@@ -176,8 +178,10 @@ private fun TrackItem(label: String, selected: Boolean, tag: String, onClick: ()
         text = { Text(label) },
         onClick = onClick,
         leadingIcon = {
-            if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected") else Box(Modifier.size(24.dp))
+            // The check is a state of the item, not its name: a description here would replace the
+            // label for screen readers ("Selected" instead of "English").
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null) else Box(Modifier.size(24.dp))
         },
-        modifier = Modifier.testTag(tag),
+        modifier = Modifier.testTag(tag).semantics { this.selected = selected },
     )
 }
