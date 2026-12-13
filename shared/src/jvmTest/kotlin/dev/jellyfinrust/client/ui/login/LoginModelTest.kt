@@ -112,4 +112,28 @@ class LoginModelTest {
         assertEquals(3, m.state.value.attempt)
         assertEquals("Wrong username or password.", m.state.value.error)
     }
+
+    @Test
+    fun eachErrorNamesTheFieldToFix() = runTest {
+        val cases = listOf(
+            SignInError.InvalidCredentials() to LoginField.Password,
+            SignInError.ServerUnreachable() to LoginField.Server,
+            SignInError.NotAServer() to LoginField.Server,
+            SignInError.Other("Enter a server address") to LoginField.Server,
+        )
+        for ((error, field) in cases) {
+            val m = model { _, _, _ -> throw error }
+            m.submit()
+            runCurrent()
+            assertEquals(field, m.state.value.errorField, "$error")
+        }
+        val blank = model { _, _, _ -> session }
+        blank.form.username.setTextAndPlaceCursorAtEnd("")
+        blank.submit()
+        assertEquals(LoginField.Username, blank.state.value.errorField)
+        val ok = model { _, _, _ -> session }
+        ok.submit()
+        runCurrent()
+        assertNull(ok.state.value.errorField)
+    }
 }

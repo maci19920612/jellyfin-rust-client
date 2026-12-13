@@ -296,4 +296,35 @@ class LoginScreenUiTest {
         val heights = listOf("login.server", "login.username", "login.password").map { onNodeWithTag(it).fetchSemanticsNode().size.height }
         assertEquals(1, heights.distinct().size, "field heights $heights")
     }
+
+    @Test
+    fun aFailedAttemptTakesFocusToTheFieldToFix() = runComposeUiTest {
+        // Desktop screen readers ignore live regions; they do read the field focus moves to.
+        var state by mutableStateOf(LoginState())
+        setContent { JellyfinTheme { LoginContent(form(), state, {}) } }
+        onNodeWithTag("login.username").performClick()
+        state = LoginState(error = "Wrong username or password.", errorField = LoginField.Password, attempt = 1)
+        waitForIdle()
+        onNodeWithTag("login.password").assertIsFocused()
+        onNodeWithTag("login.server").performClick()
+        state = LoginState(error = "Enter your username.", errorField = LoginField.Username, attempt = 2)
+        waitForIdle()
+        onNodeWithTag("login.username").assertIsFocused()
+    }
+
+    @Test
+    fun theFieldToFixCarriesTheMessageOnceTheAttemptEnds() = runComposeUiTest {
+        val message = "Wrong username or password."
+        var state by mutableStateOf(LoginState(error = message, errorField = LoginField.Password, attempt = 1))
+        setContent { JellyfinTheme { LoginContent(form(), state, {}) } }
+        onNodeWithTag("login.password").assertTextContains(message)
+        onNodeWithTag("login.username").assert(!hasText(message))
+        // Left out while the next attempt runs, so the message coming back is a change a screen reader hears.
+        state = state.copy(busy = true)
+        waitForIdle()
+        onNodeWithTag("login.password").assert(!hasText(message))
+        state = state.copy(busy = false, attempt = 2)
+        waitForIdle()
+        onNodeWithTag("login.password").assertTextContains(message)
+    }
 }

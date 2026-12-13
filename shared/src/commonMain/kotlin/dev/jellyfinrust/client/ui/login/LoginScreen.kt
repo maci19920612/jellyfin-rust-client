@@ -33,6 +33,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.key
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +94,15 @@ fun LoginContent(
         }
     }
     val nextOnEnter = onEnter { focus.moveFocus(FocusDirection.Next) }
+    // After a failed attempt focus goes to the field to fix, which carries the message (below):
+    // desktop screen readers ignore live regions but read the field that takes focus.
+    val requesters = remember { LoginField.entries.associateWith { FocusRequester() } }
+    LaunchedEffect(state.attempt) {
+        val field = state.errorField
+        if (state.attempt > 0 && !state.busy && field != null) requesters.getValue(field).requestFocus()
+    }
+    // Left out while an attempt runs, so the message coming back is a change screen readers hear.
+    fun messageFor(field: LoginField) = state.error?.takeIf { !state.busy && state.errorField == field }
     val submitOnEnter = onEnter(onSubmit)
     Box(Modifier.fillMaxSize().testTag("screen.login"), contentAlignment = Alignment.Center) {
         // Scrolls when the keyboard leaves too little room; the focused field is brought into view.
@@ -128,9 +141,9 @@ fun LoginContent(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
                     textStyle = fieldText,
                     cursorBrush = SolidColor(JfColors.Accent),
-                    decorator = fieldDecorator("Server", server, placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
+                    decorator = fieldDecorator("Server", server, messageFor(LoginField.Server), placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
                     interactionSource = server,
-                    modifier = Modifier.fillMaxWidth().testTag("login.server").then(nextOnEnter),
+                    modifier = Modifier.fillMaxWidth().testTag("login.server").focusRequester(requesters.getValue(LoginField.Server)).then(nextOnEnter),
                 )
                 if (sendsPasswordInClear(form.server.text.toString())) {
                     Text(
@@ -148,9 +161,9 @@ fun LoginContent(
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
                     textStyle = fieldText,
                     cursorBrush = SolidColor(JfColors.Accent),
-                    decorator = fieldDecorator("Username", username),
+                    decorator = fieldDecorator("Username", username, messageFor(LoginField.Username)),
                     interactionSource = username,
-                    modifier = Modifier.fillMaxWidth().testTag("login.username").then(nextOnEnter),
+                    modifier = Modifier.fillMaxWidth().testTag("login.username").focusRequester(requesters.getValue(LoginField.Username)).then(nextOnEnter),
                 )
                 Spacer(Modifier.height(14.dp))
                 val password = remember { MutableInteractionSource() }
@@ -158,10 +171,10 @@ fun LoginContent(
                     state = form.password,
                     textStyle = fieldText,
                     cursorBrush = SolidColor(JfColors.Accent),
-                    decorator = fieldDecorator("Password", password),
+                    decorator = fieldDecorator("Password", password, messageFor(LoginField.Password)),
                     interactionSource = password,
                     onKeyboardAction = { onSubmit() },
-                    modifier = Modifier.fillMaxWidth().testTag("login.password").then(submitOnEnter),
+                    modifier = Modifier.fillMaxWidth().testTag("login.password").focusRequester(requesters.getValue(LoginField.Password)).then(submitOnEnter),
                 )
                 Spacer(Modifier.height(20.dp))
                 SignInButton(busy = state.busy, onClick = onSubmit)
@@ -175,13 +188,21 @@ private val fieldText = TextStyle(color = Color.White, fontSize = 14.sp)
 /**
  * The label, then the box: `#141414`, a 1dp border that turns accent on focus, radius 4, padding
  * 10×12, as the web's inputs. The label is part of the field, so it names it for screen readers
- * the way a Material label does, and what was typed is still read out.
+ * the way a Material label does, and what was typed is still read out. [message], the error this
+ * field should fix, is read with it; sighted users see it in the banner, so it isn't drawn.
  */
-private fun fieldDecorator(label: String, interaction: MutableInteractionSource, placeholder: String? = null, empty: Boolean = false) =
+private fun fieldDecorator(
+    label: String,
+    interaction: MutableInteractionSource,
+    message: String? = null,
+    placeholder: String? = null,
+    empty: Boolean = false,
+) =
     TextFieldDecorator { inner ->
         val focused by interaction.collectIsFocusedAsState()
         Column {
             Text(label, fontSize = 12.sp, color = JfColors.TextMuted, modifier = Modifier.padding(bottom = 5.dp))
+            if (message != null) Box(Modifier.semantics { text = AnnotatedString(message) })
             Box(
                 Modifier.fillMaxWidth()
                     .background(Color(0xFF141414), RoundedCornerShape(4.dp))
