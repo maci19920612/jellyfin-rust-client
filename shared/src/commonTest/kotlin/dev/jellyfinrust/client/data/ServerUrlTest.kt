@@ -14,6 +14,19 @@ class ServerUrlTest {
     fun dropsTrailingSlash() = assertEquals("http://h:8096", normalizeServerUrl("http://h:8096/"))
 
     @Test
+    fun keepsAPathThatOnlyPassesThroughAWebFolder() {
+        assertEquals("http://h/web/jellyfin", normalizeServerUrl("http://h/web/jellyfin"))
+        assertEquals("http://h/web/jellyfin", normalizeServerUrl("http://h/web/jellyfin/web/"))
+        assertEquals("http://h/website", normalizeServerUrl("http://h/website"))
+    }
+
+    @Test
+    fun dropsTheWebUiPageAtTheEnd() {
+        assertEquals("http://h/jf", normalizeServerUrl("http://h/jf/web/"))
+        assertEquals("http://h/jf", normalizeServerUrl("http://h/jf/WEB/home.html"))
+    }
+
+    @Test
     fun dropsWebSuffix() = assertEquals("http://h:8096", normalizeServerUrl("http://h:8096/web"))
 
     @Test

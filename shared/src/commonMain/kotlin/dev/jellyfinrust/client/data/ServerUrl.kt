@@ -23,7 +23,9 @@ private fun normalize(input: String, rejectCredentials: Boolean): String {
     require(host.isNotEmpty() && !host.startsWith(':')) { "Enter a server address" }
     val origin = url.substring(0, schemeEnd).lowercase() + host.lowercase()
     var path = url.substring(pathStart)
-    val web = Regex("(?i)/web(/.*)?$").find(path)
+    // Only the web UI's own page at the very end: /web, /web/ or /web/<page>.html. A server that
+    // merely lives under a folder named web keeps its path.
+    val web = Regex("(?i)/web(/|/[^/]*\\.html?)?$").find(path)
     if (web != null) path = path.substring(0, web.range.first)
     return origin + path.trimEnd('/')
 }
