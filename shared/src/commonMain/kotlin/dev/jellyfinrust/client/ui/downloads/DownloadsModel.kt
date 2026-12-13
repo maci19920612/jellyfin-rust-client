@@ -88,6 +88,7 @@ class DownloadsModel(
     work: CoroutineContext = Dispatchers.Default,
 ) : ScreenModel(context) {
     private val posterCache = mutableMapOf<String, String?>() // touched only by the flow below, one update at a time
+    private var finishedIds = emptySet<String>()
 
     val state: StateFlow<Loadable<DownloadsState>> =
         combine(source.downloads(), source.containers()) { rows, containers -> withPosters(groupDownloads(rows, containers)) }
@@ -115,6 +116,17 @@ class DownloadsModel(
             }
         }
         posterCache.keys.retainAll(ids) // a deleted and downloaded-again item is looked up afresh
+        // A show's and a season's posters are shared: one an episode couldn't save, a later episode's download
+        // may. Each saves them before it is done, so the misses are looked up again when another one finishes
+        // (not on every progress update).
+        val finished = buildSet {
+            state.movies.forEach { add(it.itemId) }
+            state.series.forEach { group -> group.episodes.forEach { add(it.itemId) } }
+        }
+        if (finished != finishedIds) {
+            finishedIds = finished
+            posterCache.values.removeAll { it == null }
+        }
         for (id in ids) if (id !in posterCache) posterCache[id] = source.localImage(id)
         return state.copy(posters = ids.mapNotNull { id -> posterCache[id]?.let { id to it } }.toMap())
     }

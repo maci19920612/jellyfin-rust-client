@@ -140,6 +140,30 @@ class DownloadsModelTest {
     }
 
     @Test
+    fun aSharedPosterMissingAtFirstShowsOnceAnotherEpisodeSavesIt() = runTest {
+        val saved = mutableMapOf("e1" to "/images/e1.jpg") // e1's try at the show's poster failed
+        val rows = MutableStateFlow(listOf(episodeRow("e1", "s1", 1, 1), episodeRow("e2", "s1", 1, 2, state = DownloadState.Downloading)))
+        val source = object : DownloadsSource {
+            override fun downloads() = rows
+            override fun containers() = MutableStateFlow(show)
+            override fun localImage(itemId: String): String? = saved[itemId]
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val model = DownloadsModel(source, dispatcher, dispatcher)
+        runCurrent()
+        assertTrue("s1" !in assertIs<Loadable.Ready<DownloadsState>>(model.state.value).value.posters)
+
+        // e2's download saves the show's poster, then is done.
+        saved["s1"] = "/images/s1.jpg"
+        saved["e2"] = "/images/e2.jpg"
+        rows.value = listOf(episodeRow("e1", "s1", 1, 1), episodeRow("e2", "s1", 1, 2))
+        runCurrent()
+
+        assertEquals("/images/s1.jpg", assertIs<Loadable.Ready<DownloadsState>>(model.state.value).value.posters["s1"])
+        model.dispose()
+    }
+
+    @Test
     fun toggleExpandsAndCollapsesSeries() = runTest {
         val source = object : DownloadsSource {
             override fun downloads() = MutableStateFlow(emptyList<DownloadEntity>())
