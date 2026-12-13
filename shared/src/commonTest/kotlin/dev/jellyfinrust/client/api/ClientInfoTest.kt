@@ -23,8 +23,15 @@ class ClientInfoTest {
     @Test
     fun headerPercentEncodesWhatServersReadSpecially() {
         // Upstream Jellyfin URL-decodes values and has no backslash escapes; a raw quote would end the value.
-        val header = authorizationHeader(ClientInfo(deviceName = "Bob's \"Work\" Mac \\ 1+2, 100%", deviceId = "abc"), null)
-        assertTrue("Device=\"Bob's %22Work%22 Mac %5C 1%2B2%2C 100%25\"" in header, header)
+        val header = authorizationHeader(ClientInfo(deviceName = "Bob's \"Work\" Mac \\ 1+2 100%", deviceId = "abc"), null)
+        assertTrue("Device=\"Bob's %22Work%22 Mac %5C 1%2B2 100%25\"" in header, header)
+    }
+
+    @Test
+    fun commasStayReadable() {
+        // Both upstream Jellyfin and ../rust-impl read commas inside a quoted value.
+        val header = authorizationHeader(ClientInfo(deviceName = "Living Room, 4K", deviceId = "abc"), null)
+        assertTrue("Device=\"Living Room, 4K\"" in header, header)
     }
 
     @Test

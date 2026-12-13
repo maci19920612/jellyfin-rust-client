@@ -16,9 +16,9 @@ data class Credentials(val baseUrl: String, val userId: String, val token: Strin
 
 /**
  * The `Authorization` header Jellyfin expects. Upstream Jellyfin URL-decodes each value and has no
- * backslash escapes, so `"`, `\`, `%`, `+` and `,` are percent-encoded, as is non-ASCII text (header
- * values must be ASCII). Everything else stays as typed, so names remain readable on servers that
- * don't decode, such as ../rust-impl.
+ * backslash escapes, so `"`, `\`, `%` and `+` are percent-encoded, as is non-ASCII text (header
+ * values must be ASCII). Everything else, commas included (both servers read them inside quotes),
+ * stays as typed. ../rust-impl doesn't decode, so it shows only those rare characters encoded.
  */
 fun authorizationHeader(info: ClientInfo, token: String?): String = buildString {
     append("MediaBrowser ")
@@ -47,4 +47,4 @@ private fun headerValue(value: String): String = buildString {
 }
 
 /** Characters that end a quoted value or that a URL-decoding server would change. */
-private const val SPECIAL = "\"\\%+,"
+private const val SPECIAL = "\"\\%+"
