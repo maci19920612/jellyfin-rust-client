@@ -86,6 +86,18 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun aServerThatIsDownOrRefusingIsNotSwappedForTheAddressAboveIt() = runTest {
+        // A server at /web/jellyfin that a proxy reports down must not send sign-in to whatever answers at the root.
+        server.publicInfo(); server.auth()
+        for (status in listOf(HttpStatusCode.BadGateway, HttpStatusCode.ServiceUnavailable, HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests)) {
+            server.on("/web/jellyfin/System/Info/Public") { respond("", status) }
+            assertFailsWith<SignInError> { repo().signIn("http://h/web/jellyfin", "admin", "admin") }
+            assertNull(repo.session.value, "status $status")
+        }
+        assertTrue(server.requests.none { it.url.encodedPath == "/Users/AuthenticateByName" })
+    }
+
+    @Test
     fun noServerAtEitherAddressIsNotAServer() = runTest {
         assertFailsWith<SignInError.NotAServer> { repo().signIn("http://h/web/home", "admin", "admin") }
     }

@@ -97,8 +97,10 @@ class SessionRepository(
         api.resolveServer(base)
     } catch (e: ApiException) {
         val fallback = webUiFallback(base)
-        val notAServer = e is ApiException.NotFound || e is ApiException.InvalidResponse ||
-            (e is ApiException.Http && e.status !in 300..399)
+        // Only when the address plainly isn't a server: nothing there, or a page that isn't Jellyfin.
+        // A server that is down, refusing or busy (5xx, 403, 429) keeps its address, so the password
+        // never goes to something else that happens to answer higher up on the same host.
+        val notAServer = e is ApiException.NotFound || e is ApiException.InvalidResponse
         if (fallback == null || !notAServer) throw e
         try {
             api.resolveServer(fallback)
