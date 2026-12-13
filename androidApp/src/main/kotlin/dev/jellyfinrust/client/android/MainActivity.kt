@@ -9,20 +9,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.lifecycleScope
 import dev.jellyfinrust.client.AppGraph
-import dev.jellyfinrust.client.platform.AndroidPlatformServices
 import dev.jellyfinrust.client.ui.App
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val deferred = (application as JellyfinApplication).graph
         setContent {
             var graph by remember { mutableStateOf<AppGraph?>(null) }
-            LaunchedEffect(Unit) {
-                graph = AppGraph.create(AndroidPlatformServices(applicationContext), lifecycleScope).also { it.start() }
-            }
+            LaunchedEffect(Unit) { graph = deferred.await() }
             graph?.let { App(it) }
         }
     }
