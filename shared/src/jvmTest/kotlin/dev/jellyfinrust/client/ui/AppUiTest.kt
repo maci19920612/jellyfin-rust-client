@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import dev.jellyfinrust.client.ui.navigation.Route
 import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -54,6 +55,18 @@ class AppUiTest {
         onNodeWithTag("nav.back").performClick()
         waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("nav.back").assertDoesNotExist()
+    }
+
+    @Test
+    fun playerCanBeLeftWithBack() = runComposeUiTest {
+        server.json("/UserViews", """{"Items":[],"TotalRecordCount":0}""")
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Player("e1")) }
+        waitUntil { onAllNodes(hasTestTag("screen.player")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.back").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

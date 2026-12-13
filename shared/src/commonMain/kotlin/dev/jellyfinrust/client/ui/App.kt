@@ -93,7 +93,8 @@ fun App(graph: AppGraph) {
                 }
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     // A bar of its own, so nothing overlaps the button (accessibility hit-tests ignore z-order).
-                    if (navigator.entries.size > 1 && route !is Route.Player) {
+                    // Also on the player placeholder, which has no other way out yet.
+                    if (navigator.entries.size > 1) {
                         BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp, top = 4.dp))
                     }
                     Box(Modifier.weight(1f).fillMaxSize()) {
