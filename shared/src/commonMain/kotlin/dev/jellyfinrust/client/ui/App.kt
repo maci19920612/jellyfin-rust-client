@@ -137,6 +137,6 @@ private const val BACKDROP_WIDTH_PX = 1280
 @Composable
 private fun Placeholder(title: String, tag: String) {
     Box(Modifier.fillMaxSize().testTag(tag), contentAlignment = Alignment.Center) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text(title, style = MaterialTheme.typography.titleLarge)
     }
 }

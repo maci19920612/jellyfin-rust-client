@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.unit.sp
 import kotlin.test.Test
@@ -28,9 +29,34 @@ class DesignTokensTest {
         assertEquals(14.sp, JfTypography.bodyMedium.fontSize)
         assertEquals(18.sp, JfTypography.titleMedium.fontSize) // section titles
         assertEquals(20.sp, JfTypography.titleLarge.fontSize) // library title
-        assertEquals(24.sp, JfTypography.headlineSmall.fontSize) // details title
+        assertEquals(24.sp, JfTypography.headlineMedium.fontSize) // details title
+        assertEquals(22.sp, JfTypography.headlineSmall.fontSize) // sign-in title
         assertEquals(13.sp, JfTypography.labelLarge.fontSize) // buttons and captions
         assertEquals(12.sp, JfTypography.bodySmall.fontSize) // sub-captions
+    }
+
+    @Test
+    fun headlinesGetSmallerDownTheScale() {
+        val sizes = listOf(JfTypography.headlineLarge, JfTypography.headlineMedium, JfTypography.headlineSmall,
+            JfTypography.titleLarge, JfTypography.titleMedium).map { it.fontSize.value }
+        assertEquals(sizes.sortedDescending(), sizes)
+    }
+
+    @Test
+    fun outlinesAndErrorTextReadOnTheDarkBackground() {
+        // Unfocused text fields and outlined buttons draw in `outline`; bare error text uses `error`.
+        assertTrue(contrast(JfColorScheme.outline, JfColors.Background) >= 1.5, "outline")
+        assertTrue(contrast(JfColorScheme.error, JfColors.Background) >= 4.5, "error")
+    }
+
+    private fun contrast(a: Color, b: Color): Double {
+        fun lum(c: Color): Double {
+            fun ch(v: Float) = if (v <= 0.03928f) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+            val o = c.compositeOver(b)
+            return 0.2126 * ch(o.red) + 0.7152 * ch(o.green) + 0.0722 * ch(o.blue)
+        }
+        val (x, y) = lum(a) to lum(b)
+        return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05)
     }
 
     @Test

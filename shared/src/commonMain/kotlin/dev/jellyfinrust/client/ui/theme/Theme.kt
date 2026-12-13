@@ -40,7 +40,7 @@ object JfColors {
     val Favourite = Color(0xFFEF5350)
 }
 
-private val Colors = darkColorScheme(
+internal val JfColorScheme = darkColorScheme(
     primary = JfColors.Accent,
     onPrimary = Color.White,
     secondary = Color(0xFFAA5CC3),
@@ -52,15 +52,17 @@ private val Colors = darkColorScheme(
     onSurfaceVariant = JfColors.TextMuted,
     surfaceContainer = JfColors.Elevated,
     surfaceContainerHigh = JfColors.Paper,
-    outline = JfColors.Border,
-    // Error text and icons; the web uses this light red on dark, and Error behind it.
-    error = JfColors.ErrorText,
+    // Unfocused text fields and outlined buttons: the web's field border. Cards and dividers use the faint one.
+    outline = Color(0xFF383838),
+    outlineVariant = JfColors.Border,
+    // Bare error text and icons need a red that reads on the dark background; banners use Error and ErrorText.
+    error = Color(0xFFEF5350),
 )
 
 /** The web client's type scale on the platform font (the web falls back to -apple-system, Segoe UI, Roboto). */
 val JfTypography = Typography(
-    headlineMedium = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), // sign-in title
-    headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), // details title
+    headlineMedium = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), // details title
+    headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold), // sign-in title
     titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium), // library title
     titleMedium = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium), // section titles
     titleSmall = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium), // episode names, subtitles
@@ -81,5 +83,5 @@ private val JfShapes = Shapes(
 
 @Composable
 fun JellyfinTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, typography = JfTypography, shapes = JfShapes, content = content)
+    MaterialTheme(colorScheme = JfColorScheme, typography = JfTypography, shapes = JfShapes, content = content)
 }

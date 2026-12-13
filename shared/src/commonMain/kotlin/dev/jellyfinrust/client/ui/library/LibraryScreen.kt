@@ -67,7 +67,7 @@ fun LibraryContent(
             .collect { (lastVisible, _) -> nearEnd(lastVisible) }
     }
     Column(Modifier.fillMaxSize().testTag("screen.library")) {
-        Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp))
+        Text(name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp))
         LazyVerticalGrid(
             columns = GridCells.Adaptive(PosterWidth),
             state = gridState,

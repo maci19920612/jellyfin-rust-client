@@ -79,7 +79,7 @@ fun LoginContent(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(AppInfo.NAME, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+            Text(AppInfo.NAME, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
             Text("Sign in to your server", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
             OutlinedTextField(
