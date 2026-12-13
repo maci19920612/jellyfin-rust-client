@@ -23,6 +23,8 @@ class JellyfinApiTest {
     private val requests = mutableListOf<HttpRequestData>()
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
 
+    private var unauthorizedCalls = 0
+
     private fun api(
         credentials: Credentials? = Credentials("http://s:8096", "u1", "tok"),
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
@@ -31,7 +33,9 @@ class JellyfinApiTest {
             requests += request
             handler(request)
         }
-        return JellyfinApi(createHttpClient(engine), ClientInfo("Mac", "dev1")) { credentials }
+        return JellyfinApi(createHttpClient(engine), ClientInfo("Mac", "dev1"), onUnauthorized = { unauthorizedCalls++ }) {
+            credentials
+        }
     }
 
     private fun body(request: HttpRequestData): String = (request.body as TextContent).text
@@ -117,6 +121,44 @@ class JellyfinApiTest {
     fun mapsNetworkFailure() = runTest {
         val api = api { throw IOException("connection refused") }
         assertFailsWith<ApiException.Network> { api.userViews() }
+    }
+
+    @Test
+    fun rejectedTokenCallsTheHook() = runTest {
+        val api = api { respond("", HttpStatusCode.Unauthorized) }
+        assertFailsWith<ApiException.Unauthorized> { api.item("i1") }
+        assertEquals(1, unauthorizedCalls)
+    }
+
+    @Test
+    fun wrongPasswordDoesNotCallTheHook() = runTest {
+        val api = api(credentials = null) { respond("", HttpStatusCode.Unauthorized) }
+        assertFailsWith<ApiException.Unauthorized> { api.authenticate("http://s", "a", "b") }
+        assertEquals(0, unauthorizedCalls)
+    }
+
+    @Test
+    fun resolvedBaseIgnoresCaseAndTrailingSlash() = runTest {
+        val api = api(credentials = null) { request ->
+            if (request.url.protocol.name == "http") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://s/jf/system/info/public/"))
+            } else {
+                respond("""{"Id":"srv"}""", HttpStatusCode.OK, json)
+            }
+        }
+        assertEquals("https://s/jf", api.resolveServer("http://s/jf").baseUrl)
+    }
+
+    @Test
+    fun resolvedBaseFallsBackToOriginalPath() = runTest {
+        val api = api(credentials = null) { request ->
+            if (request.url.protocol.name == "http") {
+                respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://s:8920/elsewhere"))
+            } else {
+                respond("""{"Id":"srv"}""", HttpStatusCode.OK, json)
+            }
+        }
+        assertEquals("https://s:8920/jf", api.resolveServer("http://s/jf").baseUrl)
     }
 
     @Test

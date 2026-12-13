@@ -34,7 +34,9 @@ class AppGraph private constructor(
 
     init {
         lateinit var sessions: SessionRepository
-        api = JellyfinApi(http, clientInfo) { sessions.session.value?.credentials() }
+        api = JellyfinApi(http, clientInfo, onUnauthorized = { sessions.onUnauthorized() }) {
+            sessions.session.value?.credentials()
+        }
         sessions = SessionRepository(database.sessionDao(), api)
         sessionRepository = sessions
         connectivity = Connectivity(scope, probe = {

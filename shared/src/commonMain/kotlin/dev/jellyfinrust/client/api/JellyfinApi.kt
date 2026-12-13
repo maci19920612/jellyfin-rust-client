@@ -13,6 +13,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
@@ -23,10 +24,14 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.serializer
 
-/** The Jellyfin calls this client makes. Every call throws [ApiException] on failure. */
+/**
+ * The Jellyfin calls this client makes. Every call throws [ApiException] on failure. When the
+ * server rejects the session's token, [onUnauthorized] runs before the call throws.
+ */
 class JellyfinApi(
     private val http: HttpClient,
     private val clientInfo: ClientInfo,
+    private val onUnauthorized: suspend () -> Unit = {},
     private val credentials: () -> Credentials?,
 ) {
     suspend fun publicInfo(baseUrl: String): PublicSystemInfo = resolveServer(baseUrl).info
@@ -36,18 +41,35 @@ class JellyfinApi(
      * the base URL the server actually answered on.
      */
     suspend fun resolveServer(baseUrl: String): ResolvedServer {
-        var finalUrl = baseUrl
-        val info = call(PublicSystemInfo.serializer()) {
+        var finalUrl: Url? = null
+        val info = call(PublicSystemInfo.serializer(), authenticated = false) {
             http.get("$baseUrl/System/Info/Public") {
                 auth(null)
                 timeout { requestTimeoutMillis = 5_000 }
-            }.also { finalUrl = it.call.request.url.toString() }
+            }.also { finalUrl = it.call.request.url }
         }
-        return ResolvedServer(finalUrl.substringBefore("?").removeSuffix("/System/Info/Public"), info)
+        return ResolvedServer(baseAfterRedirect(baseUrl, finalUrl), info)
+    }
+
+    /** The base URL a redirected `/System/Info/Public` request ended up under. */
+    private fun baseAfterRedirect(original: String, final: Url?): String {
+        if (final == null) return original
+        val path = final.encodedPath.trimEnd('/')
+        val endpoint = "/System/Info/Public"
+        val origin = buildString {
+            append(final.protocol.name).append("://").append(final.host)
+            if (final.port != final.protocol.defaultPort) append(':').append(final.port)
+        }
+        return if (path.endsWith(endpoint, ignoreCase = true)) {
+            origin + path.dropLast(endpoint.length)
+        } else {
+            // Redirected somewhere unexpected: keep the new origin with the path the user gave.
+            origin + Url(original).encodedPath.trimEnd('/')
+        }
     }
 
     suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult =
-        call(serializer()) {
+        call(serializer(), authenticated = false) {
             http.post("$baseUrl/Users/AuthenticateByName") {
                 auth(null)
                 jsonBody(ApiJson.encodeToString(AuthenticateRequest(username, password)))
@@ -156,7 +178,7 @@ class JellyfinApi(
     suspend fun logout(session: Credentials? = credentials()) {
         val c = session ?: return
         try {
-            send {
+            send(authenticated = false) {
                 http.post("${c.baseUrl}/Sessions/Logout") {
                     auth(c.token)
                     timeout { requestTimeoutMillis = 5_000 }
@@ -188,8 +210,12 @@ class JellyfinApi(
 
     private fun String.path(): String = encodeURLPathPart()
 
-    private suspend fun <T> call(deserializer: KSerializer<T>, request: suspend () -> HttpResponse): T {
-        val text = send(request)
+    private suspend fun <T> call(
+        deserializer: KSerializer<T>,
+        authenticated: Boolean = true,
+        request: suspend () -> HttpResponse,
+    ): T {
+        val text = send(authenticated, request)
         return try {
             ApiJson.decodeFromString(deserializer, text)
         } catch (e: SerializationException) {
@@ -200,7 +226,7 @@ class JellyfinApi(
     }
 
     /** Sends the request, maps failures to [ApiException], and returns the body text. */
-    private suspend fun send(request: suspend () -> HttpResponse): String {
+    private suspend fun send(authenticated: Boolean = true, request: suspend () -> HttpResponse): String {
         val response = try {
             request()
         } catch (e: CancellationException) {
@@ -212,7 +238,10 @@ class JellyfinApi(
             throw ApiException.Network(e)
         }
         when {
-            response.status == HttpStatusCode.Unauthorized -> throw ApiException.Unauthorized()
+            response.status == HttpStatusCode.Unauthorized -> {
+                if (authenticated) onUnauthorized()
+                throw ApiException.Unauthorized()
+            }
             response.status == HttpStatusCode.NotFound -> throw ApiException.NotFound()
             !response.status.isSuccess() -> throw ApiException.Http(response.status.value)
         }
