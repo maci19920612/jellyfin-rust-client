@@ -50,7 +50,8 @@ class LibraryRepository(
 
     override suspend fun home(): HomeData = coroutineScope {
         val resume = async { rowOrEmpty { connectivity.guard { api.resume() } } }
-        val latest = libraries().map { library ->
+        // A broken library list leaves out the rows; offline or signed out still fails the screen.
+        val latest = rowOrEmpty { libraries() }.map { library ->
             async { LatestRow(library, rowOrEmpty { connectivity.guard { api.latest(library.id) } }) }
         }
         HomeData(resume.await(), latest.awaitAll().filter { it.items.isNotEmpty() })

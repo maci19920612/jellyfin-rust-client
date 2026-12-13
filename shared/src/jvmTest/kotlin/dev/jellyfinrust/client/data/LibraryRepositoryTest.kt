@@ -110,6 +110,16 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun brokenLibraryListStillShowsContinueWatching() = runTest {
+        val (repo) = repo()
+        server.on("/UserViews") { respond("", HttpStatusCode.InternalServerError) }
+        server.json("/Users/u1/Items/Resume", items(listOf(movie("m1"))))
+        val home = repo.home()
+        assertEquals(listOf("m1"), home.resume.map { it.id })
+        assertEquals(emptyList(), home.latest)
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))
