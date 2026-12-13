@@ -158,9 +158,11 @@ fun App(graph: AppGraph) {
                                 navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
                                 seriesDownloadSlot = { data ->
-                                    SeriesDownloadSlot(data, downloadRows.value, downloadActions, graph.libraryRepository::episodeCount)
+                                    SeriesDownloadSlot(data, downloadRows.value, downloadActions) { graph.libraryRepository.episodeCount(it) }
                                 },
-                                seasonDownloadSlot = { data -> SeasonDownloadSlot(data, downloadRows.value, downloadActions) },
+                                seasonDownloadSlot = { data ->
+                                    SeasonDownloadSlot(data, downloadRows.value, downloadActions, graph.libraryRepository::episodeCount)
+                                },
                                 episodeDownloadSlot = { episode -> ItemDownloadSlot(episode, downloadsById.value, downloadActions, compact = true) },
                             )
                             is Route.Player -> Placeholder("Player", "screen.player")

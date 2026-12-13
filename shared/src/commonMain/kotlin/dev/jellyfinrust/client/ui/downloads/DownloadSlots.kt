@@ -13,7 +13,6 @@ import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.DownloadState
 import dev.jellyfinrust.client.ui.components.DownloadButton
 import dev.jellyfinrust.client.ui.components.GroupDownloadButton
-import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.details.SeriesData
 import kotlinx.coroutines.CancellationException
 
@@ -39,12 +38,20 @@ fun ItemDownloadSlot(item: BaseItemDto, downloads: Map<String, DownloadEntity>, 
     )
 }
 
-/** "Download season" for the selected season, counted against its loaded episodes. */
+/**
+ * "Download season" for the selected season, counted against the server's count of its episodes
+ * with a file: the loaded list can hold missing episodes, which are never queued.
+ */
 @Composable
-fun SeasonDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: DownloadActions) {
+fun SeasonDownloadSlot(
+    data: SeriesData,
+    rows: List<DownloadEntity>,
+    actions: DownloadActions,
+    episodeCount: suspend (seriesId: String, seasonId: String) -> Int,
+) {
     val seasonId = data.selectedSeasonId ?: return
     val entities = rows.filter { it.seasonId == seasonId }
-    val total = (data.episodes as? Loadable.Ready)?.value?.size ?: entities.size
+    val total = rememberEpisodeTotal(seasonId, entities) { episodeCount(data.series.id, seasonId) }
     GroupDownloadButton(
         "Download season", entities, total,
         onDownloadAll = { actions.downloadSeason(data.series.id, seasonId) },
@@ -58,20 +65,7 @@ fun SeasonDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: Do
 fun SeriesDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: DownloadActions, episodeCount: suspend (String) -> Int) {
     val seriesId = data.series.id
     val entities = rows.filter { it.seriesId == seriesId }
-    val count by produceState(COUNT_LOADING, seriesId) {
-        value = try {
-            episodeCount(seriesId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            COUNT_UNKNOWN
-        }
-    }
-    val total = when (count) {
-        COUNT_LOADING -> 0 // never "complete" before the count is in
-        COUNT_UNKNOWN -> entities.size // offline: count what has been requested
-        else -> maxOf(count, entities.size)
-    }
+    val total = rememberEpisodeTotal(seriesId, entities) { episodeCount(seriesId) }
     GroupDownloadButton(
         "Download series", entities, total,
         onDownloadAll = { actions.downloadSeries(seriesId) },
@@ -82,6 +76,25 @@ fun SeriesDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: Do
 
 private const val COUNT_LOADING = -1
 private const val COUNT_UNKNOWN = -2
+
+/** The episode total for a group button: the server's [count] once it answers, never "complete" before. */
+@Composable
+private fun rememberEpisodeTotal(key: String, entities: List<DownloadEntity>, count: suspend () -> Int): Int {
+    val answer by produceState(COUNT_LOADING, key) {
+        value = try {
+            count()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            COUNT_UNKNOWN
+        }
+    }
+    return when (answer) {
+        COUNT_LOADING -> 0
+        COUNT_UNKNOWN -> entities.size // offline: count what has been requested
+        else -> maxOf(answer, entities.size)
+    }
+}
 
 /** Shows why a download action failed. */
 @Composable

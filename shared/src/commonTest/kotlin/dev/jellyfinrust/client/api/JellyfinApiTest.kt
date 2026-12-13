@@ -89,6 +89,16 @@ class JellyfinApiTest {
         assertEquals("false", url.parameters["IsMissing"])
         assertEquals("0", url.parameters["Limit"])
         assertEquals("u1", url.parameters["userId"])
+        assertEquals(null, url.parameters["seasonId"])
+    }
+
+    @Test
+    fun episodeCountOfASeason() = runTest {
+        val api = api { respond("""{"Items":[],"TotalRecordCount":8}""", HttpStatusCode.OK, json) }
+
+        assertEquals(8, api.episodeCount("s1", "season-2"))
+
+        assertEquals("season-2", requests.single().url.parameters["seasonId"])
     }
 
     @Test
