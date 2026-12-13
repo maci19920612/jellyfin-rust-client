@@ -31,6 +31,8 @@ sealed class TransferException(message: String, cause: Throwable? = null) : Exce
     /** The server rejected the session's token. */
     class Unauthorized : TransferException("The server rejected the session")
     class UnknownSize : TransferException("The server didn't say how big the file is")
+    /** Even the whole file, asked for again from the start, came back as a part that doesn't fit it. */
+    class BadRange : TransferException("The server didn't send the part of the file asked for")
     class DiskWrite(cause: Throwable) : TransferException("Couldn't write the file", cause)
     /** The connection failed, dropped or ended early; the part file keeps what arrived, so a retry resumes. */
     class Network(cause: Throwable) : TransferException("The connection failed", cause)
@@ -72,7 +74,11 @@ class DownloadTransfer(
             } catch (e: IOException) {
                 throw TransferException.DiskWrite(e)
             }
-            attempt(url, headers, part, 0L, expectedBytes, onTotal, onProgress)
+            try {
+                attempt(url, headers, part, 0L, expectedBytes, onTotal, onProgress)
+            } catch (_: StartOver) {
+                throw TransferException.BadRange() // starting over only once: the server can't send this file
+            }
         }
     }
 

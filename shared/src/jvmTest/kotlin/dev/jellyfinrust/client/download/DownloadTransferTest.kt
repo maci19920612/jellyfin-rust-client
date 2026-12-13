@@ -235,6 +235,17 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun aServerThatCantSendTheWholeFileEitherFailsAsATransferError() = runTest {
+        prewrite(source.copyOf(1_000))
+        server.status = HttpStatusCode.RequestedRangeNotSatisfiable // even for the whole file, after starting over
+
+        val failure = assertFailsWith<Exception> { run() }
+
+        assertIs<TransferException.BadRange>(failure)
+        assertEquals(listOf<String?>("bytes=1000-", null), server.ranges)
+    }
+
+    @Test
     fun notFound() = runTest {
         server.status = HttpStatusCode.NotFound
         assertFailsWith<TransferException.NotFound> { run() }
