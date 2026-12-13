@@ -21,6 +21,9 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import kotlinx.io.IOException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -35,6 +38,8 @@ class JellyfinApi(
     private val http: HttpClient,
     private val clientInfo: ClientInfo,
     private val onUnauthorized: suspend (rejected: Credentials) -> Unit = {},
+    /** Where responses are read and parsed: never the UI thread, since big lists take a while. */
+    private val decodeContext: CoroutineContext = Dispatchers.Default,
     private val credentials: () -> Credentials?,
 ) {
     suspend fun publicInfo(baseUrl: String): PublicSystemInfo = resolveServer(baseUrl).info
@@ -247,9 +252,9 @@ class JellyfinApi(
         deserializer: KSerializer<T>,
         rejected: Credentials? = credentials(),
         request: suspend () -> HttpResponse,
-    ): T {
+    ): T = withContext(decodeContext) {
         val text = send(rejected, request)
-        return try {
+        try {
             ApiJson.decodeFromString(deserializer, text)
         } catch (e: SerializationException) {
             throw ApiException.InvalidResponse(e)

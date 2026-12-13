@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlin.test.Test
@@ -178,6 +179,18 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun responsesAreReadAndParsedOffTheCallersThread() = runTest {
+        val decode = CountingDispatcher()
+        val api = JellyfinApi(
+            createHttpClient(MockEngine { respond("""{"Id":"i1","Name":"x","Type":"Movie"}""", HttpStatusCode.OK, json) }),
+            ClientInfo("Mac", "dev1"),
+            decodeContext = decode,
+        ) { Credentials("http://s:8096", "u1", "tok") }
+        assertEquals("i1", api.item("i1").id)
+        assertTrue(decode.dispatches > 0)
+    }
+
+    @Test
     fun wrongPasswordDoesNotCallTheHook() = runTest {
         val api = api(credentials = null) { respond("", HttpStatusCode.Unauthorized) }
         assertFailsWith<ApiException.Unauthorized> { api.authenticate("http://s", "a", "b") }
@@ -248,5 +261,14 @@ class JellyfinApiTest {
         assertEquals("/Sessions/Playing/Stopped", request.url.encodedPath)
         val sent = body(request)
         assertTrue("\"ItemId\":\"i1\"" in sent && "\"PositionTicks\":300" in sent, sent)
+    }
+}
+
+/** Runs work on the default pool and counts how often it was asked to. */
+private class CountingDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
+    var dispatches = 0
+    override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+        dispatches++
+        kotlinx.coroutines.Dispatchers.Default.dispatch(context, block)
     }
 }
