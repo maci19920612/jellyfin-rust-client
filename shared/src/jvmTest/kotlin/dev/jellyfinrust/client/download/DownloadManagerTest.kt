@@ -1111,6 +1111,23 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun theButtonsCountWhatTheQueueDownloads() = runTest {
+        val h = Harness(this, start = false)
+        h.serveSeries()
+        // Not Virtual but without a file, and Virtual (announced) with one: the queue takes neither.
+        h.extraEpisodes += episode("e5", season = 2, number = 2).copy(locationType = "FileSystem")
+        h.extraEpisodes += episode("e6", season = 2, number = 3).copy(
+            locationType = "Virtual", mediaSources = listOf(MediaSourceInfo("e6", "mp4", 10)),
+        )
+
+        h.manager.requestSeries("s1")
+
+        val queued = h.manager.downloads().first().map { it.itemId }.toSet()
+        assertEquals(setOf("e1", "e2", "e3"), queued)
+        assertEquals(queued, h.api.downloadableEpisodeIds("s1"), "else the button never reaches all downloaded")
+    }
+
+    @Test
     fun deleteSeriesRemovesEverything() = runTest {
         val h = Harness(this)
         h.serveSeries()

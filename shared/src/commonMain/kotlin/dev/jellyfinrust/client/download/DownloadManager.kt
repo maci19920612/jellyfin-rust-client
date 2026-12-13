@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.authorizationHeader
+import dev.jellyfinrust.client.api.isDownloadable
 import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.db.DownloadDao
 import dev.jellyfinrust.client.data.db.DownloadEntity
@@ -190,7 +191,7 @@ class DownloadManager(
             "Series" -> return@withContext queueSeries(s, itemId)
             "Season" -> return@withContext queueSeason(s, item.seriesId ?: throw ApiException.NotFound(), itemId)
         }
-        if (downloadable(listOf(item)).isEmpty()) throw NoMediaSource() // a missing episode: the row could only fail
+        if (!item.isDownloadable) throw NoMediaSource() // a missing episode: the row could only fail
         val o = s.owner()
         val seriesId = item.seriesId
         val plan = if (item.type == "Episode" && seriesId != null) {
@@ -217,14 +218,14 @@ class DownloadManager(
     private suspend fun queueSeason(s: Session, seriesId: String, seasonId: String) {
         val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
         val seasons = api.seasons(seriesId)
-        val episodes = downloadable(api.episodes(seriesId, seasonId, EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
+        val episodes = api.downloadableEpisodes(seriesId, seasonId, EPISODE_FIELDS).ifEmpty { throw NothingToDownload() }
         queue(s, episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
     private suspend fun queueSeries(s: Session, seriesId: String) {
         val series = itemOrNull(seriesId) // a series the server won't show gets a made-up row
         val seasons = api.seasons(seriesId)
-        val episodes = downloadable(api.episodes(seriesId, fields = EPISODE_FIELDS)).ifEmpty { throw NothingToDownload() }
+        val episodes = api.downloadableEpisodes(seriesId, fields = EPISODE_FIELDS).ifEmpty { throw NothingToDownload() }
         queue(s, episodes, seriesId, containerPlan(seriesId, series, seasons, episodes))
     }
 
@@ -235,10 +236,6 @@ class DownloadManager(
     } catch (_: ApiException.NotFound) {
         null
     }
-
-    /** Missing or announced (Virtual) episodes have no file: there is nothing to download. The counts use the same rule. */
-    private fun downloadable(episodes: List<BaseItemDto>) =
-        episodes.filter { !it.mediaSources.isNullOrEmpty() && it.locationType != "Virtual" }
 
     /**
      * Series and season rows to write with a request's episodes. [fetched] ones come from the server

@@ -204,14 +204,20 @@ class JellyfinApi(
     }
 
     /**
-     * The ids of the episodes of a series (or of one season, specials listed in it included) that
-     * can be downloaded: Virtual ones (missing, or announced and not out yet) are left out, the same
-     * rule the download queue uses. Bare items only (no fields, images or user data), a page at a time.
+     * The episodes of a series (or of one season, specials listed in it included) that can be
+     * downloaded ([isDownloadable]), a page at a time. The download queue and the buttons' counts both
+     * list them here, so a count never promises an episode the queue would skip. [fields] come on top
+     * of MediaSources, which the rule needs; images and user data are left out.
      */
-    suspend fun downloadableEpisodeIds(seriesId: String, seasonId: String? = null, pageSize: Int = EPISODE_ID_PAGE): Set<String> {
+    suspend fun downloadableEpisodes(
+        seriesId: String,
+        seasonId: String? = null,
+        fields: List<String> = emptyList(),
+        pageSize: Int = EPISODE_PAGE,
+    ): List<BaseItemDto> {
         val c = creds()
         val seen = mutableSetOf<String>()
-        val ids = mutableSetOf<String>()
+        val episodes = mutableListOf<BaseItemDto>()
         var start = 0
         while (true) {
             val page = call(ItemsResult.serializer(), c) {
@@ -222,19 +228,23 @@ class JellyfinApi(
                     parameter("IsMissing", false)
                     parameter("StartIndex", start)
                     parameter("Limit", pageSize)
-                    parameter("Fields", "")
+                    parameter("Fields", (listOf("MediaSources") + fields).distinct().joinToString(","))
                     parameter("EnableImages", false)
                     parameter("EnableUserData", false)
                 }
             }
-            val new = page.items.count { seen.add(it.id) }
-            page.items.filter { it.locationType != "Virtual" }.mapTo(ids) { it.id }
+            val new = page.items.filter { seen.add(it.id) }
+            new.filterTo(episodes) { it.isDownloadable }
             start += page.items.size
             val total = page.totalRecordCount
             // Done at a short page or the total; and when a page brings nothing new (a server ignoring StartIndex).
-            if (page.items.size < pageSize || new == 0 || (total != null && start >= total)) return ids
+            if (page.items.size < pageSize || new.isEmpty() || (total != null && start >= total)) return episodes
         }
     }
+
+    /** The ids of [downloadableEpisodes], for the download buttons' counts. */
+    suspend fun downloadableEpisodeIds(seriesId: String, seasonId: String? = null, pageSize: Int = EPISODE_PAGE): Set<String> =
+        downloadableEpisodes(seriesId, seasonId, pageSize = pageSize).mapTo(LinkedHashSet()) { it.id }
 
     suspend fun resume(limit: Int = 12): List<BaseItemDto> {
         val c = creds()
@@ -358,7 +368,8 @@ class JellyfinApi(
 
     private companion object {
         const val MAX_POST_REDIRECTS = 5
-        const val EPISODE_ID_PAGE = 200
+        /** Episodes per page, with their media sources (a few KB each). */
+        const val EPISODE_PAGE = 100
         const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
         const val RESOLVE_TIMEOUT_MS = 20_000L
     }

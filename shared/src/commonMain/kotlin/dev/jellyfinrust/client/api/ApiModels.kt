@@ -40,6 +40,12 @@ data class BaseItemDto(
     @SerialName("LocationType") val locationType: String? = null,
 )
 
+/**
+ * Whether there is a file to download: missing and announced (Virtual) items have none, and an item
+ * without a media source has nothing to fetch. The download queue and the buttons' counts share it.
+ */
+val BaseItemDto.isDownloadable: Boolean get() = !mediaSources.isNullOrEmpty() && locationType != "Virtual"
+
 @Serializable
 data class UserItemDataDto(
     @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long = 0,
