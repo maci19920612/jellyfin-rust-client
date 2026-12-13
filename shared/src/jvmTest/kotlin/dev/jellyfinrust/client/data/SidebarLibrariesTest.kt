@@ -6,6 +6,7 @@ import dev.jellyfinrust.client.testing.library
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -79,6 +80,25 @@ class SidebarLibrariesTest {
         token.value = "t1"
         runCurrent()
         assertEquals(listOf("Movies"), s.names())
+    }
+
+    @Test
+    fun serverErrorWhileOnlineIsRetriedLater() = runTest {
+        var failures = 2
+        online.value = true
+        val s = SidebarLibraries(
+            source = { calls++; if (failures-- > 0) throw ApiException.Http(500) else movies },
+            token = token,
+            online = online,
+        ).also { it.start(backgroundScope) }
+        token.value = "t1"
+        runCurrent()
+        assertEquals(emptyList(), s.names())
+        advanceTimeBy(5_001)
+        assertEquals(emptyList(), s.names()) // second try failed too: the wait doubles
+        advanceTimeBy(10_001)
+        assertEquals(listOf("Movies"), s.names())
+        assertEquals(3, calls)
     }
 
     @Test
