@@ -1,0 +1,161 @@
+package dev.jellyfinrust.client.download
+
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentLength
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.io.IOException
+import kotlinx.io.RawSink
+import kotlinx.io.buffered
+import kotlinx.io.files.FileSystem
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+
+/** Why a transfer stopped. */
+sealed class TransferException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    /** The file on disk doesn't have the size it should; the part file can't be trusted. */
+    class SizeMismatch(val expected: Long, val actual: Long) : TransferException("Expected $expected bytes, got $actual")
+    class Http(val status: Int) : TransferException("The server answered $status")
+    class NotFound : TransferException("Not found on the server")
+    class UnknownSize : TransferException("The server didn't say how big the file is")
+    class DiskWrite(cause: Throwable) : TransferException("Couldn't write the file", cause)
+    /** The connection failed or dropped; the part file keeps what arrived, so a retry resumes. */
+    class Network(cause: Throwable) : TransferException("The connection failed", cause)
+}
+
+/**
+ * Streams one file to a `.part` file through a fixed buffer, never holding the body in memory.
+ * An existing part file is resumed with `Range`; a server that ignores the range restarts it.
+ * kotlinx-io's [FileSystem] is sealed, so tests fake the disk through [openSink].
+ */
+class DownloadTransfer(
+    private val http: HttpClient,
+    private val fs: FileSystem = SystemFileSystem,
+    private val bufferSize: Int = 65_536,
+    private val openSink: (Path, append: Boolean) -> RawSink = { path, append -> fs.sink(path, append) },
+) {
+    /**
+     * Downloads [url] into [part] and returns the file's total size. [onProgress] gets the bytes
+     * on disk after every buffer. Throws [TransferException] on every failure.
+     */
+    suspend fun run(
+        url: String,
+        headers: Map<String, String>,
+        part: Path,
+        expectedBytes: Long?,
+        onProgress: suspend (Long) -> Unit,
+    ): Long {
+        val existing = fs.metadataOrNull(part)?.takeIf { it.isRegularFile }?.size ?: 0L
+        try {
+            return http.prepareGet(url) {
+                headers.forEach { (name, value) -> header(name, value) }
+                // The size check needs the bytes as stored, not a transparently decompressed body.
+                header(HttpHeaders.AcceptEncoding, "identity")
+                if (existing > 0) header(HttpHeaders.Range, "bytes=$existing-")
+            }.execute { response -> receive(response, part, existing, expectedBytes, onProgress) }
+        } catch (e: TransferException) {
+            throw e
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive() // really cancelled (pause, sign-out): pass it on
+            throw TransferException.Network(e) // the engine gave up on the call
+        } catch (e: Exception) {
+            throw TransferException.Network(e)
+        }
+    }
+
+    private suspend fun receive(
+        response: HttpResponse,
+        part: Path,
+        existing: Long,
+        expectedBytes: Long?,
+        onProgress: suspend (Long) -> Unit,
+    ): Long {
+        val range = parseContentRange(response.headers[HttpHeaders.ContentRange])
+        val append = when (response.status) {
+            HttpStatusCode.OK -> false
+            HttpStatusCode.PartialContent -> true
+            HttpStatusCode.NotFound -> throw TransferException.NotFound()
+            HttpStatusCode.RequestedRangeNotSatisfiable -> {
+                val total = expectedBytes ?: range?.total
+                if (existing > 0 && existing == total) return existing
+                throw TransferException.SizeMismatch(total ?: -1, existing)
+            }
+            else -> throw TransferException.Http(response.status.value)
+        }
+        val start = if (append) existing else 0L
+        if (append && range != null && range.start != existing) throw TransferException.SizeMismatch(existing, range.start)
+        val length = response.contentLength()
+        val serverTotal = if (append) range?.total ?: length?.plus(existing) else length
+        if (expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) {
+            throw TransferException.SizeMismatch(expectedBytes, serverTotal) // the file changed on the server
+        }
+        val total = expectedBytes ?: serverTotal ?: throw TransferException.UnknownSize()
+
+        val written = writeBody(response, part, append, start, total, onProgress)
+        val onDisk = fs.metadataOrNull(part)?.size ?: written
+        if (written != total || onDisk != total) throw TransferException.SizeMismatch(total, if (written != total) written else onDisk)
+        return total
+    }
+
+    private suspend fun writeBody(
+        response: HttpResponse,
+        part: Path,
+        append: Boolean,
+        start: Long,
+        total: Long,
+        onProgress: suspend (Long) -> Unit,
+    ): Long {
+        val sink = try {
+            part.parent?.let { fs.createDirectories(it) }
+            openSink(part, append).buffered()
+        } catch (e: IOException) {
+            throw TransferException.DiskWrite(e)
+        }
+        var written = start
+        var failure: Throwable? = null
+        try {
+            val channel = response.bodyAsChannel()
+            val buffer = ByteArray(bufferSize)
+            while (true) {
+                val n = channel.readAvailable(buffer, 0, buffer.size)
+                if (n < 0) break
+                if (written + n > total) throw TransferException.SizeMismatch(total, written + n)
+                try {
+                    sink.write(buffer, 0, n)
+                } catch (e: IOException) {
+                    throw TransferException.DiskWrite(e)
+                }
+                written += n
+                onProgress(written)
+            }
+        } catch (e: Throwable) {
+            failure = e
+            throw e
+        } finally {
+            try {
+                sink.close() // flushes what arrived, so a resume continues after it
+            } catch (e: IOException) {
+                if (failure == null) throw TransferException.DiskWrite(e)
+            }
+        }
+        return written
+    }
+
+    private class ContentRange(val start: Long, val total: Long?)
+
+    // `bytes 100-999/1000`, or `bytes */1000` on a 416.
+    private fun parseContentRange(value: String?): ContentRange? {
+        val spec = value?.trim()?.removePrefix("bytes")?.trim() ?: return null
+        val total = spec.substringAfter('/', "").trim().toLongOrNull()
+        val start = spec.substringBefore('/').substringBefore('-').trim().toLongOrNull() ?: return ContentRange(-1, total)
+        return ContentRange(start, total)
+    }
+}

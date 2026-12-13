@@ -1,0 +1,193 @@
+package dev.jellyfinrust.client.download
+
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.testing.RangeServer
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.IOException
+import kotlinx.io.RawSink
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.io.readByteArray
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DownloadTransferTest {
+    private val source = Random(42).nextBytes(300_000)
+    private val server = RangeServer(source)
+    private val http = createHttpClient(MockEngine { server.handle(this, it) })
+    private val dir = Path(SystemTemporaryDirectory, "jfr-transfer-${System.nanoTime()}")
+    private val part = Path(dir, "media.mkv.part")
+    private val headers = mapOf("Authorization" to "MediaBrowser Token=\"tok\"")
+
+    @AfterTest
+    fun cleanUp() {
+        if (!SystemFileSystem.exists(dir)) return
+        SystemFileSystem.list(dir).forEach { SystemFileSystem.delete(it) }
+        SystemFileSystem.delete(dir)
+    }
+
+    private fun readPart(): ByteArray = SystemFileSystem.source(part).buffered().use { it.readByteArray() }
+
+    private fun prewrite(bytes: ByteArray) {
+        SystemFileSystem.createDirectories(dir)
+        SystemFileSystem.sink(part).buffered().use { it.write(bytes) }
+    }
+
+    private suspend fun run(transfer: DownloadTransfer = DownloadTransfer(http), expected: Long? = source.size.toLong()): Long =
+        transfer.run(URL, headers, part, expected) {}
+
+    @Test
+    fun freshDownload() = runTest {
+        val progress = mutableListOf<Long>()
+        val total = DownloadTransfer(http).run(URL, headers, part, source.size.toLong()) { progress += it }
+
+        assertEquals(source.size.toLong(), total)
+        assertContentEquals(source, readPart())
+        assertEquals(listOf<String?>(null), server.ranges)
+        assertEquals(source.size.toLong(), progress.last())
+        assertTrue(progress.zipWithNext().all { (a, b) -> b > a })
+    }
+
+    @Test
+    fun resumesWithRange() = runTest {
+        val done = source.size * 4 / 10
+        prewrite(source.copyOf(done))
+
+        val total = run()
+
+        assertEquals(source.size.toLong(), total)
+        assertEquals(listOf<String?>("bytes=$done-"), server.ranges)
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun serverIgnoresRangeRestarts() = runTest {
+        prewrite(source.copyOf(100_000))
+        server.ignoreRange = true
+
+        run()
+
+        assertEquals(listOf<String?>("bytes=100000-"), server.ranges)
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun droppedConnectionThrowsAndKeepsPart() = runTest {
+        val half = source.size / 2L
+        val allRead = CompletableDeferred<Unit>()
+        server.dropAt = half
+        server.beforeDrop = { allRead.await() } // a reset discards unread bytes; drop once the client has them
+
+        assertFailsWith<TransferException.Network> {
+            DownloadTransfer(http).run(URL, headers, part, source.size.toLong()) { if (it == half) allRead.complete(Unit) }
+        }
+
+        assertContentEquals(source.copyOf(half.toInt()), readPart())
+        server.dropAt = null
+        run()
+        assertEquals("bytes=$half-", server.ranges.last())
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun sizeMismatch() = runTest {
+        server.shortBy = 1_000
+
+        val e = assertFailsWith<TransferException.SizeMismatch> { run() }
+
+        assertEquals(source.size.toLong(), e.expected)
+        assertEquals(source.size - 1_000L, e.actual)
+    }
+
+    @Test
+    fun serverSizeDiffersFromExpectedFailsBeforeWriting() = runTest {
+        assertFailsWith<TransferException.SizeMismatch> { run(expected = source.size + 10L) }
+        assertTrue(!SystemFileSystem.exists(part) || readPart().isEmpty())
+    }
+
+    @Test
+    fun unknownSizeFails() = runTest {
+        server.hideLength = true
+        assertFailsWith<TransferException.UnknownSize> { run(expected = null) }
+    }
+
+    @Test
+    fun sizeFromContentLengthWhenNotExpected() = runTest {
+        assertEquals(source.size.toLong(), run(expected = null))
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun sizeFromContentRangeWhenResumingWithoutExpected() = runTest {
+        prewrite(source.copyOf(1_000))
+        assertEquals(source.size.toLong(), run(expected = null))
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun rangeNotSatisfiableWhenComplete() = runTest {
+        prewrite(source)
+
+        val total = run()
+
+        assertEquals(source.size.toLong(), total)
+        assertEquals(listOf<String?>("bytes=${source.size}-"), server.ranges)
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
+    fun notFound() = runTest {
+        server.status = HttpStatusCode.NotFound
+        assertFailsWith<TransferException.NotFound> { run() }
+    }
+
+    @Test
+    fun serverError() = runTest {
+        server.status = HttpStatusCode.InternalServerError
+        assertEquals(500, assertFailsWith<TransferException.Http> { run() }.status)
+    }
+
+    @Test
+    fun sendsHeaders() = runTest {
+        var auth: String? = null
+        val client = createHttpClient(MockEngine { auth = it.headers["Authorization"]; server.handle(this, it) })
+        run(DownloadTransfer(client))
+        assertEquals("MediaBrowser Token=\"tok\"", auth)
+    }
+
+    @Test
+    fun diskWriteError() = runTest {
+        // kotlinx-io's FileSystem is sealed, so the transfer takes the sink factory to fake instead.
+        val fullDisk: (Path, Boolean) -> RawSink = { _, _ ->
+            object : RawSink {
+                override fun write(source: Buffer, byteCount: Long) = throw IOException("No space left on device")
+                override fun flush() = Unit
+                override fun close() = Unit
+            }
+        }
+        assertFailsWith<TransferException.DiskWrite> { run(DownloadTransfer(http, openSink = fullDisk)) }
+    }
+
+    @Test
+    fun noPartFileWhenTheRequestFails() = runTest {
+        server.status = HttpStatusCode.NotFound
+        assertFailsWith<TransferException.NotFound> { run() }
+        assertNull(SystemFileSystem.metadataOrNull(part))
+    }
+
+    private companion object {
+        const val URL = "http://h/Videos/m1/stream?static=true"
+    }
+}
