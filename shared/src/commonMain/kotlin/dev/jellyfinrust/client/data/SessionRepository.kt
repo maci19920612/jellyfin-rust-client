@@ -5,6 +5,7 @@ import dev.jellyfinrust.client.api.Credentials
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.SessionEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +79,14 @@ class SessionRepository(
     /** Signs out at once; telling the server happens afterwards and never holds up the UI. */
     suspend fun signOut() {
         val ended = current.value?.credentials()
-        clear()
+        try {
+            clear()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The session is gone for this run either way; a stored copy can't be helped now.
+            println("Couldn't clear the stored session: ${e.message}")
+        }
         api.logout(ended)
     }
 

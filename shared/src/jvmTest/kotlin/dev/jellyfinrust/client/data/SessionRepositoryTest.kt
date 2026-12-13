@@ -4,6 +4,7 @@ import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.db.DownloadEntity
+import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.DownloadState
 import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.inMemoryDb
@@ -99,6 +100,23 @@ class SessionRepositoryTest {
         assertNull(repo.session.value)
         gate.complete(Unit)
         job.join()
+    }
+
+    @Test
+    fun signOutSurvivesStorageFailure() = runTest {
+        server.publicInfo(); server.auth()
+        repo().signIn("http://h", "admin", "admin")
+        val failing = object : SessionDao by db.sessionDao() {
+            override suspend fun clear() = throw IllegalStateException("disk full")
+        }
+        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "dev1")) { null }
+        val repo2 = SessionRepository(failing, api)
+        repo2.load()
+
+        repo2.signOut()
+
+        assertNull(repo2.session.value)
+        assertEquals("/Sessions/Logout", server.requests.last().url.encodedPath)
     }
 
     @Test
