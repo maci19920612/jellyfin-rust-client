@@ -1,6 +1,9 @@
 package dev.jellyfinrust.client.ui.theme
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -64,6 +67,65 @@ object AppIcons {
                 "c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73" +
                 " 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z",
         )
+    }
+
+    // From the web client's icon set (rust-impl/crates/jf-web/src/icons.rs), Material Icons filled.
+    val SkipPrevious by lazy { icon("SkipPrevious", "M6 6h2v12H6zm3.5 6l8.5 6V6z") }
+    val SkipNext by lazy { icon("SkipNext", "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z") }
+    val FastRewind by lazy { icon("FastRewind", "M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z") }
+    val FastForward by lazy { icon("FastForward", "M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z") }
+    val ClosedCaption by lazy {
+        icon(
+            "ClosedCaption",
+            "M19 4H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1" +
+                "c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1" +
+                "c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z",
+        )
+    }
+    val Replay by lazy {
+        icon("Replay", "M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z")
+    }
+    val Folder by lazy {
+        icon("Folder", "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z")
+    }
+    val Logout by lazy {
+        icon("Logout", "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z")
+    }
+    val ChevronLeft by lazy { icon("ChevronLeft", "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z") }
+    val ChevronRight by lazy { icon("ChevronRight", "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z") }
+    val Info by lazy {
+        icon("Info", "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z")
+    }
+    val Delete by lazy {
+        icon("Delete", "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z")
+    }
+
+    /**
+     * The server's logo (branding/logo.svg) with its orange gradient. Draw it with
+     * `Image(AppIcons.Logo, …)`, not `Icon`, which would tint it.
+     */
+    val Logo by lazy {
+        val gradient = Brush.linearGradient(
+            0f to Color(0xFFFFAE34),
+            0.52f to Color(0xFFF75C03),
+            1f to Color(0xFFC83200),
+            start = Offset(110f, 60f),
+            end = Offset(410f, 460f),
+        )
+        ImageVector.Builder(name = "Logo", defaultWidth = 26.dp, defaultHeight = 26.dp, viewportWidth = 512f, viewportHeight = 512f)
+            .addPath(
+                pathData = addPathNodes(
+                    "M256 26C188 26 20 340 54 416C88 492 424 492 458 416C492 340 324 26 256 26Z" +
+                        "M256 132C216 132 108 334 130 380C152 426 360 426 382 380C404 334 296 132 256 132Z",
+                ),
+                pathFillType = PathFillType.EvenOdd,
+                fill = gradient,
+            )
+            .addPath(
+                pathData = addPathNodes("M256 226C235 226 178 332 190 356C202 380 310 380 322 356C334 332 277 226 256 226Z"),
+                fill = gradient,
+            )
+            .build()
     }
 
     private fun icon(name: String, path: String): ImageVector =
