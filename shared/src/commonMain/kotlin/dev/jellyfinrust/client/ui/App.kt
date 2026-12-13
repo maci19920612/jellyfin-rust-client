@@ -3,6 +3,9 @@ package dev.jellyfinrust.client.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,6 +42,7 @@ import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
 import dev.jellyfinrust.client.ui.login.LoginScreen
 import dev.jellyfinrust.client.ui.navigation.Route
+import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
@@ -70,7 +74,9 @@ fun App(graph: AppGraph) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val entry = navigator.current
             val route = entry.route
-            Row(Modifier.fillMaxSize()) {
+            SystemBackHandler(enabled = navigator.canGoBack) { navigator.pop() }
+            // Clear of the status and navigation bars and the keyboard on Android and iOS; nothing on desktop.
+            Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 if (route != Route.Login && route !is Route.Player) {
                     Sidebar(
                         homeSelected = route == Route.Home,
@@ -94,7 +100,7 @@ fun App(graph: AppGraph) {
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     // A bar of its own, so nothing overlaps the button (accessibility hit-tests ignore z-order).
                     // Also on the player placeholder, which has no other way out yet.
-                    if (navigator.entries.size > 1) {
+                    if (navigator.canGoBack) {
                         BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp, top = 4.dp))
                     }
                     Box(Modifier.weight(1f).fillMaxSize()) {

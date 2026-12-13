@@ -28,6 +28,9 @@ class Navigator(start: Route) {
     val entries: List<Entry> get() = stack
     val current: Entry get() = stack.last()
 
+    /** Whether there is a screen to go back to (the back button and the system Back gesture). */
+    val canGoBack: Boolean get() = stack.size > 1
+
     fun push(route: Route) {
         stack.add(Entry(route, nextKey++))
     }

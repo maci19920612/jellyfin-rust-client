@@ -26,6 +26,16 @@ class NavigatorTest {
     }
 
     @Test
+    fun canGoBackOnlyAboveTheRoot() {
+        val nav = Navigator(Route.Home)
+        assertFalse(nav.canGoBack)
+        nav.push(Route.Movie("m1"))
+        assertTrue(nav.canGoBack)
+        nav.pop()
+        assertFalse(nav.canGoBack)
+    }
+
+    @Test
     fun popOnRootReturnsFalse() {
         val nav = Navigator(Route.Home)
         assertFalse(nav.pop())
