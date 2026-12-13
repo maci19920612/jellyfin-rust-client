@@ -49,9 +49,15 @@ fun LoginContent(
     onPassword: (String) -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val password = rememberTextFieldState(state.password)
+    // Hand over the password as typed right now: the mirroring below runs a frame later.
+    val submit = {
+        onPassword(password.text.toString())
+        onSubmit()
+    }
     val submitOnEnter = Modifier.onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
-            onSubmit()
+            submit()
             true
         } else {
             false
@@ -78,21 +84,20 @@ fun LoginContent(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("login.username").then(submitOnEnter),
             )
-            val password = rememberTextFieldState(state.password)
             LaunchedEffect(password) {
                 snapshotFlow { password.text.toString() }.drop(1).collect(onPassword)
             }
             OutlinedSecureTextField(
                 state = password,
                 label = { Text("Password") },
-                onKeyboardAction = { onSubmit() },
+                onKeyboardAction = { submit() },
                 modifier = Modifier.fillMaxWidth().testTag("login.password").then(submitOnEnter),
             )
             if (state.error != null) {
                 Text(state.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("login.error"))
             }
             Button(
-                onClick = onSubmit,
+                onClick = submit,
                 enabled = !state.busy,
                 modifier = Modifier.fillMaxWidth().height(44.dp).testTag("login.submit"),
             ) {

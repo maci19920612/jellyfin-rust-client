@@ -57,6 +57,17 @@ class LoginScreenUiTest {
     }
 
     @Test
+    fun enterRightAfterTypingSubmitsTypedPassword() = runComposeUiTest {
+        var password = ""
+        var submittedWith: String? = null
+        setContent { JellyfinTheme { LoginContent(LoginState(), {}, {}, { password = it }, { submittedWith = password }) } }
+        onNodeWithTag("login.password").performClick()
+        onNodeWithTag("login.password").performTextInput("secret")
+        onNodeWithTag("login.password").performKeyInput { pressKey(Key.Enter) }
+        assertEquals("secret", submittedWith)
+    }
+
+    @Test
     fun enterInPasswordSubmits() = runComposeUiTest {
         var submitted = 0
         setContent { JellyfinTheme { LoginContent(LoginState(password = "pw"), {}, {}, {}, { submitted++ }) } }
