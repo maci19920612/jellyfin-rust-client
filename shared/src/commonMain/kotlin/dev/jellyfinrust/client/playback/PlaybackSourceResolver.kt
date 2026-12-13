@@ -5,6 +5,10 @@ import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
+import dev.jellyfinrust.client.download.LocalMedia
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Everything the player needs to start an item. */
 data class ResolvedPlayback(
@@ -28,8 +32,13 @@ fun interface PlaybackResolver {
 class PlaybackSourceResolver(
     private val items: ItemSource,
     private val session: () -> Session?,
+    /** The finished download of an item, played instead of the stream. */
+    private val local: suspend (itemId: String) -> LocalMedia? = { null },
+    /** Where the item was left on this device, kept while offline. */
+    private val localPosition: suspend (itemId: String) -> PlaybackPositionEntity? = { null },
 ) : PlaybackResolver {
     override suspend fun resolve(itemId: String): ResolvedPlayback {
+        local(itemId)?.let { return resolveDownloaded(itemId, it) }
         val item = items.item(itemId)
         val s = session() ?: throw ApiException.Unauthorized()
         val mediaSource = item.mediaSources?.firstOrNull()
@@ -52,5 +61,32 @@ class PlaybackSourceResolver(
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
         )
+    }
+
+    /**
+     * A download plays from its file, with or without the server. The server's copy of the item,
+     * when it answers in time, has the latest position; otherwise the one saved with the download.
+     */
+    private suspend fun resolveDownloaded(itemId: String, media: LocalMedia): ResolvedPlayback {
+        val fresh = if (session() == null) null else try {
+            withTimeoutOrNull(ONLINE_WAIT_MS) { items.item(itemId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null // offline, or the server is unwell: the download needs neither
+        }
+        val item = fresh ?: media.item
+        return ResolvedPlayback(
+            item = item,
+            source = PlaybackSource.Local(media.path),
+            subtitles = media.subtitles.map { ExternalSubtitle(it.path, it.title, it.language) },
+            startPositionMs = chooseStartPositionMs(local = localPosition(itemId), server = item.userData),
+            mediaSourceId = item.mediaSources?.firstOrNull()?.id,
+        )
+    }
+
+    private companion object {
+        /** How long a download waits for the server's position before playing from its own. */
+        const val ONLINE_WAIT_MS = 3_000L
     }
 }

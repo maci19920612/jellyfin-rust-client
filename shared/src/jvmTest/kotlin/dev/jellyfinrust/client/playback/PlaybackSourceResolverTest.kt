@@ -5,6 +5,8 @@ import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.data.ItemSource
+import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
+import dev.jellyfinrust.client.download.LocalMedia
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.testSession
 import kotlinx.coroutines.test.runTest
@@ -90,5 +92,35 @@ class PlaybackSourceResolverTest {
         assertEquals("http://h/Videos/m2/stream?static=true&ApiKey=tok", (resolved.source as PlaybackSource.Remote).url)
         assertEquals(emptyList(), resolved.subtitles)
         assertEquals(null, resolved.mediaSourceId)
+    }
+
+    private val downloaded = LocalMedia(
+        path = "/data/downloads/m1.mkv",
+        item = item,
+        subtitles = listOf(dev.jellyfinrust.client.download.ExternalSubtitle(3, "/data/downloads/m1/3.srt", "eng", "ENG (srt)")),
+    )
+
+    @Test
+    fun aDownloadedItemPlaysFromItsFileWithItsSavedSubtitles() = runTest {
+        val resolved = PlaybackSourceResolver(ItemSource { item }, { testSession }, local = { downloaded }).resolve("m1")
+        assertEquals(PlaybackSource.Local("/data/downloads/m1.mkv"), resolved.source)
+        assertEquals(listOf(ExternalSubtitle("/data/downloads/m1/3.srt", "ENG (srt)", "eng")), resolved.subtitles)
+        assertEquals(751_000L, resolved.startPositionMs) // the server's position while it answers
+    }
+
+    @Test
+    fun aDownloadedItemPlaysWithoutTheServer() = runTest {
+        val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
+        val local = PlaybackPositionEntity("s1", "u1", "m1", positionTicks = 1_000_000_000, played = false, updatedAt = 5, synced = false)
+        val resolved = PlaybackSourceResolver(offline, { testSession }, local = { downloaded }, localPosition = { local }).resolve("m1")
+        assertEquals(PlaybackSource.Local("/data/downloads/m1.mkv"), resolved.source)
+        assertEquals(item, resolved.item)
+        assertEquals(100_000L, resolved.startPositionMs) // where it was left offline
+    }
+
+    @Test
+    fun withoutASessionADownloadStillPlays() = runTest {
+        val resolved = PlaybackSourceResolver(ItemSource { error("not asked") }, { null }, local = { downloaded }).resolve("m1")
+        assertEquals(PlaybackSource.Local("/data/downloads/m1.mkv"), resolved.source)
     }
 }

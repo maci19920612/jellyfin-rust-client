@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import dev.jellyfinrust.client.ui.navigation.Route
+import dev.jellyfinrust.client.playback.PlaybackSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -223,5 +224,33 @@ class AppUiTest {
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
         runBlocking { graph.sessionRepository.onUnauthorized("tok") }
         waitUntil { onAllNodes(hasTestTag("login.submit")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aDownloadedMoviePlaysFromItsFileWhenTheServerIsGone() = runComposeUiTest {
+        val bytes = ByteArray(100_000) { it.toByte() }
+        val movie = BaseItemDto(
+            id = "m1", name = "Test Movie", type = "Movie", overview = "A test.",
+            mediaSources = listOf(MediaSourceInfo("m1", "mkv", bytes.size.toLong())),
+        )
+        server.json("/Users/u1/Items/m1", ApiJson.encodeToString(BaseItemDto.serializer(), movie))
+        val range = RangeServer(bytes)
+        server.on("/Videos/m1/stream") { range.handle(this, it) }
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        runBlocking {
+            graph.start()
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            graph.downloadManager.requestItem("m1")
+        }
+        waitUntil(timeoutMillis = 10_000) { runBlocking { graph.downloadManager.localMedia("m1") } != null }
+        server.on("/Users/u1/Items/m1") { throw java.io.IOException("offline") }
+        setContent { App(graph) }
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitUntil(timeoutMillis = 10_000) { player.opened != null }
+        val source = player.opened!!.first
+        assertTrue(source is PlaybackSource.Local, "played $source")
     }
 }

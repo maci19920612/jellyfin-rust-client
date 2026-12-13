@@ -11,7 +11,11 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
     val session = { graph.sessionRepository.session.value }
     return PlayerModel(
         itemId = itemId,
-        resolver = PlaybackSourceResolver(graph.libraryRepository, session),
+        resolver = PlaybackSourceResolver(
+            graph.libraryRepository, session,
+            local = graph.downloadManager::localMedia,
+            localPosition = { id -> session()?.let { graph.database.playbackPositionDao().get(it.serverId, it.userId, id) } },
+        ),
         createPlayer = graph.platform::createVideoPlayer,
         reporter = PlaybackReporter(
             graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,
