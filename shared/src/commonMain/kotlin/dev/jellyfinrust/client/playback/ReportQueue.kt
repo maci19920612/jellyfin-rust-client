@@ -3,13 +3,16 @@ package dev.jellyfinrust.client.playback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
 
 /**
  * Runs playback reports one after another, in the order they were made, across every player, so
  * one playback's stop report never reaches the server after the next playback's start. Each job
- * waits for the one before; nothing runs while the queue is idle. Call it from the main thread.
+ * waits for the one before; nothing runs while the queue is idle. Enqueue from the main thread;
+ * [flush] works from any thread.
  */
 class ReportQueue(private val scope: CoroutineScope) {
+    @Volatile
     private var tail: Job? = null
 
     fun enqueue(work: suspend () -> Unit) {

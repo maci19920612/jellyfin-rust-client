@@ -231,11 +231,14 @@ class JellyfinApi(
         }
     }
 
-    suspend fun reportStart(report: PlaybackReport) = report("/Sessions/Playing", report)
+    /** The playback reports go out as [session] (the one the playback started in), or the current one. */
+    suspend fun reportStart(report: PlaybackReport, session: Credentials? = null) = report("/Sessions/Playing", report, session)
 
-    suspend fun reportProgress(report: PlaybackReport) = report("/Sessions/Playing/Progress", report)
+    suspend fun reportProgress(report: PlaybackReport, session: Credentials? = null) =
+        report("/Sessions/Playing/Progress", report, session)
 
-    suspend fun reportStopped(report: PlaybackReport) = report("/Sessions/Playing/Stopped", report)
+    suspend fun reportStopped(report: PlaybackReport, session: Credentials? = null) =
+        report("/Sessions/Playing/Stopped", report, session)
 
     /** Ends the session on the server. Best effort: failures are ignored, and it gives up after 5 s. */
     suspend fun logout(session: Credentials? = credentials()) {
@@ -251,8 +254,8 @@ class JellyfinApi(
         }
     }
 
-    private suspend fun report(path: String, report: PlaybackReport) {
-        val c = creds()
+    private suspend fun report(path: String, report: PlaybackReport, session: Credentials?) {
+        val c = session ?: creds()
         send(c) {
             http.post("${c.baseUrl}$path") {
                 auth(c.token)

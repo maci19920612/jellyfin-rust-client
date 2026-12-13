@@ -15,6 +15,7 @@ import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,6 +75,53 @@ class PlayerWiringTest {
         val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))
         graph.pendingScope.launch { awaitCancellation() } // a player release that takes long
         withTimeout(1_000) { graph.awaitPlaybackReports() }
+        scope.cancel()
+    }
+
+    @Test
+    fun signingOutRightAfterClosingStillSendsTheStopReport() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        val completed = mutableListOf<String>()
+        fun done(what: String) = synchronized(completed) { completed += what }
+        val progressMayFinish = CompletableDeferred<Unit>()
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Progress") {
+            progressMayFinish.await() // a slow network
+            done("progress")
+            respond("", HttpStatusCode.NoContent)
+        }
+        server.on("/Sessions/Playing/Stopped") { done("stopped"); respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Logout") { done("logout"); respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 20_000, durationMs = 60_000)
+        withTimeout(2_000) { model.ui.first { it.player.status == PlayerStatus.Playing } }
+        player.state.value = PlayerState(status = PlayerStatus.Paused, positionMs = 30_000, durationMs = 60_000) // reports progress
+        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing/Progress" }) delay(10) }
+
+        withContext(Dispatchers.Main) {
+            model.close()
+            graph.navigator.pop()
+            graph.signOut()
+        }
+        withTimeout(2_000) { graph.sessionRepository.session.first { it == null } } // signed out at once
+        progressMayFinish.complete(Unit)
+        graph.finishPendingWork(timeoutMs = 3_000)
+
+        assertEquals(listOf("progress", "stopped", "logout"), synchronized(completed) { completed.toList() })
+        val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
+        assertTrue("Token=\"tok\"" in stop.headers["Authorization"].orEmpty(), "sent with the session it was playing in")
+        assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
         scope.cancel()
     }
 }

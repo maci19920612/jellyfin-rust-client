@@ -103,10 +103,15 @@ class AppGraph private constructor(
     /** Every player's reports, in order, as pending work. */
     val playbackReports = ReportQueue(pendingScope)
 
-    /** Signs out at once and tells the server in the background; see [finishPendingWork]. */
+    /**
+     * Signs out at once and tells the server in the background, after the playback reports made
+     * with that session (a player's stop report); see [finishPendingWork].
+     */
     fun signOut() {
         val ended = sessionRepository.session.value // the one on screen now, not whatever is current later
-        pendingScope.launch { sessionRepository.signOut(ended) }
+        pendingScope.launch {
+            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(REPORTS_WAIT_MS) { playbackReports.flush() } })
+        }
     }
 
     /** Waits up to [timeoutMs] for background work that must not be cut off at exit. */
@@ -193,5 +198,6 @@ class AppGraph private constructor(
         }
 
         private const val DEVICE_ID_KEY = "device_id"
+        private const val REPORTS_WAIT_MS = 5_000L
     }
 }

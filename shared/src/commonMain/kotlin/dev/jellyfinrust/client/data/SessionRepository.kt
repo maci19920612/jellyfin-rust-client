@@ -112,9 +112,10 @@ class SessionRepository(
     /** Signs out at once; telling the server happens afterwards and never holds up the UI. */
     /**
      * Ends [ended], the session shown when the user asked to sign out. If a newer session has
-     * replaced it since, that one is left alone; the server is still told to end the old token.
+     * replaced it since, that one is left alone; the server is still told to end the old token,
+     * after [beforeLogout] (which lets reports made with that token go out first).
      */
-    suspend fun signOut(ended: Session? = current.value) {
+    suspend fun signOut(ended: Session? = current.value, beforeLogout: suspend () -> Unit = {}) {
         if (ended == null) return
         if (current.value?.token == ended.token) {
             try {
@@ -126,6 +127,7 @@ class SessionRepository(
                 println("Couldn't clear the stored session: ${e.message}")
             }
         }
+        beforeLogout()
         api.logout(ended.credentials())
     }
 

@@ -2,11 +2,13 @@ package dev.jellyfinrust.client.playback
 
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.Credentials
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.PlaybackReport
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.PlaybackPositionDao
 import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
 import kotlinx.coroutines.CancellationException
@@ -42,6 +44,8 @@ class PlaybackReporter(
         val serverId: String,
         val userId: String,
         val runtimeMs: Long,
+        /** Reports go out as the session the playback started in, even after a sign-out cleared it. */
+        val credentials: Credentials,
     )
 
     private var current: Playback? = null
@@ -51,16 +55,16 @@ class PlaybackReporter(
         val s = session() ?: return
         val playback = Playback(
             item.id, mediaSourceId, storeLocally, Uuid.random().toHexString(), s.serverId, s.userId,
-            (item.runTimeTicks ?: 0) / TICKS_PER_MS,
+            (item.runTimeTicks ?: 0) / TICKS_PER_MS, s.credentials(),
         )
         current = playback
-        enqueue { send { api.reportStart(playback.report(0, paused = false)) } }
+        enqueue { send { api.reportStart(playback.report(0, paused = false), playback.credentials) } }
     }
 
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
         val playback = current ?: return
         enqueue {
-            val synced = send { api.reportProgress(playback.report(positionMs, paused)) }
+            val synced = send { api.reportProgress(playback.report(positionMs, paused), playback.credentials) }
             store(playback, positionMs, durationMs, ended = false, synced = synced)
         }
     }
@@ -69,7 +73,7 @@ class PlaybackReporter(
         val playback = current ?: return
         current = null
         enqueue {
-            val synced = send { api.reportStopped(playback.report(positionMs, paused = false)) }
+            val synced = send { api.reportStopped(playback.report(positionMs, paused = false), playback.credentials) }
             store(playback, positionMs, durationMs, ended = ended, synced = synced)
         }
     }

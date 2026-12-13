@@ -160,19 +160,33 @@ class PlaybackReporterTest {
     }
 
     @Test
-    fun unexpectedFailuresAreSwallowedAndTheLocalCopyStillStored() = runTest {
+    fun aReportThatThrowsIsSwallowedAndTheLocalCopyStillStored() = runTest {
+        var throwing = false
+        server.on("/Sessions/Playing/Progress") {
+            check(!throwing) { "the connection broke" }
+            respond("", HttpStatusCode.NoContent)
+        }
         val r = reporter()
         r.begin(item, "ms1", storeLocally = true)
-        credentialsFail = true // throws an IllegalStateException, not an ApiException, inside the report
+        throwing = true
         r.progress(10_000, 600_000, paused = false)
         r.flush()
         val row = assertNotNull(stored())
         assertEquals(100_000_000, row.positionTicks)
         assertFalse(row.synced)
-        credentialsFail = false
         r.end(20_000, 600_000, ended = false) // later reports still go out
         r.flush()
         assertTrue(stored()!!.synced)
+    }
+
+    @Test
+    fun reportsGoOutAsTheSessionThePlaybackStartedIn() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false)
+        credentialsFail = true // the session was cleared by a sign-out meanwhile
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(300_000_000, reports("/Sessions/Playing/Stopped").single().positionTicks)
     }
 
     @Test
