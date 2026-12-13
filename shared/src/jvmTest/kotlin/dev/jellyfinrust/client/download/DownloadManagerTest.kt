@@ -314,6 +314,19 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun singleEpisodeOfAHiddenSeriesStillDownloads() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.server.json("/Users/u1/Items/s1", "", HttpStatusCode.NotFound)
+
+        h.manager.requestItem("e2")
+        h.await("e2", DownloadState.Done)
+
+        val series = h.manager.containers().first().single { it.itemId == "s1" }
+        assertEquals("Series s1", series.title) // made up from the episode's series name
+    }
+
+    @Test
     fun doneItemIsNotQueuedAgain() = runTest {
         val h = Harness(this)
         h.serveMovie()

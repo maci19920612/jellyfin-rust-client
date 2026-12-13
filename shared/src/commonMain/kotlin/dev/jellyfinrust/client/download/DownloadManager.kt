@@ -174,16 +174,10 @@ class DownloadManager(
         val o = s.owner()
         val seriesId = item.seriesId
         val plan = if (item.type == "Episode" && seriesId != null) {
-            val series = if (containers.get(o.serverId, o.userId, seriesId) == null) api.item(seriesId) else null
             val seasonId = item.seasonId
-            val season = when {
-                seasonId == null || containers.get(o.serverId, o.userId, seasonId) != null -> null
-                else -> try {
-                    api.item(seasonId)
-                } catch (_: ApiException.NotFound) {
-                    null
-                }
-            }
+            // A series or season the server won't show (404) gets a row made up from the episode below.
+            val series = if (containers.get(o.serverId, o.userId, seriesId) == null) itemOrNull(seriesId) else null
+            val season = if (seasonId != null && containers.get(o.serverId, o.userId, seasonId) == null) itemOrNull(seasonId) else null
             // The made-up rows cover a series or season row a delete removed after the check above.
             ContainerPlan(seriesId, listOfNotNull(series, season), listOfNotNull(syntheticSeries(item), seasonId?.let { syntheticSeason(item) }))
         } else {
@@ -211,6 +205,12 @@ class DownloadManager(
     }
 
     private fun requireSession(): Session = session.value ?: throw ApiException.Unauthorized()
+
+    private suspend fun itemOrNull(id: String): BaseItemDto? = try {
+        api.item(id)
+    } catch (_: ApiException.NotFound) {
+        null
+    }
 
     /** Missing (virtual) episodes are listed without a file: there is nothing to download. */
     private fun downloadable(episodes: List<BaseItemDto>) = episodes.filter { !it.mediaSources.isNullOrEmpty() }
