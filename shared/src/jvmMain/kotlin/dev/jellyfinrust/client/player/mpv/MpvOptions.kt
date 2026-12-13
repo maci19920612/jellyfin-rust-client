@@ -4,14 +4,18 @@ import kotlin.math.abs
 
 /**
  * Options set before `mpv_initialize`: render through the software API, decode in hardware where
- * it's safe, ignore user config and mpv's own UI and key bindings, keep the file open at its end,
- * and cap the demuxer cache.
+ * it's safe, ignore user config, run no scripts (built-in ones included: `config=no` doesn't stop
+ * them, and the youtube-dl hook would run a yt-dlp from the user's PATH with the URL and its token),
+ * leave out mpv's own UI and key bindings, keep the file open at its end, and cap the demuxer cache.
+ * Builds without Lua don't know `osc` and `ytdl`; mpv logs that and carries on.
  */
 fun mpvOptions(): List<Pair<String, String>> = listOf(
     "vo" to "libmpv",
     "hwdec" to "auto-copy-safe",
     "config" to "no",
+    "load-scripts" to "no",
     "osc" to "no",
+    "ytdl" to "no",
     "input-default-bindings" to "no",
     "input-vo-keyboard" to "no",
     "terminal" to "no",

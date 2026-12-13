@@ -11,7 +11,9 @@ class MpvOptionsTest {
                 "vo" to "libmpv",
                 "hwdec" to "auto-copy-safe",
                 "config" to "no",
+                "load-scripts" to "no",
                 "osc" to "no",
+                "ytdl" to "no",
                 "input-default-bindings" to "no",
                 "input-vo-keyboard" to "no",
                 "terminal" to "no",
@@ -22,6 +24,15 @@ class MpvOptionsTest {
             ),
             mpvOptions(),
         )
+    }
+
+    @Test
+    fun mpvRunsNoScriptsAndNoYoutubeDl() {
+        // Lua builds (Windows, Linux) would otherwise run a yt-dlp found on PATH with a URL that
+        // failed to open, its ApiKey included, as a command-line argument anyone can read in ps.
+        val options = mpvOptions().toMap()
+        assertEquals("no", options["ytdl"])
+        assertEquals("no", options["load-scripts"])
     }
 
     @Test
