@@ -281,6 +281,27 @@ class PlayerModelTest {
     }
 
     @Test
+    fun closingBeforePlaybackStartsKeepsTheResumePosition() = runTest {
+        val m = model()
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Loading, positionMs = 0)
+        runCurrent()
+        m.close()
+        assertEquals("end 5000/0 ended=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aFailedFileKeepsTheResumePosition() = runTest {
+        val m = model()
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.")
+        runCurrent()
+        m.dispose()
+        assertEquals("end 5000/0 ended=false", reporter.events.last())
+    }
+
+    @Test
     fun disposeWithoutCloseStillEnds() = runTest {
         val m = model()
         runCurrent()

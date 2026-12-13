@@ -28,6 +28,13 @@ class MpvStateReducerTest {
     }
 
     @Test
+    fun openingShowsTheStartPositionUntilMpvReportsOne() {
+        val opened = reducer.onOpen(PlayerState(positionMs = 99_000), startPositionMs = 751_000)
+        assertEquals(751_000, opened.positionMs)
+        assertEquals(751_000, reducer.onProperty(opened, "time-pos", null).positionMs)
+    }
+
+    @Test
     fun timePosInMilliseconds() {
         assertEquals(12_500, reducer.onProperty(playing(), "time-pos", 12.5).positionMs)
     }

@@ -18,12 +18,13 @@ class MpvStateReducer {
     private var buffering = false
     private var atEnd = false
 
-    fun onOpen(state: PlayerState): PlayerState {
+    /** Until mpv reports a position, the position is where playback will start. */
+    fun onOpen(state: PlayerState, startPositionMs: Long = 0): PlayerState {
         phase = Phase.Loading
         atEnd = false
         buffering = false
         return state.copy(
-            status = status(), positionMs = 0, durationMs = 0, error = null,
+            status = status(), positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, error = null,
             audioTracks = emptyList(), subtitleTracks = emptyList(),
         )
     }

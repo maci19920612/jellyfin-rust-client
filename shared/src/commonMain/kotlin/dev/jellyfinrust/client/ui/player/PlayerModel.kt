@@ -115,8 +115,20 @@ class PlayerModel(
     private fun endReport(state: PlayerState, ended: Boolean) {
         if (!reporting) return
         reporting = false
-        reporter.end(state.positionMs, state.durationMs, ended)
+        reporter.end(reportablePosition(state), state.durationMs, ended)
     }
+
+    /**
+     * Until the file has loaded, the player's position isn't where the user is: report the resume
+     * point instead, so closing early or a file that fails never resets the server's position.
+     */
+    private fun reportablePosition(state: PlayerState): Long = when (state.status) {
+        PlayerStatus.Playing, PlayerStatus.Paused, PlayerStatus.Buffering, PlayerStatus.Ended -> state.positionMs
+        else -> playing?.startPositionMs ?: state.positionMs
+    }
+
+    /** The player's own state is newer than [ui]'s copy, which is updated a moment later. */
+    private fun latestPlayerState(): PlayerState = created.value?.state?.value ?: current.value.player
 
     private fun onPlayerState(state: PlayerState) {
         val previous = current.value.player.status
@@ -200,13 +212,13 @@ class PlayerModel(
 
     /** The user leaves the player: report the end, stop the sound at once, and leave fullscreen. */
     fun close() {
-        endReport(current.value.player, ended = false)
+        endReport(latestPlayerState(), ended = false)
         created.value?.stop()
         if (window.isFullscreen.value) window.setFullscreen(false)
     }
 
     override fun dispose() {
-        endReport(current.value.player, ended = false)
+        endReport(latestPlayerState(), ended = false)
         if (window.isFullscreen.value) window.setFullscreen(false)
         super.dispose()
         CoroutineScope(io).launch {

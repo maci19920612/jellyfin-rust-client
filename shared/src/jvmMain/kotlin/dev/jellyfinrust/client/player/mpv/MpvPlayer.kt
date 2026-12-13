@@ -61,7 +61,7 @@ class MpvPlayer(
 
     override fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long) {
         if (released.get()) return
-        update { reducer.onOpen(it) }
+        update { reducer.onOpen(it, startPositionMs) }
         submit {
             pendingSubtitles = subtitles
             for ((name, value) in fileOptions(source, startPositionMs)) setProperty(name, value)
