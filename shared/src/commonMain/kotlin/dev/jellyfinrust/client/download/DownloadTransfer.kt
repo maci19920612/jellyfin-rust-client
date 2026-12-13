@@ -143,8 +143,9 @@ class DownloadTransfer(
         if (append && range != null && range.start != existing) throw StartOver() // not the range asked for
         val length = response.contentLength()
         val serverTotal = if (append) range?.total ?: length?.plus(existing) else length
-        // A part of a file that has changed since (its size with it) is no use: fetch the file whole.
-        if (append && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) throw StartOver()
+        // A part of a file that has changed since (its size with it) is no use: fetch the file whole. A 206 from
+        // the start (no part, so no Range asked) is the whole file, which knows its size better than the metadata.
+        if (append && start > 0 && expectedBytes != null && serverTotal != null && serverTotal != expectedBytes) throw StartOver()
         // From the start, the stream knows its size better than the item's metadata (a replaced file not yet rescanned).
         // A whole body without a length (chunked) is read to its end: a clean end means the server sent it all,
         // and stale metadata must not cut it short. Only a resumed part needs a size to check against: without

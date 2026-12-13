@@ -93,6 +93,26 @@ class DownloadTransferTest {
     }
 
     @Test
+    fun aWholeFileAnsweredAs206IsNotABadResume() = runTest {
+        // No part, so no Range asked; a proxy still answers 206 with all of a file bigger than the metadata says.
+        val client = createHttpClient(
+            MockEngine {
+                respond(
+                    source, HttpStatusCode.PartialContent,
+                    headersOf(
+                        HttpHeaders.ContentRange to listOf("bytes 0-${source.size - 1}/${source.size}"),
+                        HttpHeaders.ContentLength to listOf(source.size.toString()),
+                    ),
+                )
+            },
+        )
+
+        assertEquals(source.size.toLong(), DownloadTransfer(client).run(URL, headers, part, 1_000L) {})
+
+        assertContentEquals(source, readPart())
+    }
+
+    @Test
     fun serverIgnoresRangeRestarts() = runTest {
         prewrite(source.copyOf(100_000))
         server.ignoreRange = true
