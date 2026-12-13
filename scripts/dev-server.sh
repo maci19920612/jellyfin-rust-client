@@ -39,7 +39,11 @@ if [ "${1:-}" = "stop" ]; then
     sleep 0.5
   done
   [ -n "$alive" ] && kill -KILL $alive 2>/dev/null && sleep 1
-  if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+  if [ -f "$SCRATCH/server.pid" ] && ps -p "$(cat "$SCRATCH/server.pid")" -o command= 2>/dev/null | grep -q "start.sh"; then
+  echo "A server started by this script is still running (pid $(cat "$SCRATCH/server.pid")); stop it first." >&2
+  exit 1
+fi
+if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
     echo "Something still answers on port $PORT; server.pid kept." >&2
     exit 1
   fi
@@ -52,14 +56,22 @@ SCRATCH="${1:-${TMPDIR:-/tmp}/jfr-dev}"
 mkdir -p "$SCRATCH/data"
 # Media is generated into a temporary folder and only moved into place once complete, so a
 # failed or interrupted run is redone next time instead of leaving a half-made library.
+if [ -d "$SCRATCH/media" ] && [ ! -f "$SCRATCH/media/.complete" ]; then
+  echo "$SCRATCH/media exists but wasn't made by this script; refusing to replace it." >&2
+  echo "Use another scratch folder, or delete $SCRATCH/media yourself." >&2
+  exit 1
+fi
 if [ ! -f "$SCRATCH/media/.complete" ]; then
   rm -rf "$SCRATCH/media.partial"
   "$HERE/make-test-media.sh" "$SCRATCH/media.partial"
   touch "$SCRATCH/media.partial/.complete"
-  rm -rf "$SCRATCH/media"
   mv "$SCRATCH/media.partial" "$SCRATCH/media"
 fi
 
+if [ -f "$SCRATCH/server.pid" ] && ps -p "$(cat "$SCRATCH/server.pid")" -o command= 2>/dev/null | grep -q "start.sh"; then
+  echo "A server started by this script is still running (pid $(cat "$SCRATCH/server.pid")); stop it first." >&2
+  exit 1
+fi
 if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
   echo "Something already answers on port $PORT; not starting another server." >&2
   exit 1
@@ -71,7 +83,11 @@ nohup ./start.sh --host 127.0.0.1 --port "$PORT" \
 echo $! > "$SCRATCH/server.pid"
 
 for _ in $(seq 1 600); do
-  if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
+  if [ -f "$SCRATCH/server.pid" ] && ps -p "$(cat "$SCRATCH/server.pid")" -o command= 2>/dev/null | grep -q "start.sh"; then
+  echo "A server started by this script is still running (pid $(cat "$SCRATCH/server.pid")); stop it first." >&2
+  exit 1
+fi
+if curl -sf "http://127.0.0.1:$PORT/System/Info/Public" >/dev/null 2>&1; then
     echo "Server up on http://127.0.0.1:$PORT (pid $(cat "$SCRATCH/server.pid"), log $SCRATCH/server.log)"
     exit 0
   fi
