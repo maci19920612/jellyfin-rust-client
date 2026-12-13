@@ -49,20 +49,29 @@ class LibraryRepository(
     }
 
     override suspend fun home(): HomeData = coroutineScope {
-        val resume = async { rowOrEmpty { connectivity.guard { api.resume() } } }
+        val resume = async { attempt { connectivity.guard { api.resume() } } }
         // A broken library list leaves out the rows; offline or signed out still fails the screen.
-        val latest = rowOrEmpty { libraries() }.map { library ->
-            async { LatestRow(library, rowOrEmpty { connectivity.guard { api.latest(library.id) } }) }
-        }
-        HomeData(resume.await(), latest.awaitAll().filter { it.items.isNotEmpty() })
+        val libraries = attempt { libraries() }
+        val latest = libraries.getOrDefault(emptyList()).map { library ->
+            async { library to attempt { connectivity.guard { api.latest(library.id) } } }
+        }.awaitAll()
+        val resumeResult = resume.await()
+        val home = HomeData(
+            resumeResult.getOrDefault(emptyList()),
+            latest.map { (library, items) -> LatestRow(library, items.getOrDefault(emptyList())) }.filter { it.items.isNotEmpty() },
+        )
+        // Nothing to show because calls failed is an error with Retry, not an empty server.
+        val failure = (listOf(resumeResult, libraries) + latest.map { it.second }).firstNotNullOfOrNull { it.exceptionOrNull() }
+        if (failure != null && home.resume.isEmpty() && home.latest.isEmpty()) throw failure
+        home
     }
 
-    /** One broken row is left out (empty); offline or signed out still fails the whole screen. */
-    private suspend fun rowOrEmpty(load: suspend () -> List<BaseItemDto>): List<BaseItemDto> = try {
-        load()
+    /** One broken row is left out; offline or signed out still fails the whole screen. */
+    private suspend fun attempt(load: suspend () -> List<BaseItemDto>): Result<List<BaseItemDto>> = try {
+        Result.success(load())
     } catch (e: ApiException) {
         if (e is ApiException.Network || e is ApiException.Unauthorized) throw e
-        emptyList()
+        Result.failure(e)
     }
 
     override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =

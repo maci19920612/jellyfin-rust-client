@@ -120,6 +120,23 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun everyRowFailingIsAnErrorNotAnEmptyServer() = runTest {
+        val (repo) = repo()
+        server.on("/UserViews") { respond("", HttpStatusCode.InternalServerError) }
+        server.on("/Users/u1/Items/Resume") { respond("", HttpStatusCode.InternalServerError) }
+        assertFailsWith<ApiException.Http> { repo.home() }
+    }
+
+    @Test
+    fun everyLatestRowFailingWithNothingToResumeIsAnError() = runTest {
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"))))
+        server.json("/Users/u1/Items/Resume", items(emptyList()))
+        server.on("/Users/u1/Items/Latest") { respond("", HttpStatusCode.InternalServerError) }
+        assertFailsWith<ApiException.Http> { repo.home() }
+    }
+
+    @Test
     fun pageUsesItemTypePerCollection() = runTest {
         val (repo) = repo()
         server.json("/Users/u1/Items", items(listOf(series("s1"))))
