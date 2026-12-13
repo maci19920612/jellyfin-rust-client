@@ -444,16 +444,29 @@ class DownloadManager(
         }
     }
 
-    /** Call under the lock. On failure the row is marked so the user sees why and can delete again. */
+    /**
+     * Call under the lock. If the download's own folder can't go, the row is marked so the user sees why
+     * and can delete again. Its poster goes as far as it can: one held open (an image viewer on Windows)
+     * must not keep a download whose media is already gone.
+     */
     private suspend fun removeFiles(o: Owner, itemId: String) {
         try {
             deleteTree(dirs.downloadDir(o, itemId))
-            dirs.imageFile(o, itemId).parent?.let(::deleteTree)
         } catch (e: Exception) {
             if (dao.get(o.serverId, o.userId, itemId) != null) {
                 dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, CANT_DELETE)
             }
             throw e
+        }
+        removePoster(o, itemId)
+    }
+
+    /** Best effort: a poster left behind is only logged. */
+    private fun removePoster(o: Owner, itemId: String) {
+        try {
+            dirs.imageFile(o, itemId).parent?.let(::deleteTree)
+        } catch (e: Exception) {
+            println("Couldn't remove the poster of $itemId: $e")
         }
     }
 
@@ -497,13 +510,7 @@ class DownloadManager(
      */
     private suspend fun removeContainers(o: Owner, itemIds: List<String>) {
         for (id in itemIds) containers.delete(o.serverId, o.userId, id)
-        for (id in itemIds) {
-            try {
-                dirs.imageFile(o, id).parent?.let(::deleteTree)
-            } catch (e: Exception) {
-                println("Couldn't remove the poster of $id: $e")
-            }
-        }
+        for (id in itemIds) removePoster(o, id)
     }
 
     // --- Lookup ---------------------------------------------------------------------------------

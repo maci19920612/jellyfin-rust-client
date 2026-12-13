@@ -954,6 +954,26 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aHeldPosterDoesntKeepADownloadWhoseFilesAreGone() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        val poster = java.io.File(dirs.imageFile(owner, "m1").parent.toString())
+
+        poster.setWritable(false) // an image viewer on Windows holds the poster
+        val failure = try {
+            runCatching { h.manager.delete("m1") }.exceptionOrNull()
+        } finally {
+            poster.setWritable(true)
+        }
+
+        assertNull(failure)
+        assertNull(h.row("m1"), "the download is gone, so is its row")
+        assertFalse(exists(dirs.downloadDir(owner, "m1")))
+    }
+
+    @Test
     fun aDeleteThatCantRemoveTheFilesKeepsTheRow() = runTest {
         val h = Harness(this)
         h.serveMovie()
