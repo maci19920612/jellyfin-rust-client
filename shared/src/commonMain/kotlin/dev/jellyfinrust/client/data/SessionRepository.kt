@@ -51,16 +51,17 @@ class SessionRepository(
         } catch (e: IllegalArgumentException) {
             throw SignInError.Other(e.message ?: "Enter a server address")
         }
-        try {
-            api.publicInfo(base)
+        val resolved = try {
+            api.resolveServer(base)
         } catch (e: ApiException) {
             throw when (e) {
                 is ApiException.Network -> SignInError.ServerUnreachable()
                 else -> SignInError.NotAServer()
             }
         }
+        val server = resolved.baseUrl
         val result = try {
-            api.authenticate(base, username, password)
+            api.authenticate(server, username, password)
         } catch (e: ApiException) {
             throw when (e) {
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
@@ -68,23 +69,25 @@ class SessionRepository(
                 else -> SignInError.Other(e.message ?: "Sign-in failed.")
             }
         }
-        val session = Session(base, result.serverId, result.user.id, result.user.name, result.accessToken)
+        val session = Session(server, result.serverId, result.user.id, result.user.name, result.accessToken)
         dao.upsert(session.toEntity())
         current.value = session
         return session
     }
 
+    /** Signs out at once; telling the server happens afterwards and never holds up the UI. */
     suspend fun signOut() {
-        api.logout()
+        val ended = current.value?.credentials()
         clear()
+        api.logout(ended)
     }
 
     /** The server rejected the token: forget the session without calling the server again. */
     suspend fun onUnauthorized() = clear()
 
     private suspend fun clear() {
-        dao.clear()
         current.value = null
+        dao.clear()
     }
 
     private fun SessionEntity.toSession() = Session(serverUrl, serverId, userId, userName, token)

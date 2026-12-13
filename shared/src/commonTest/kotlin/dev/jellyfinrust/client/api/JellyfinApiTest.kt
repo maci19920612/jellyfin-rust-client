@@ -120,6 +120,18 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun nonIoFailureIsNetwork() = runTest {
+        val api = api { throw IllegalStateException("bad url") }
+        assertFailsWith<ApiException.Network> { api.userViews() }
+    }
+
+    @Test
+    fun logoutIgnoresFailures() = runTest {
+        val api = api { throw IllegalStateException("bad url") }
+        api.logout()
+    }
+
+    @Test
     fun badJsonIsInvalidResponse() = runTest {
         val api = api { respond("<html>nope</html>", HttpStatusCode.OK, json) }
         assertFailsWith<ApiException.InvalidResponse> { api.publicInfo("http://s:8096") }

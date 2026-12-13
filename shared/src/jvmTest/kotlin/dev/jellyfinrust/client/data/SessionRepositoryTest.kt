@@ -11,6 +11,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlin.test.Test
@@ -19,6 +22,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionRepositoryTest {
     private val db = inMemoryDb()
     private val server = MockServer()
@@ -81,6 +85,36 @@ class SessionRepositoryTest {
         assertNull(db.sessionDao().get())
         assertNotNull(db.downloadDao().get("i1"))
         assertEquals("/Sessions/Logout", server.requests.last().url.encodedPath)
+    }
+
+    @Test
+    fun signOutClearsBeforeServerAnswers() = runTest {
+        server.publicInfo(); server.auth()
+        repo().signIn("http://h", "admin", "admin")
+        val gate = CompletableDeferred<Unit>()
+        server.on("/Sessions/Logout") { gate.await(); respond("", HttpStatusCode.NoContent) }
+
+        val job = launch { repo.signOut() }
+        runCurrent()
+        assertNull(repo.session.value)
+        gate.complete(Unit)
+        job.join()
+    }
+
+    @Test
+    fun signInFollowsRedirectToHttps() = runTest {
+        server.on("/System/Info/Public") { request ->
+            if (request.url.protocol.name == "http") {
+                respond("", HttpStatusCode.MovedPermanently, headersOf(HttpHeaders.Location, "https://h/System/Info/Public"))
+            } else {
+                respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        server.auth()
+        val session = repo().signIn("h", "admin", "admin")
+
+        assertEquals("https://h", session.serverUrl)
+        assertEquals("https://h/Users/AuthenticateByName", server.requests.last().url.toString())
     }
 
     @Test

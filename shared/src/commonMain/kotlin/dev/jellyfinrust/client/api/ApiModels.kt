@@ -93,6 +93,9 @@ data class PublicSystemInfo(
     @SerialName("Version") val version: String? = null,
 )
 
+/** A server found at [baseUrl], after redirects. */
+data class ResolvedServer(val baseUrl: String, val info: PublicSystemInfo)
+
 @Serializable
 data class PlaybackReport(
     @SerialName("ItemId") val itemId: String,

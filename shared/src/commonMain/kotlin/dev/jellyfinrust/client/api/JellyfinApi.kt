@@ -29,13 +29,22 @@ class JellyfinApi(
     private val clientInfo: ClientInfo,
     private val credentials: () -> Credentials?,
 ) {
-    suspend fun publicInfo(baseUrl: String): PublicSystemInfo =
-        call(serializer()) {
+    suspend fun publicInfo(baseUrl: String): PublicSystemInfo = resolveServer(baseUrl).info
+
+    /**
+     * Finds the server at [baseUrl], following redirects (for example http to https), and returns
+     * the base URL the server actually answered on.
+     */
+    suspend fun resolveServer(baseUrl: String): ResolvedServer {
+        var finalUrl = baseUrl
+        val info = call(PublicSystemInfo.serializer()) {
             http.get("$baseUrl/System/Info/Public") {
                 auth(null)
                 timeout { requestTimeoutMillis = 5_000 }
-            }
+            }.also { finalUrl = it.call.request.url.toString() }
         }
+        return ResolvedServer(finalUrl.substringBefore("?").removeSuffix("/System/Info/Public"), info)
+    }
 
     suspend fun authenticate(baseUrl: String, username: String, password: String): AuthenticationResult =
         call(serializer()) {
@@ -143,11 +152,16 @@ class JellyfinApi(
 
     suspend fun reportStopped(report: PlaybackReport) = report("/Sessions/Playing/Stopped", report)
 
-    /** Ends the session on the server. Best effort: failures are ignored. */
-    suspend fun logout() {
-        val c = credentials() ?: return
+    /** Ends the session on the server. Best effort: failures are ignored, and it gives up after 5 s. */
+    suspend fun logout(session: Credentials? = credentials()) {
+        val c = session ?: return
         try {
-            send { http.post("${c.baseUrl}/Sessions/Logout") { auth(c.token) } }
+            send {
+                http.post("${c.baseUrl}/Sessions/Logout") {
+                    auth(c.token)
+                    timeout { requestTimeoutMillis = 5_000 }
+                }
+            }
         } catch (_: ApiException) {
         }
     }
@@ -192,6 +206,9 @@ class JellyfinApi(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
+            throw ApiException.Network(e)
+        } catch (e: Exception) {
+            // Malformed URLs and engine errors: the server can't be reached at that address.
             throw ApiException.Network(e)
         }
         when {
