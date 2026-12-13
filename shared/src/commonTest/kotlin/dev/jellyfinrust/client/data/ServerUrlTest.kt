@@ -35,6 +35,10 @@ class ServerUrlTest {
         assertEquals("https://media.example.com:8920/Jellyfin", normalizeServerUrl("HTTPS://Media.Example.COM:8920/Jellyfin"))
 
     @Test
+    fun credentialsInTheAddressAreDropped() =
+        assertEquals("https://jf.example.com", normalizeServerUrl("https://me:secret@jf.example.com"))
+
+    @Test
     fun blankThrows() {
         val e = assertFailsWith<IllegalArgumentException> { normalizeServerUrl("   ") }
         assertEquals("Enter a server address", e.message)

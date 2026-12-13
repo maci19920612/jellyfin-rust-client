@@ -13,12 +13,12 @@ fun normalizeServerUrl(input: String): String {
     // Scheme and host are case-insensitive; lowercase them so later checks can compare plainly.
     val authority = url.substring(schemeEnd, pathStart)
     val hostStart = authority.lastIndexOf('@') + 1
-    url = url.substring(0, schemeEnd).lowercase() + authority.substring(0, hostStart) +
-        authority.substring(hostStart).lowercase() + url.substring(pathStart)
+    // Credentials typed into the address would be stored and copied into every image and stream URL: drop them.
+    val origin = url.substring(0, schemeEnd).lowercase() + authority.substring(hostStart).lowercase()
     var path = url.substring(pathStart)
     val web = Regex("(?i)/web(/.*)?$").find(path)
     if (web != null) path = path.substring(0, web.range.first)
-    return url.substring(0, pathStart) + path.trimEnd('/')
+    return origin + path.trimEnd('/')
 }
 
 /**
