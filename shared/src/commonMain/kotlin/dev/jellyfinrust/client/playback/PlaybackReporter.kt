@@ -1,0 +1,142 @@
+package dev.jellyfinrust.client.playback
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.PlaybackReport
+import dev.jellyfinrust.client.data.ConnectionState
+import dev.jellyfinrust.client.data.Connectivity
+import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.db.PlaybackPositionDao
+import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+/** What the player screen tells about a playback. */
+interface PlaybackReporting {
+    fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean)
+    fun progress(positionMs: Long, durationMs: Long, paused: Boolean)
+    fun end(positionMs: Long, durationMs: Long, ended: Boolean)
+}
+
+/**
+ * Reports playback to the server (start, progress, stop) while online, and, for downloaded items,
+ * stores the position locally so it survives being offline. Reports run in order in [scope], which
+ * outlives the player screen, so the stop report isn't cut off when the screen closes. Server
+ * failures are swallowed: a missed report must never stop playback.
+ */
+class PlaybackReporter(
+    private val api: JellyfinApi,
+    private val positions: PlaybackPositionDao,
+    private val connectivity: Connectivity,
+    private val session: () -> Session?,
+    private val clock: () -> Long,
+    private val scope: CoroutineScope,
+) : PlaybackReporting {
+    private class Playback(
+        val itemId: String,
+        val mediaSourceId: String?,
+        val storeLocally: Boolean,
+        val playSessionId: String,
+        val serverId: String,
+        val userId: String,
+        val runtimeMs: Long,
+    )
+
+    private var current: Playback? = null
+    private var tail: Job? = null
+
+    @OptIn(ExperimentalUuidApi::class)
+    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean) {
+        val s = session() ?: return
+        val playback = Playback(
+            item.id, mediaSourceId, storeLocally, Uuid.random().toHexString(), s.serverId, s.userId,
+            (item.runTimeTicks ?: 0) / TICKS_PER_MS,
+        )
+        current = playback
+        enqueue { send { api.reportStart(playback.report(0, paused = false)) } }
+    }
+
+    override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
+        val playback = current ?: return
+        enqueue {
+            val synced = send { api.reportProgress(playback.report(positionMs, paused)) }
+            store(playback, positionMs, durationMs, ended = false, synced = synced)
+        }
+    }
+
+    override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
+        val playback = current ?: return
+        current = null
+        enqueue {
+            val synced = send { api.reportStopped(playback.report(positionMs, paused = false)) }
+            store(playback, positionMs, durationMs, ended = ended, synced = synced)
+        }
+    }
+
+    /** Waits until every report so far has been handled. */
+    suspend fun flush() {
+        tail?.join()
+    }
+
+    /** Keeps reports in the order they were made: each waits for the one before. */
+    private fun enqueue(work: suspend () -> Unit) {
+        val previous = tail
+        tail = scope.launch {
+            previous?.join()
+            work()
+        }
+    }
+
+    /** True when the server took the report. */
+    private suspend fun send(call: suspend () -> Unit): Boolean {
+        if (connectivity.state.value != ConnectionState.Online) return false
+        return try {
+            connectivity.guard { call() }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ApiException) {
+            false
+        }
+    }
+
+    private suspend fun store(playback: Playback, positionMs: Long, durationMs: Long, ended: Boolean, synced: Boolean) {
+        if (!playback.storeLocally) return
+        val duration = durationMs.takeIf { it > 0 } ?: playback.runtimeMs
+        val played = ended || (duration > 0 && positionMs * 10 >= duration * 9)
+        try {
+            positions.upsert(
+                PlaybackPositionEntity(
+                    serverId = playback.serverId,
+                    userId = playback.userId,
+                    itemId = playback.itemId,
+                    positionTicks = positionMs * TICKS_PER_MS,
+                    played = played,
+                    updatedAt = clock(),
+                    synced = synced,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            println("Couldn't store the playback position: ${e.message}")
+        }
+    }
+
+    private fun Playback.report(positionMs: Long, paused: Boolean) = PlaybackReport(
+        itemId = itemId,
+        mediaSourceId = mediaSourceId,
+        positionTicks = positionMs * TICKS_PER_MS,
+        isPaused = paused,
+        playSessionId = playSessionId,
+    )
+
+    private companion object {
+        const val TICKS_PER_MS = 10_000L
+    }
+}

@@ -23,7 +23,7 @@ fun interface PlaybackResolver {
 
 /**
  * Picks what to play for an item: the server's original file, with the token in a header (never in
- * the URL), its external subtitles, and where to start.
+ * the URL), its external subtitles, and where to start (the server's position for a streamed item).
  */
 class PlaybackSourceResolver(
     private val items: ItemSource,
@@ -50,12 +50,8 @@ class PlaybackSourceResolver(
                 mapOf("Authorization" to authorizationHeader(clientInfo, s.token)),
             ),
             subtitles = subtitles,
-            startPositionMs = item.userData?.let { if (it.played) 0 else it.playbackPositionTicks / TICKS_PER_MS } ?: 0,
+            startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
         )
-    }
-
-    private companion object {
-        const val TICKS_PER_MS = 10_000L
     }
 }

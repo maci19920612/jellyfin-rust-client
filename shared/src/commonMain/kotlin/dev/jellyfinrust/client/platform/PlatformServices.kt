@@ -16,6 +16,9 @@ interface PlatformServices {
 
     fun databaseBuilder(): RoomDatabase.Builder<AppDatabase>
 
+    /** Makes the window fullscreen for the player; a no-op where there's no such window. */
+    val windowController: WindowController get() = NoWindowController
+
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?
 

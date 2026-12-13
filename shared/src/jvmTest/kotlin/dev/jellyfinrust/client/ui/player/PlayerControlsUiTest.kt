@@ -1,0 +1,97 @@
+package dev.jellyfinrust.client.ui.player
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.Track
+import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class PlayerControlsUiTest {
+    private val ui = PlayerUi(
+        title = "Test Movie",
+        player = PlayerState(
+            status = PlayerStatus.Playing, positionMs = 30_000, durationMs = 60_000, volume = 80,
+            audioTracks = listOf(
+                Track(1, null, "eng", "aac", selected = true, external = false),
+                Track(2, "Commentary", "eng", "aac", selected = false, external = false),
+            ),
+            subtitleTracks = listOf(
+                Track(1, "English (embedded)", "eng", "subrip", selected = false, external = false),
+                Track(2, "ENG (srt)", "eng", "subrip", selected = true, external = true),
+            ),
+        ),
+    )
+    private val actions = mutableListOf<PlayerAction>()
+    private val audio = mutableListOf<Int>()
+    private val subtitles = mutableListOf<Int?>()
+    private val volumes = mutableListOf<Int>()
+
+    private fun androidx.compose.ui.test.ComposeUiTest.show(state: PlayerUi = ui) = setContent {
+        JellyfinTheme {
+            PlayerControls(
+                state,
+                onAction = { actions += it },
+                onSeekTo = {},
+                onSelectAudio = { audio += it },
+                onSelectSubtitle = { subtitles += it },
+                onVolume = { volumes += it },
+            )
+        }
+    }
+
+    @Test
+    fun subtitleMenuListsTracksAndOff() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithText("Off").assertIsDisplayed()
+        onNodeWithText("English (embedded)").assertIsDisplayed()
+        onNodeWithTag("player.subtitle.2").assertIsDisplayed()
+        onNodeWithText("English (embedded)").performClick()
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.off").performClick()
+        assertEquals(listOf(1, null), subtitles)
+    }
+
+    @Test
+    fun selectingAudioCallsBack() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.audioMenu").performClick()
+        onNodeWithText("eng").assertIsDisplayed()
+        onNodeWithText("Commentary").performClick()
+        assertEquals(listOf(2), audio)
+    }
+
+    @Test
+    fun volumeSliderCallsBack() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.volume").performSemanticsAction(SemanticsActions.SetProgress) { assertEquals(true, it(40f)) }
+        assertEquals(40, volumes.last())
+    }
+
+    @Test
+    fun muteAndFullscreenButtons() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.mute").performClick()
+        onNodeWithTag("player.fullscreen").performClick()
+        onNodeWithTag("player.playPause").performClick()
+        assertEquals(listOf(PlayerAction.ToggleMute, PlayerAction.ToggleFullscreen, PlayerAction.TogglePause), actions)
+    }
+
+    @Test
+    fun noTracksNoMenus() = runComposeUiTest {
+        show(ui.copy(player = ui.player.copy(audioTracks = emptyList(), subtitleTracks = emptyList())))
+        onNodeWithTag("player.audioMenu").assertDoesNotExist()
+        onNodeWithTag("player.subtitleMenu").assertDoesNotExist()
+        onNodeWithTag("player.time").assertExists()
+    }
+}

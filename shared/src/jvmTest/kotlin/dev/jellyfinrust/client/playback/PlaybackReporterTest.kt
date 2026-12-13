@@ -1,0 +1,173 @@
+package dev.jellyfinrust.client.playback
+
+import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.ClientInfo
+import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.PlaybackReport
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.Connectivity
+import dev.jellyfinrust.client.data.credentials
+import dev.jellyfinrust.client.testing.MockServer
+import dev.jellyfinrust.client.testing.inMemoryDb
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.testSession
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlaybackReporterTest {
+    private val server = MockServer().apply {
+        for (path in listOf("/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped")) {
+            on(path) { respond("", HttpStatusCode.NoContent) }
+        }
+    }
+    private val db = inMemoryDb()
+    private val positions = db.playbackPositionDao()
+    private var now = 1_000L
+    private val item = movie("m1", runtime = 6_000_000_000) // 10 minutes
+
+    private fun TestScope.reporter(online: Boolean = true): PlaybackReporter {
+        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) { testSession.credentials() }
+        val connectivity = Connectivity(backgroundScope, probe = { online })
+        connectivity.start()
+        runCurrent()
+        return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, backgroundScope)
+    }
+
+    private fun reports(path: String): List<PlaybackReport> = server.requests
+        .filter { it.url.encodedPath == path }
+        .map { ApiJson.decodeFromString(PlaybackReport.serializer(), (it.body as TextContent).text) }
+
+    private suspend fun stored() = positions.get(testSession.serverId, testSession.userId, "m1")
+
+    @Test
+    fun reportsStartProgressStop() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false)
+        r.progress(10_000, 600_000, paused = false)
+        r.progress(20_000, 600_000, paused = true)
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(
+            listOf("/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"),
+            server.requests.map { it.url.encodedPath },
+        )
+        val start = reports("/Sessions/Playing").single()
+        val progress = reports("/Sessions/Playing/Progress")
+        val stop = reports("/Sessions/Playing/Stopped").single()
+        assertEquals("m1", stop.itemId)
+        assertEquals("ms1", stop.mediaSourceId)
+        assertEquals(300_000_000, stop.positionTicks)
+        assertEquals(listOf(100_000_000L, 200_000_000L), progress.map { it.positionTicks })
+        assertEquals(listOf(false, true), progress.map { it.isPaused })
+        val sessionIds = (listOf(start, stop) + progress).map { it.playSessionId }.toSet()
+        assertEquals(1, sessionIds.size)
+        assertTrue(!sessionIds.single().isNullOrEmpty())
+    }
+
+    @Test
+    fun eachPlaybackHasItsOwnSessionId() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false)
+        r.end(1_000, 600_000, ended = false)
+        r.begin(item, "ms1", storeLocally = false)
+        r.flush()
+        val (first, second) = reports("/Sessions/Playing")
+        assertNotEquals(first.playSessionId, second.playSessionId)
+    }
+
+    @Test
+    fun offlineSkipsServerButStoresLocally() = runTest {
+        val r = reporter(online = false)
+        r.begin(item, "ms1", storeLocally = true)
+        now = 5_000
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        assertEquals(emptyList(), server.requests.map { it.url.encodedPath })
+        val row = assertNotNull(stored())
+        assertEquals(100_000_000, row.positionTicks)
+        assertFalse(row.synced)
+        assertFalse(row.played)
+        assertEquals(5_000, row.updatedAt)
+        now = 9_000
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(300_000_000, stored()!!.positionTicks)
+        assertEquals(9_000, stored()!!.updatedAt)
+    }
+
+    @Test
+    fun serverSuccessMarksSynced() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true)
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        assertTrue(stored()!!.synced)
+    }
+
+    @Test
+    fun serverFailureLeavesUnsynced() = runTest {
+        server.on("/Sessions/Playing/Progress") { respond("", HttpStatusCode.InternalServerError) }
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true)
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        assertFalse(stored()!!.synced)
+        assertEquals(100_000_000, stored()!!.positionTicks)
+        r.end(20_000, 600_000, ended = false) // the stop report works
+        r.flush()
+        assertTrue(stored()!!.synced)
+    }
+
+    @Test
+    fun ninetyPercentIsPlayed() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true)
+        r.progress(539_999, 600_000, paused = false)
+        r.flush()
+        assertFalse(stored()!!.played)
+        r.end(540_000, 600_000, ended = false)
+        r.flush()
+        assertTrue(stored()!!.played)
+    }
+
+    @Test
+    fun endedIsPlayed() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true)
+        r.end(10_000, 0, ended = true)
+        r.flush()
+        assertTrue(stored()!!.played)
+    }
+
+    @Test
+    fun streamedItemsAreNotStoredLocally() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false)
+        r.progress(10_000, 600_000, paused = false)
+        r.end(30_000, 600_000, ended = true)
+        r.flush()
+        assertNull(stored())
+    }
+
+    @Test
+    fun callsWithoutBeginAreIgnored() = runTest {
+        val r = reporter()
+        r.progress(10_000, 600_000, paused = false)
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(emptyList(), server.requests)
+    }
+}

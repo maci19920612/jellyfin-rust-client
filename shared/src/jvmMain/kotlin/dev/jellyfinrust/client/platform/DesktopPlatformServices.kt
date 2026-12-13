@@ -42,6 +42,9 @@ class DesktopPlatformServices(
         if (System.getProperty("jna.tmpdir") == null) System.setProperty("jna.tmpdir", Path(dirs.root, "cache", "jna").toString())
     }
 
+    /** Main.kt binds the window to it with [BindFullscreen]. */
+    override val windowController: WindowController = FullscreenState()
+
     /** The bundled libmpv; throws [MpvUnavailableException] with a message for the user when it can't load. */
     override fun createVideoPlayer(): VideoPlayer = MpvPlayer(MpvLibraryLoader.load())
 

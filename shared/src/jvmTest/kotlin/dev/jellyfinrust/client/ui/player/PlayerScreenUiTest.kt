@@ -6,7 +6,10 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
@@ -23,7 +26,7 @@ class PlayerScreenUiTest {
 
     @Test
     fun showsTime() = runComposeUiTest {
-        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onTogglePause = {}, onSeek = {}, onClose = {}) } }
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = {}, onSeek = {}) } }
         onNodeWithTag("player.time").assertTextEquals("12:31 / 1:52:00")
         onNodeWithText("Test Movie").assertExists()
     }
@@ -31,7 +34,7 @@ class PlayerScreenUiTest {
     @Test
     fun playPauseCallsBack() = runComposeUiTest {
         var toggles = 0
-        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onTogglePause = { toggles++ }, onSeek = {}, onClose = {}) } }
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {}) } }
         onNodeWithTag("player.playPause").performClick()
         assertEquals(1, toggles)
     }
@@ -39,7 +42,7 @@ class PlayerScreenUiTest {
     @Test
     fun seekSliderSeeks() = runComposeUiTest {
         var seekedTo = -1L
-        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onTogglePause = {}, onSeek = { seekedTo = it }, onClose = {}) } }
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = {}, onSeek = { seekedTo = it }) } }
         onNodeWithTag("player.seek").performSemanticsAction(SemanticsActions.SetProgress) { assertEquals(true, it(3_360_000f)) }
         assertEquals(3_360_000L, seekedTo)
     }
@@ -47,7 +50,7 @@ class PlayerScreenUiTest {
     @Test
     fun closeCallsBack() = runComposeUiTest {
         var closed = 0
-        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onTogglePause = {}, onSeek = {}, onClose = { closed++ }) } }
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { if (it == PlayerAction.Close) closed++ }, onSeek = {}) } }
         onNodeWithTag("player.close").performClick()
         assertEquals(1, closed)
     }
@@ -56,7 +59,7 @@ class PlayerScreenUiTest {
     fun hiddenControlsLeaveOnlyThePicture() = runComposeUiTest {
         setContent {
             JellyfinTheme {
-                PlayerContent(playing.copy(controlsVisible = false), surface = {}, onTogglePause = {}, onSeek = {}, onClose = {})
+                PlayerContent(playing.copy(controlsVisible = false), surface = {}, onAction = {}, onSeek = {})
             }
         }
         onNodeWithTag("player.playPause").assertDoesNotExist()
@@ -67,7 +70,7 @@ class PlayerScreenUiTest {
     fun errorIsShownWithAWayBack() = runComposeUiTest {
         var closed = 0
         val failed = PlayerUi(title = "Test Movie", error = "Playback isn't supported on this device yet.")
-        setContent { JellyfinTheme { PlayerContent(failed, surface = {}, onTogglePause = {}, onSeek = {}, onClose = { closed++ }) } }
+        setContent { JellyfinTheme { PlayerContent(failed, surface = {}, onAction = { if (it == PlayerAction.Close) closed++ }, onSeek = {}) } }
         onNodeWithText("Playback isn't supported on this device yet.").assertExists()
         onNodeWithTag("player.playPause").assertDoesNotExist()
         onNodeWithTag("player.close").performClick()
@@ -75,9 +78,36 @@ class PlayerScreenUiTest {
     }
 
     @Test
+    fun keysTriggerActions() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { actions += it }, onSeek = {}) } }
+        waitForIdle()
+        onNodeWithTag("screen.player").performKeyInput {
+            pressKey(Key.Spacebar)
+            pressKey(Key.DirectionLeft)
+            pressKey(Key.DirectionUp)
+            pressKey(Key.F)
+            pressKey(Key.Escape)
+        }
+        assertEquals(
+            listOf(PlayerAction.TogglePause, PlayerAction.SeekBy(-10_000), PlayerAction.VolumeBy(5), PlayerAction.ToggleFullscreen, PlayerAction.Close),
+            actions,
+        )
+    }
+
+    @Test
+    fun escapeInFullscreenLeavesFullscreen() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        setContent { JellyfinTheme { PlayerContent(playing.copy(fullscreen = true), surface = {}, onAction = { actions += it }, onSeek = {}) } }
+        waitForIdle()
+        onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Escape) }
+        assertEquals(listOf<PlayerAction>(PlayerAction.ExitFullscreen), actions)
+    }
+
+    @Test
     fun loadingShowsASpinner() = runComposeUiTest {
         val loading = PlayerUi(title = "Test Movie", player = PlayerState(status = PlayerStatus.Loading))
-        setContent { JellyfinTheme { PlayerContent(loading, surface = {}, onTogglePause = {}, onSeek = {}, onClose = {}) } }
+        setContent { JellyfinTheme { PlayerContent(loading, surface = {}, onAction = {}, onSeek = {}) } }
         onNodeWithTag("player.loading").assertExists()
     }
 }

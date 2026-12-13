@@ -1,6 +1,9 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.platform.WindowController
+import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
@@ -11,6 +14,7 @@ import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -30,12 +34,15 @@ class PlayerModelTest {
         movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v", emptyMap()), emptyList(), 5_000, "ms1",
     )
 
+    private val reporter = FakeReporter()
+    private val window = FakeWindowController()
+
     private fun TestScope.model(
         resolver: PlaybackResolver = PlaybackResolver { resolved },
         createPlayer: () -> VideoPlayer? = { fake },
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        return PlayerModel("m1", resolver, createPlayer, dispatcher, dispatcher)
+        return PlayerModel("m1", resolver, createPlayer, reporter, window, dispatcher, dispatcher)
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -202,5 +209,151 @@ class PlayerModelTest {
         runCurrent()
         assertTrue(fake.released)
         assertNull(fake.opened)
+    }
+
+    @Test
+    fun beginsReportingWhenOpened() = runTest {
+        val m = model()
+        runCurrent()
+        assertEquals(listOf("begin m1 ms1 local=false"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun progressEvery10s() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        advanceTimeBy(10_001)
+        play(PlayerStatus.Playing, positionMs = 11_000)
+        advanceTimeBy(10_000)
+        assertEquals(listOf("begin m1 ms1 local=false", "progress 1000/60000 paused=false", "progress 11000/60000 paused=false"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun noTimedProgressWhilePaused() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Paused, positionMs = 4_000)
+        advanceTimeBy(30_000)
+        // One report for the pause itself, then nothing.
+        assertEquals(listOf("begin m1 ms1 local=false", "progress 4000/60000 paused=true"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun endReportedOnClose() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 30_000)
+        runCurrent()
+        m.close()
+        m.dispose()
+        runCurrent()
+        assertEquals(listOf("begin m1 ms1 local=false", "end 30000/60000 ended=false"), reporter.events)
+        assertTrue("stop" in fake.calls)
+    }
+
+    @Test
+    fun endReportedWhenPlaybackEnds() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_000)
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        m.close()
+        assertEquals(listOf("begin m1 ms1 local=false", "end 60000/60000 ended=true"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun replayAfterTheEndReportsAgain() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 0)
+        runCurrent()
+        assertEquals(listOf("begin m1 ms1 local=false", "end 60000/60000 ended=true", "begin m1 ms1 local=false"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun disposeWithoutCloseStillEnds() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        runCurrent()
+        m.dispose()
+        assertEquals("end 5000/60000 ended=false", reporter.events.last())
+    }
+
+    @Test
+    fun fullscreenActions() = runTest {
+        val m = model()
+        runCurrent()
+        m.onAction(PlayerAction.ToggleFullscreen)
+        runCurrent()
+        assertTrue(m.ui.value.fullscreen)
+        m.onAction(PlayerAction.ToggleFullscreen)
+        runCurrent()
+        assertFalse(m.ui.value.fullscreen)
+        m.onAction(PlayerAction.ToggleFullscreen)
+        m.onAction(PlayerAction.ExitFullscreen)
+        runCurrent()
+        assertFalse(window.isFullscreen.value)
+        m.dispose()
+    }
+
+    @Test
+    fun leavingThePlayerLeavesFullscreen() = runTest {
+        val m = model()
+        runCurrent()
+        m.onAction(PlayerAction.ToggleFullscreen)
+        m.close()
+        assertFalse(window.isFullscreen.value)
+        m.dispose()
+    }
+
+    @Test
+    fun actionsReachThePlayer() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.onAction(PlayerAction.TogglePause)
+        m.onAction(PlayerAction.SeekBy(10_000))
+        m.onAction(PlayerAction.VolumeBy(-5))
+        m.onAction(PlayerAction.ToggleMute)
+        m.selectAudio(2)
+        m.selectSubtitle(null)
+        m.setVolume(150)
+        assertEquals(
+            listOf("open", "pause=true", "seekBy=10000", "volume=95", "muted=true", "audio=2", "subtitle=null", "volume=100"),
+            fake.calls,
+        )
+        m.dispose()
+    }
+}
+
+private class FakeReporter : PlaybackReporting {
+    val events = mutableListOf<String>()
+    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean) {
+        events += "begin ${item.id} $mediaSourceId local=$storeLocally"
+    }
+    override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
+        events += "progress $positionMs/$durationMs paused=$paused"
+    }
+    override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
+        events += "end $positionMs/$durationMs ended=$ended"
+    }
+}
+
+private class FakeWindowController : WindowController {
+    override val isFullscreen = MutableStateFlow(false)
+    override fun setFullscreen(fullscreen: Boolean) {
+        isFullscreen.value = fullscreen
     }
 }

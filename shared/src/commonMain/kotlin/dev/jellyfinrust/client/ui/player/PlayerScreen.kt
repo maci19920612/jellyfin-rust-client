@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,33 +11,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
-import dev.jellyfinrust.client.ui.details.formatPosition
-import dev.jellyfinrust.client.ui.theme.AppIcons
 
 @Composable
 fun PlayerScreen(
@@ -49,57 +52,79 @@ fun PlayerScreen(
     PlayerContent(
         ui = ui,
         surface = { modifier -> player?.let { surface(it, modifier) } },
-        onTogglePause = model::togglePause,
-        onSeek = model::seekTo,
-        onClose = {
-            model.close()
-            onClose()
+        onAction = { action ->
+            if (action == PlayerAction.Close) {
+                model.close()
+                onClose()
+            } else {
+                model.onAction(action)
+            }
         },
+        onSeek = model::seekTo,
+        onSelectAudio = model::selectAudio,
+        onSelectSubtitle = model::selectSubtitle,
+        onVolume = model::setVolume,
         onActivity = model::onUserActivity,
     )
 }
 
-/** The picture with an overlay: a title bar, and play/pause, the seek bar and the time at the bottom. */
+/**
+ * The picture with an overlay: a title bar on top and [PlayerControls] at the bottom. Keys work
+ * wherever focus is inside the player (see [playerKeyAction]).
+ */
 @Composable
 fun PlayerContent(
     ui: PlayerUi,
     surface: @Composable (Modifier) -> Unit,
-    onTogglePause: () -> Unit,
+    onAction: (PlayerAction) -> Unit,
     onSeek: (Long) -> Unit,
-    onClose: () -> Unit,
+    onSelectAudio: (Int) -> Unit = {},
+    onSelectSubtitle: (Int?) -> Unit = {},
+    onVolume: (Int) -> Unit = {},
     onActivity: () -> Unit = {},
 ) {
+    val focus = remember { FocusRequester() }
+    val fullscreen by rememberUpdatedState(ui.fullscreen)
+    val currentOnAction by rememberUpdatedState(onAction)
+    val currentOnActivity by rememberUpdatedState(onActivity)
+    LaunchedEffect(Unit) { focus.requestFocus() }
     Box(
-        Modifier.fillMaxSize().background(Color.Black).testTag("screen.player").pointerInput(onActivity) {
-            awaitPointerEventScope {
-                while (true) {
-                    awaitPointerEvent()
-                    onActivity()
-                }
+        Modifier.fillMaxSize().background(Color.Black).testTag("screen.player")
+            .focusRequester(focus)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val action = playerKeyAction(event.key, fullscreen) ?: return@onPreviewKeyEvent false
+                currentOnAction(action)
+                true
             }
-        },
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        currentOnActivity()
+                        // Clicking anywhere keeps the keys working after a menu took focus.
+                        if (event.type == PointerEventType.Press) focus.requestFocus()
+                    }
+                }
+            },
     ) {
         surface(Modifier.fillMaxSize())
         val status = ui.player.status
         if (ui.error != null) {
-            PlayerError(ui.error, onClose)
-            TitleBar(ui.title, onClose, Modifier.align(Alignment.TopStart))
+            PlayerError(ui.error) { onAction(PlayerAction.Close) }
+            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
             return@Box
         }
         if (status == PlayerStatus.Idle || status == PlayerStatus.Loading || status == PlayerStatus.Buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("player.loading"), color = Color.White)
         }
         if (ui.controlsVisible) {
-            TitleBar(ui.title, onClose, Modifier.align(Alignment.TopStart))
-            Row(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(BOTTOM_SCRIM).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PlayPauseButton(status, onTogglePause)
-                SeekBar(ui, onSeek, Modifier.weight(1f))
-                TimeLabel(ui)
-            }
+            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
+            PlayerControls(
+                ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
+                Modifier.align(Alignment.BottomStart).background(BOTTOM_SCRIM),
+            )
         }
     }
 }
@@ -118,47 +143,6 @@ private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Mo
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp),
         )
     }
-}
-
-@Composable
-internal fun PlayPauseButton(status: PlayerStatus, onTogglePause: () -> Unit) {
-    val playing = status == PlayerStatus.Playing || status == PlayerStatus.Buffering
-    IconButton(onClick = onTogglePause, modifier = Modifier.testTag("player.playPause")) {
-        Icon(
-            if (playing) AppIcons.Pause else Icons.Filled.PlayArrow,
-            contentDescription = if (playing) "Pause" else "Play",
-            tint = Color.White,
-        )
-    }
-}
-
-/** Shows where a drag would seek to while dragging, and seeks once on release. */
-@Composable
-internal fun SeekBar(ui: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
-    var dragged by remember { mutableStateOf<Float?>(null) }
-    val duration = ui.player.durationMs.coerceAtLeast(1).toFloat()
-    val state = remember(duration) { SliderState(0f, 0, 0f..duration) }
-    state.value = dragged ?: ui.player.positionMs.toFloat().coerceIn(0f, duration)
-    Slider(
-        state = state,
-        onValueChange = { dragged = it },
-        onValueChangeFinished = {
-            dragged?.let { onSeek(it.toLong()) }
-            dragged = null
-        },
-        enabled = ui.player.durationMs > 0,
-        modifier = modifier.testTag("player.seek"),
-    )
-}
-
-@Composable
-internal fun TimeLabel(ui: PlayerUi) {
-    Text(
-        "${formatPosition(ui.player.positionMs)} / ${formatPosition(ui.player.durationMs)}",
-        color = Color.White,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.testTag("player.time"),
-    )
 }
 
 @Composable

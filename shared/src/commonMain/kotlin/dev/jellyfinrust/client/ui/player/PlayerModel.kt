@@ -1,7 +1,12 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.platform.NoWindowController
+import dev.jellyfinrust.client.platform.WindowController
+import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
@@ -27,16 +32,20 @@ data class PlayerUi(
     val player: PlayerState = PlayerState(),
     val controlsVisible: Boolean = true,
     val error: String? = null,
+    val fullscreen: Boolean = false,
 )
 
 /**
  * The player screen's state: creates the platform player off the UI thread, resolves what to
- * play, and hides the controls 3 s after the last mouse movement while playing.
+ * play, hides the controls 3 s after the last mouse movement while playing, and reports playback
+ * (start, progress every 10 s while playing, and the end when playback ends or the player closes).
  */
 class PlayerModel(
     private val itemId: String,
     private val resolver: PlaybackResolver,
     createPlayer: () -> VideoPlayer?,
+    private val reporter: PlaybackReporting,
+    private val window: WindowController = NoWindowController,
     context: CoroutineContext = Dispatchers.Main,
     private val io: CoroutineContext = Dispatchers.IO,
 ) : ScreenModel(context) {
@@ -52,8 +61,13 @@ class PlayerModel(
     private val creation: Deferred<VideoPlayer?> = CoroutineScope(io).async { createPlayer() }
     private var hideJob: Job? = null
 
+    /** What is playing, once resolved; reporting begins again if the user replays it after the end. */
+    private var playing: ResolvedPlayback? = null
+    private var reporting = false
+
     init {
         scope.launch { start() }
+        scope.launch { window.isFullscreen.collect { fs -> current.update { it.copy(fullscreen = fs) } } }
     }
 
     private suspend fun start() {
@@ -81,6 +95,27 @@ class PlayerModel(
         }
         current.update { it.copy(title = titleOf(resolved.item)) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
+        playing = resolved
+        beginReport()
+        scope.launch {
+            while (true) {
+                delay(PROGRESS_INTERVAL_MS)
+                val state = current.value.player
+                if (reporting && state.status == PlayerStatus.Playing) reporter.progress(state.positionMs, state.durationMs, paused = false)
+            }
+        }
+    }
+
+    private fun beginReport() {
+        val resolved = playing ?: return
+        reporter.begin(resolved.item, resolved.mediaSourceId, storeLocally = resolved.source is PlaybackSource.Local)
+        reporting = true
+    }
+
+    private fun endReport(state: PlayerState, ended: Boolean) {
+        if (!reporting) return
+        reporting = false
+        reporter.end(state.positionMs, state.durationMs, ended)
     }
 
     private fun onPlayerState(state: PlayerState) {
@@ -89,11 +124,33 @@ class PlayerModel(
             it.copy(player = state, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
         }
         if (state.status == previous) return
+        when (state.status) {
+            PlayerStatus.Ended -> endReport(state, ended = true)
+            PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
+            PlayerStatus.Playing -> if (!reporting) beginReport()
+            else -> Unit
+        }
         if (state.status == PlayerStatus.Playing) {
             scheduleHide()
         } else {
             hideJob?.cancel()
             current.update { it.copy(controlsVisible = true) }
+        }
+    }
+
+    /** A key or button; [PlayerAction.Close] is the screen's to handle (it leaves the player). */
+    fun onAction(action: PlayerAction) {
+        when (action) {
+            PlayerAction.TogglePause -> togglePause()
+            is PlayerAction.SeekBy -> seekBy(action.ms)
+            is PlayerAction.VolumeBy -> volumeBy(action.delta)
+            PlayerAction.ToggleMute -> {
+                created.value?.setMuted(!current.value.player.muted)
+                onUserActivity()
+            }
+            PlayerAction.ToggleFullscreen -> window.setFullscreen(!window.isFullscreen.value)
+            PlayerAction.ExitFullscreen -> window.setFullscreen(false)
+            PlayerAction.Close -> close()
         }
     }
 
@@ -126,17 +183,31 @@ class PlayerModel(
         onUserActivity()
     }
 
-    fun volumeBy(delta: Int) {
-        created.value?.setVolume((current.value.player.volume + delta).coerceIn(0, 100))
+    fun volumeBy(delta: Int) = setVolume(current.value.player.volume + delta)
+
+    fun setVolume(percent: Int) {
+        created.value?.setVolume(percent.coerceIn(0, 100))
         onUserActivity()
     }
 
-    /** The user leaves the player: stop the sound at once; [dispose] releases the player. */
+    fun selectAudio(id: Int) {
+        created.value?.selectAudio(id)
+    }
+
+    fun selectSubtitle(id: Int?) {
+        created.value?.selectSubtitle(id)
+    }
+
+    /** The user leaves the player: report the end, stop the sound at once, and leave fullscreen. */
     fun close() {
+        endReport(current.value.player, ended = false)
         created.value?.stop()
+        if (window.isFullscreen.value) window.setFullscreen(false)
     }
 
     override fun dispose() {
+        endReport(current.value.player, ended = false)
+        if (window.isFullscreen.value) window.setFullscreen(false)
         super.dispose()
         CoroutineScope(io).launch {
             val player = try {
@@ -167,5 +238,6 @@ class PlayerModel(
         const val UNSUPPORTED = "Playback isn't supported on this device yet."
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
+        private const val PROGRESS_INTERVAL_MS = 10_000L
     }
 }

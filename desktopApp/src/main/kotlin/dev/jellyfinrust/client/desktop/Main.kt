@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.AppInfo
 import dev.jellyfinrust.client.Startup
 import dev.jellyfinrust.client.pendingWorkShutdownHook
+import dev.jellyfinrust.client.platform.BindFullscreen
 import dev.jellyfinrust.client.platform.DesktopPlatformServices
 import dev.jellyfinrust.client.ui.App
 import dev.jellyfinrust.client.ui.StartupErrorScreen
@@ -27,11 +28,9 @@ fun main() {
         is Startup.Ready -> {
             Runtime.getRuntime().addShutdownHook(pendingWorkShutdownHook(startup.graph))
             application {
-                Window(
-                    onCloseRequest = ::exitApplication,
-                    title = AppInfo.NAME,
-                    state = rememberWindowState(width = 1280.dp, height = 800.dp),
-                ) {
+                val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
+                Window(onCloseRequest = ::exitApplication, title = AppInfo.NAME, state = windowState) {
+                    BindFullscreen(windowState, startup.graph.platform.windowController)
                     App(startup.graph)
                 }
             }
