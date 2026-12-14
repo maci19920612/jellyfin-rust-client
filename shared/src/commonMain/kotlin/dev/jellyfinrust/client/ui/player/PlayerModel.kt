@@ -243,6 +243,9 @@ class PlayerModel(
     private fun switchTo(link: EpisodeLink?) {
         val player = created.value ?: return
         if (asleep || link == null || switchJob?.isActive == true) return
+        reopenJob?.cancel()
+        pendingChoice = null
+        reopenTargetMs = null
         endReport(latestPlayerState(), ended = false)
         neighboursJob?.cancel()
         playing = null
@@ -303,13 +306,15 @@ class PlayerModel(
     /** Seeks to [ms] of the file. A transcode only has a part of it: the player seeks inside that, and beyond it the server is asked to start there. */
     private fun seekInFile(ms: Long) {
         val player = created.value ?: return
+        // A restart is on its way: the seek moves it (the player is stopped, and a seek made to it would be lost).
+        if (reopenJob?.isActive == true) return reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
         val p = playing
         if (p == null || p.playMethod != PlayMethod.Transcode) return player.seekTo(ms)
         val rel = ms - p.streamOffsetMs
         val sent = player.state.value.durationMs
         // Media3 drops a side-loaded subtitle's cue once it has seeked inside the stream: with one on, the stream is started afresh.
-        val subtitleOn = subtitleInUse(p, current.value.player)?.index != null
-        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS && !subtitleOn) player.seekTo(rel) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0))
+        val subtitleOn = player.losesSideloadedCuesOnSeek && subtitleInUse(p, current.value.player)?.index != null
+        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS && !subtitleOn) player.seekTo(rel) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
     }
 
     private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
@@ -398,38 +403,71 @@ class PlayerModel(
     private var carryingSubtitle = false
     private var carriedSubtitle: Int? = null
 
-    /** Asks the resolver again with [choice] and opens the answer at [atMs], ending the report of what played and starting one of what plays now. */
-    private fun reopen(base: PlaybackChoice, atMs: Long) {
+    /** The restart of the stream that is on its way (or waiting out its debounce), with what it asks for; null when none. */
+    private var reopenJob: Job? = null
+    private var pendingChoice: PlaybackChoice? = null
+    private var pendingNeighbours: PlayerUi? = null
+
+    /** Where in the file the restart on its way is going; further seeks count from it, not from the stopped player. */
+    private var reopenTargetMs: Long? = null
+
+    /**
+     * Asks the resolver again with [base] and opens the answer at [atMs], ending the report of what played and starting one of what plays now.
+     * While one is on its way a new call moves it (the earlier one is dropped before it opens anything) instead of starting another;
+     * [debounceMs] waits for a burst of seeks to end.
+     */
+    private fun reopen(base: PlaybackChoice, atMs: Long, debounceMs: Long = 0) {
         val player = created.value ?: return
         if (switchJob?.isActive == true) return
-        val keepNeighbours = current.value
-        // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
-        val resolvedNow = playing
-        val subtitle = if (resolvedNow != null) subtitleInUse(resolvedNow, keepNeighbours.player) else null
-        val choice = base.copy(
-            audioStreamIndex = base.audioStreamIndex ?: resolvedNow?.let { audioInUse(it, keepNeighbours.player) },
-            keepSubtitle = base.keepSubtitle || subtitle != null,
-            subtitleStreamIndex = if (base.keepSubtitle) base.subtitleStreamIndex else subtitle?.index,
-        )
+        val pending = pendingChoice
+        val choice: PlaybackChoice
+        if (reopenJob?.isActive == true && pending != null) {
+            reopenJob?.cancel()
+            choice = pending.copy(
+                startPositionMs = atMs,
+                audioStreamIndex = base.audioStreamIndex ?: pending.audioStreamIndex,
+                keepSubtitle = if (base.keepSubtitle) true else pending.keepSubtitle,
+                subtitleStreamIndex = if (base.keepSubtitle) base.subtitleStreamIndex else pending.subtitleStreamIndex,
+            )
+        } else {
+            val keep = current.value
+            pendingNeighbours = keep
+            // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
+            val resolvedNow = playing
+            val subtitle = if (resolvedNow != null) subtitleInUse(resolvedNow, keep.player) else null
+            choice = base.copy(
+                audioStreamIndex = base.audioStreamIndex ?: resolvedNow?.let { audioInUse(it, keep.player) },
+                keepSubtitle = base.keepSubtitle || subtitle != null,
+                subtitleStreamIndex = if (base.keepSubtitle) base.subtitleStreamIndex else subtitle?.index,
+            )
+            endReport(latestPlayerState(), ended = false)
+            defaults?.giveUp?.cancel()
+            defaults = null
+            playing = null
+            lastLoadedPositionMs = null
+            player.stop()
+            current.update { it.copy(error = null, controlsVisible = true) }
+        }
         carryingSubtitle = choice.keepSubtitle
         carriedSubtitle = choice.subtitleStreamIndex
-        endReport(latestPlayerState(), ended = false)
-        defaults?.giveUp?.cancel()
-        defaults = null
-        playing = null
-        lastLoadedPositionMs = null
-        player.stop()
-        current.update { it.copy(error = null, controlsVisible = true) }
-        switchJob = scope.launch {
+        pendingChoice = choice
+        reopenTargetMs = atMs
+        val keepNeighbours = pendingNeighbours
+        reopenJob = scope.launch {
+            if (debounceMs > 0) delay(debounceMs)
             val resolved = try {
                 resolver.resolveWith(currentId, choice)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                pendingChoice = null
+                reopenTargetMs = null
                 return@launch fail(e.message ?: "Couldn't load this item.")
             }
+            pendingChoice = null
+            reopenTargetMs = null
             present(player, resolved.copy(startPositionMs = atMs), openAtMs = atMs)
-            current.update { it.copy(previous = keepNeighbours.previous, next = keepNeighbours.next) }
+            if (keepNeighbours != null) current.update { it.copy(previous = keepNeighbours.previous, next = keepNeighbours.next) }
         }
     }
 
@@ -471,6 +509,7 @@ class PlayerModel(
     private suspend fun fallAsleep() {
         asleep = true
         switchJob?.cancel()
+        reopenJob?.cancel()
         neighboursJob?.cancel()
         close()
         afterStop()
@@ -548,7 +587,10 @@ class PlayerModel(
 
     fun seekBy(ms: Long) {
         val p = playing
-        if (p?.playMethod == PlayMethod.Transcode) {
+        val target = reopenTargetMs
+        if (reopenJob?.isActive == true && target != null) {
+            seekInFile((target + ms).coerceAtLeast(0))
+        } else if (p?.playMethod == PlayMethod.Transcode) {
             val now = latestPlayerState()
             seekInFile((now.positionMs + ms).coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
         } else {
@@ -640,6 +682,9 @@ class PlayerModel(
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
+
+        /** A burst of seeks (a held key) restarts a transcode once, after it ends. */
+        private const val SEEK_DEBOUNCE_MS = 300L
 
         /** A seek this close to the end of what a transcode has sent restarts it there instead: the player would stop at the edge. */
         private const val TRANSCODE_EDGE_MS = 3_000L

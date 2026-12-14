@@ -13,6 +13,7 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.movie
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +29,7 @@ import kotlin.test.assertTrue
 /** A file the device direct plays and then can't decode is played again as a server transcode; a transcode chooses its audio by asking again. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerModelPlayMethodTest {
-    private val fake = FakeVideoPlayer()
+    private var fake = FakeVideoPlayer(losesSideloadedCuesOnSeek = true) // Media3's habit, as on the tablet
     private val streams = listOf(
         MediaStream(0, "Video", "hevc"),
         MediaStream(1, "Audio", "eac3", "eng", channels = 6),
@@ -42,7 +43,7 @@ class PlayerModelPlayMethodTest {
 
     private class Recorder : PlaybackResolver {
         val choices = mutableListOf<PlaybackChoice>()
-        var onChoice: (PlaybackChoice) -> ResolvedPlayback = { error("no answer") }
+        var onChoice: suspend (PlaybackChoice) -> ResolvedPlayback = { error("no answer") }
         var first: ResolvedPlayback? = null
         override suspend fun resolve(itemId: String) = first!!
         override suspend fun resolveWith(itemId: String, choice: PlaybackChoice): ResolvedPlayback {
@@ -66,6 +67,12 @@ class PlayerModelPlayMethodTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
         return PlayerModel("m1", resolver, { fake }, reporter, context = context, io = dispatcher)
+    }
+
+    /** Lets a seek's debounce (and what it starts) run. */
+    private fun TestScope.settle() {
+        testScheduler.advanceTimeBy(500)
+        runCurrent()
     }
 
     private fun state(status: PlayerStatus, positionMs: Long = 0, decodeFailure: Boolean = false, audio: List<dev.jellyfinrust.client.playback.Track> = emptyList()) {
@@ -254,7 +261,7 @@ class PlayerModelPlayMethodTest {
         rawState(positionMs = 5_000, durationMs = 40_000)
         runCurrent()
         m.seekTo(300_000)
-        runCurrent()
+        settle()
         assertEquals(listOf(PlaybackChoice(startPositionMs = 300_000, audioStreamIndex = 2)), resolver.choices) // the audio in use stays
         assertEquals(0L, fake.opened?.third)
         assertEquals(listOf("begin Transcode ps-hls at=100000", "end 105000", "begin Transcode ps-later at=300000"), events)
@@ -263,7 +270,7 @@ class PlayerModelPlayMethodTest {
         rawState(positionMs = 5_000, durationMs = 40_000)
         runCurrent()
         m.seekTo(50_000)
-        runCurrent()
+        settle()
         assertEquals(listOf(PlaybackChoice(startPositionMs = 50_000, audioStreamIndex = 2)), resolver.choices)
         m.dispose()
     }
@@ -307,7 +314,7 @@ class PlayerModelPlayMethodTest {
         )
         runCurrent()
         m.seekTo(400_000)
-        runCurrent()
+        settle()
         // The tracks of the new stream arrive with the subtitle off, as the player opens them.
         fake.calls.clear()
         fake.state.value = PlayerState(
@@ -332,7 +339,7 @@ class PlayerModelPlayMethodTest {
         assertTrue("seekTo=36000" in fake.calls)
         assertTrue(resolver.choices.isEmpty())
         m.seekTo(137_000) // 37 s: within 3 s of the edge
-        runCurrent()
+        settle()
         assertEquals(1, resolver.choices.size)
         m.dispose()
     }
@@ -417,7 +424,7 @@ class PlayerModelPlayMethodTest {
         fake.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 500_000, durationMs = 500_000)
         runCurrent()
         m.togglePause()
-        runCurrent()
+        settle()
         assertEquals(listOf(PlaybackChoice(startPositionMs = 0, audioStreamIndex = 2)), resolver.choices.takeLast(1))
         m.dispose()
     }
@@ -508,7 +515,7 @@ class PlayerModelPlayMethodTest {
         )
         runCurrent()
         m.seekTo(130_000) // well inside the 90 s sent
-        runCurrent()
+        settle()
         assertEquals(listOf(PlaybackChoice(startPositionMs = 130_000, audioStreamIndex = 2, keepSubtitle = true, subtitleStreamIndex = 3)), resolver.choices)
         assertTrue(fake.calls.none { it.startsWith("seekTo") })
         m.dispose()
@@ -526,6 +533,90 @@ class PlayerModelPlayMethodTest {
         runCurrent()
         assertEquals(PlaybackChoice(afterDecodeFailure = true, startPositionMs = 0), resolver.choices.last())
         assertEquals(0L, fake.opened?.third)
+        m.dispose()
+    }
+
+    private val withSub = resumedTranscode.copy(
+        streams = streams + MediaStream(3, "Subtitle", "subrip", "eng", isExternal = true),
+        subtitles = listOf(dev.jellyfinrust.client.playback.ExternalSubtitle("http://h/s3.vtt", null, "eng", 3)),
+    )
+
+    private fun subtitleOn() {
+        fake.state.value = PlayerState(
+            status = PlayerStatus.Playing, positionMs = 5_000, durationMs = 90_000,
+            subtitleTracks = listOf(dev.jellyfinrust.client.playback.Track(1, null, "eng", "subrip", selected = true, external = true, streamIndex = 3)),
+        )
+    }
+
+    @Test
+    fun twoQuickSeeksWhileTheStreamRestartsMakeOneRestartAtTheSumOfBoth() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { gate.await(); withSub.copy(streamOffsetMs = 165_000) } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn()
+        runCurrent() // 105 s in the file
+        m.seekBy(30_000)
+        m.seekBy(30_000)
+        runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(1, resolver.choices.size, resolver.choices.toString())
+        assertEquals(165_000L, resolver.choices.single().startPositionMs)
+        // Nothing was sent to the stopped player meanwhile.
+        assertTrue(fake.calls.none { it.startsWith("seek") }, fake.calls.toString())
+        m.dispose()
+    }
+
+    @Test
+    fun aSeekMadeWhileTheStreamRestartsMovesTheRestartAndDoesNotStartAnother() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { c -> gate.await(); withSub.copy(streamOffsetMs = c.startPositionMs ?: 0) } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn()
+        runCurrent()
+        m.seekTo(300_000)
+        testScheduler.advanceTimeBy(1_000) // the restart is on its way (waiting for the server)
+        runCurrent()
+        m.seekTo(400_000)
+        gate.complete(Unit)
+        testScheduler.advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(0L, fake.opened?.third) // opened once, at the latest target (its own 0)
+        assertEquals(400_000L, resolver.choices.last().startPositionMs)
+        assertEquals(1, events.count { it.startsWith("begin") && it.contains("at=400000") })
+        m.dispose()
+    }
+
+    @Test
+    fun aHeldKeyRestartsTheStreamOnceAfterItStops() = runTest {
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { withSub } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn()
+        runCurrent()
+        repeat(10) { m.seekBy(10_000); testScheduler.advanceTimeBy(30) }
+        testScheduler.advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(1, resolver.choices.size, resolver.choices.toString())
+        assertEquals(205_000L, resolver.choices.single().startPositionMs) // 105 s + 10 x 10 s
+        m.dispose()
+    }
+
+    @Test
+    fun aPlayerThatKeepsItsCuesSeeksInsideTheStreamWithASubtitleOn() = runTest {
+        fake = FakeVideoPlayer() // mpv
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { withSub } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn()
+        runCurrent()
+        m.seekTo(130_000)
+        settle()
+        assertTrue("seekTo=30000" in fake.calls, fake.calls.toString())
+        assertTrue(resolver.choices.isEmpty())
         m.dispose()
     }
 }

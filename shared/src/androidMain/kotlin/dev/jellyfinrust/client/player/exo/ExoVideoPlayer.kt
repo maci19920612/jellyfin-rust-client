@@ -48,6 +48,9 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     private val current = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = current.asStateFlow()
 
+    /** Media3 shows no cue of a side-loaded subtitle after a seek inside the stream (seen on the tablet). */
+    override val losesSideloadedCuesOnSeek: Boolean get() = true
+
     /** Read only on the main thread; null once released. */
     internal var exo: ExoPlayer? = null
         private set

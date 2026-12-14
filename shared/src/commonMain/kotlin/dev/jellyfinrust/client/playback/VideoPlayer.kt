@@ -59,6 +59,9 @@ data class PlayerState(
 interface VideoPlayer {
     val state: StateFlow<PlayerState>
 
+    /** After a seek inside a stream the player no longer shows a side-loaded subtitle's cue (Media3 does this), so a transcode with a subtitle on is started afresh to seek. */
+    val losesSideloadedCuesOnSeek: Boolean get() = false
+
     fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long)
     fun setPaused(paused: Boolean)
     fun seekTo(ms: Long)
