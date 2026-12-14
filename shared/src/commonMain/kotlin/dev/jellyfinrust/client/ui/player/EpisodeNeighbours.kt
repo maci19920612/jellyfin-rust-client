@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.details.episodeLabel
+import kotlinx.coroutines.CancellationException
 
 /** An episode the player can jump to, with the label its button's description shows. */
 data class EpisodeLink(val id: String, val label: String)
@@ -27,4 +28,27 @@ fun episodeNeighbours(episodes: List<BaseItemDto>, current: BaseItemDto): Episod
     fun link(item: BaseItemDto?) = item?.let { EpisodeLink(it.id, episodeLabel(it)) }
     if (position < 0) return EpisodeNeighbours(null, null, link(ordered.firstOrNull()))
     return EpisodeNeighbours(link(ordered.getOrNull(position - 1)), link(ordered.getOrNull(position + 1)), link(ordered.firstOrNull()))
+}
+
+/**
+ * Where the player looks for the episodes around the playing one: the server's list of the
+ * series while it can be reached, and only what is downloaded while it can't, since nothing else
+ * can be played then.
+ */
+class SeriesEpisodes(
+    private val offline: () -> Boolean,
+    private val fromServer: suspend (seriesId: String) -> List<BaseItemDto>,
+    private val downloaded: suspend (seriesId: String) -> List<BaseItemDto>,
+) {
+    suspend operator fun invoke(item: BaseItemDto): List<BaseItemDto> {
+        val seriesId = item.seriesId ?: return emptyList()
+        if (offline()) return downloaded(seriesId)
+        return try {
+            fromServer(seriesId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            downloaded(seriesId) // the server went away meanwhile
+        }
+    }
 }

@@ -521,6 +521,20 @@ class DownloadManager(
 
     // --- Lookup ---------------------------------------------------------------------------------
 
+    /** The episodes of [seriesId] with a finished file on this device, as they were saved. */
+    suspend fun downloadedEpisodes(seriesId: String): List<BaseItemDto> = withContext(ioContext) {
+        val o = currentOwner() ?: return@withContext emptyList()
+        dao.forSeries(o.serverId, o.userId, seriesId)
+            .filter { it.kind == "Episode" && it.state == DownloadState.Done && onDisk(dirs.mediaFile(o, it.itemId, it.container)) }
+            .mapNotNull { row ->
+                try {
+                    ApiJson.decodeFromString(StoredItem.serializer(), row.metadataJson).item
+                } catch (e: Exception) {
+                    null
+                }
+            }
+    }
+
     /** The finished file for [itemId], or null. A done row whose file has gone becomes failed. */
     suspend fun localMedia(itemId: String): LocalMedia? = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext null

@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,6 +27,11 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
         window = graph.platform.windowController,
         cleanup = graph.pendingScope, // libmpv is shut down properly even when the app quits during playback
         beforeResolve = graph::awaitPlaybackReports, // Play right after closing resumes from the new position
+        episodes = SeriesEpisodes(
+            offline = { graph.connectivity.state.value == ConnectionState.Offline },
+            fromServer = { seriesId -> graph.connectivity.guard { graph.api.episodes(seriesId, fields = emptyList()) } },
+            downloaded = graph.downloadManager::downloadedEpisodes,
+        )::invoke,
     )
 }
 
