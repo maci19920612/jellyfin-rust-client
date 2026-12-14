@@ -31,6 +31,7 @@ import dev.jellyfinrust.client.playback.externalTrackIndex
 import dev.jellyfinrust.client.playback.isExternalTrack
 import dev.jellyfinrust.client.playback.subtitleMimeType
 import dev.jellyfinrust.client.playback.videoBufferBytes
+import dev.jellyfinrust.client.playback.videoWithoutDecoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +52,9 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     internal var exo: ExoPlayer? = null
         private set
     private var opened = false
+
+    /** The file playing comes from the server (a download plays whatever its decoders give). */
+    private var streamed = false
     private var loaded = false
     private var volume = 100
     private var muted = false
@@ -63,10 +67,11 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
         override fun onEvents(player: Player, events: Player.Events) = publish()
 
         override fun onTracksChanged(tracks: Tracks) {
-            // A video no decoder takes plays as sound alone, without an error: the same as a decode failure to the user.
-            val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
-            if (video.isNotEmpty() && video.none { g -> (0 until g.length).any(g::isTrackSupported) }) {
+            // A video no decoder takes plays as sound alone, without an error: the same as a decode failure to the user (and the sound is stopped).
+            val videoTracks = tracks.groups.count { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
+            if (videoWithoutDecoder(streamed, videoTracks, videoSelected = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))) {
                 current.update { it.copy(status = PlayerStatus.Error, error = "Playback failed: no decoder for the video", decodeFailure = true) }
+                exo?.stop()
                 return
             }
             audio = trackRefs(tracks, C.TRACK_TYPE_AUDIO)
@@ -149,6 +154,7 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
         opened = true
+        streamed = source is PlaybackSource.Remote
         loaded = false
         // The last file's tracks are gone: the new file's are not known until it loads.
         audio = emptyList()

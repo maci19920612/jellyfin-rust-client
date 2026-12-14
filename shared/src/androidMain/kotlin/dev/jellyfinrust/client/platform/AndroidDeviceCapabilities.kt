@@ -1,8 +1,6 @@
 package dev.jellyfinrust.client.platform
 
-import android.media.MediaCodecInfo
 import android.media.MediaCodecList
-import android.os.Build
 import dev.jellyfinrust.client.playback.AudioCodecCapability
 import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoCodecCapability
@@ -11,14 +9,12 @@ import dev.jellyfinrust.client.playback.mergeVideoCapabilities
 import dev.jellyfinrust.client.playback.videoCapabilityOf
 
 /**
- * What this device plays, asked of its codecs: the video decoders' profiles, levels and sizes (hardware
- * ones; software ones only for a codec no hardware decoder has), the audio decoders and their channels,
+ * What this device plays, asked of its codecs: the video decoders' profiles, levels and sizes (every decoder, hardware or software), the audio decoders and their channels,
  * and what Media3 demuxes and renders as subtitles. Asked once, as it lists every codec.
  */
 fun androidDeviceCapabilities(): DeviceCapabilities {
     val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
-    val hardware = ArrayList<VideoCodecCapability>()
-    val software = ArrayList<VideoCodecCapability>()
+    val decoderCaps = ArrayList<VideoCodecCapability>()
     val audio = LinkedHashMap<String, Int>()
     for (info in decoders) {
         for (type in info.supportedTypes) {
@@ -31,7 +27,7 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
             if (video != null) {
                 val levels = caps.profileLevels.map { it.profile to it.level }
                 val found = videoCapabilityOf(type, levels, video.supportedWidths.upper, video.supportedHeights.upper) ?: continue
-                (if (info.isHardware()) hardware else software) += found
+                decoderCaps += found
             } else {
                 val codec = audioCodecName(type) ?: continue
                 val channels = caps.audioCapabilities?.maxInputChannelCount ?: 2
@@ -39,12 +35,12 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
             }
         }
     }
-    val hardwareCodecs = hardware.map { it.codec }.toSet()
-    val video = mergeVideoCapabilities(hardware + software.filter { it.codec !in hardwareCodecs })
+    // Every decoder's profiles count (a software decoder may have the profile the hardware one lacks), each with its own level.
+    val merged = mergeVideoCapabilities(decoderCaps)
     // Every Android device plays these without a codec of its own to list.
     for ((codec, channels) in listOf("aac" to 2, "mp3" to 2)) audio.putIfAbsent(codec, channels)
     return DeviceCapabilities(
-        video = video,
+        video = merged,
         audio = audio.map { AudioCodecCapability(it.key, it.value) },
         // What Media3's extractors read.
         containers = listOf("mp4", "m4v", "mov", "mkv", "webm", "ts"),
@@ -52,6 +48,3 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
         subtitleFormats = listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt"),
     )
 }
-
-private fun MediaCodecInfo.isHardware(): Boolean =
-    if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated else !name.startsWith("OMX.google.") && !name.startsWith("c2.android.")

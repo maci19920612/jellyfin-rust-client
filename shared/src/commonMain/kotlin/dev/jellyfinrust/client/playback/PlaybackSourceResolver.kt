@@ -13,6 +13,8 @@ import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
 import dev.jellyfinrust.client.download.LocalMedia
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Everything the player needs to start an item. */
@@ -78,6 +80,8 @@ class PlaybackNegotiation(
     val playbackInfo: suspend (itemId: String, request: PlaybackInfoRequest) -> PlaybackInfoResponse,
     val bitrateLimit: suspend () -> Long,
     val profile: (maxStreamingBitrate: Long) -> DeviceProfile,
+    /** The largest picture (width, height) the device decodes, which a transcode is scaled down to; null: no limit. */
+    val maxVideoSize: () -> Pair<Int, Int>? = { null },
 )
 
 /**
@@ -117,7 +121,16 @@ class PlaybackSourceResolver(
         // The server starts a transcode where it is asked to: the player can only seek within what has been sent.
         val offsetMs = if (transcoding) startMs else 0L
         val shift = if (offsetMs > 0) "StartTimeTicks=${offsetMs * TICKS_PER_MS}" else null
-        val url = plan?.url?.let { if (shift != null && transcoding) it + (if ('?' in it) "&" else "?") + shift else it }
+        val size = if (transcoding) negotiation?.maxVideoSize?.let { withContext(Dispatchers.Default) { it() } } else null
+        val url = plan?.url?.let { link ->
+            if (!transcoding) return@let link
+            var out = link
+            fun add(param: String) { out += (if ('?' in out) "&" else "?") + param }
+            // A transcode is scaled down to what the device decodes, unless the link already says a size.
+            if (size != null && "maxwidth=" !in link.lowercase() && "maxheight=" !in link.lowercase()) { add("MaxWidth=${size.first}"); add("MaxHeight=${size.second}") }
+            if (shift != null) add(shift)
+            out
+        }
             ?: original ?: throw ApiException.InvalidResponse(IllegalArgumentException("The item's id leads outside the server"))
         fun externalOf(stream: MediaStream): ExternalSubtitle? {
             val delivered = plan?.deliveryUrls?.get(stream.index)?.let { withToken(absolute(it, s.serverUrl), s) }
@@ -170,11 +183,13 @@ class PlaybackSourceResolver(
         val n = negotiation ?: return null
         val info = try {
             val limit = n.bitrateLimit()
+            // Listing the device's codecs takes a moment: not on the thread that draws.
+            val profile = withContext(Dispatchers.Default) { n.profile(limit) }
             val audio = choice.audioStreamIndex ?: defaultAudioIndex(source?.mediaStreams.orEmpty())
             n.playbackInfo(
                 item.id,
                 PlaybackInfoRequest(
-                    deviceProfile = n.profile(limit),
+                    deviceProfile = profile,
                     maxStreamingBitrate = limit,
                     audioStreamIndex = audio,
                     mediaSourceId = source?.id,

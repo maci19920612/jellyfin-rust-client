@@ -29,6 +29,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false): Play
                     withTimeoutOrNull(BITRATE_WAIT_MS) { graph.streamingBitrate.limit(owner) } ?: StreamingBitrate.DEFAULT_BITRATE
                 },
                 profile = { limit -> buildDeviceProfile(graph.platform.deviceCapabilities(), graph.platform.deviceName, limit) },
+                maxVideoSize = { graph.platform.deviceCapabilities().video.firstOrNull { it.codec == "h264" }?.let { it.maxWidth to it.maxHeight } },
             ),
             failedToDecode = graph.decodeFailures,
         ),

@@ -192,7 +192,7 @@ class PlayerWiringTest {
         withTimeout(5_000) { model.ui.first { it.title == "Test Movie" } }
         withTimeout(2_000) { while (player.opened == null) delay(10) }
         assertEquals(
-            dev.jellyfinrust.client.playback.PlaybackSource.Remote("http://h/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps9&stream_token=t"),
+            dev.jellyfinrust.client.playback.PlaybackSource.Remote("http://h/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps9&stream_token=t&MaxWidth=1920&MaxHeight=1088"), // scaled to the device's H.264
             player.opened!!.first,
         )
         val asked = ApiJson.parseToJsonElement((server.requests.single { it.url.encodedPath == "/Items/m1/PlaybackInfo" }.body as TextContent).text)

@@ -49,3 +49,9 @@ private val EXTERNAL_ID = Regex("""ext:(\d+)""")
  * unsupported (4005), or the container can't be read (3003).
  */
 fun isDecodeFailureCode(errorCode: Int): Boolean = errorCode in 4001..4005 || errorCode == 3003
+
+/**
+ * Whether a streamed file has video that no decoder was picked for. Media3 then plays the sound alone and raises no error, so the
+ * player reports it as a decode failure. A download is left to play as it did.
+ */
+fun videoWithoutDecoder(remote: Boolean, videoTracks: Int, videoSelected: Boolean): Boolean = remote && videoTracks > 0 && !videoSelected

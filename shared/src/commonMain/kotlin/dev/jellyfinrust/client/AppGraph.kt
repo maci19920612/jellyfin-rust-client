@@ -185,6 +185,8 @@ class AppGraph private constructor(
 
     /** Loads the stored session, starts watching the server, and resumes the download queue. */
     suspend fun start() {
+        // Listing the device's codecs takes a moment: done now, off the caller's thread, so the first play finds it ready.
+        scope.launch(Dispatchers.Default) { platform.deviceCapabilities() }
         sessionRepository.load()
         connectivity.start()
         downloadManager.start()

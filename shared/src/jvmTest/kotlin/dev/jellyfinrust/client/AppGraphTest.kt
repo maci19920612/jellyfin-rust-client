@@ -178,4 +178,18 @@ class AppGraphTest {
         assertTrue(logoutDone.get(), "the server was told before the app closed its connections")
         scope.cancel()
     }
+
+    @Test
+    fun startingListsTheDevicesCodecsOffTheCallersThread() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val platform = FakePlatformServices()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(platform, scope, createHttpClient(server.engine))
+        val caller = Thread.currentThread().name
+        graph.start()
+        withTimeout(5_000) { while (platform.capabilityThreads.isEmpty()) delay(10) }
+        // Warmed before the first play asks for them, so playing never waits for the list.
+        assertTrue(platform.capabilityThreads.none { it == caller }, platform.capabilityThreads.toString())
+        scope.cancel()
+    }
 }

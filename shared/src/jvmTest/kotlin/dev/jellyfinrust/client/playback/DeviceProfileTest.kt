@@ -173,4 +173,26 @@ class DeviceProfileTest {
         assertEquals("flac", audioCodecName("audio/flac"))
         assertNull(audioCodecName("audio/raw"))
     }
+
+    @Test
+    fun aSoftwareDecodersProfilesAreKeptAndEachProfileKeepsItsOwnLevel() {
+        // The hardware HEVC decoder has Main to level 4.1 (HEVCMainTierLevel41=4096); the software one Main 10 to level 3.1 (Level31=256).
+        val hardware = videoCapabilityOf("video/hevc", listOf(1 to 4096), 1920, 1088)!!
+        val software = videoCapabilityOf("video/hevc", listOf(2 to 256), 1920, 1088)!!
+        val vp9Hardware = videoCapabilityOf("video/x-vnd.on2.vp9", listOf(1 to 0), 3840, 2160)!!
+        val vp9Software = videoCapabilityOf("video/x-vnd.on2.vp9", listOf(4 to 0), 1920, 1080)!!
+        val merged = mergeVideoCapabilities(listOf(hardware, software, vp9Hardware, vp9Software))
+        val hevc = merged.single { it.codec == "hevc" }
+        assertEquals(setOf("main", "main 10"), hevc.profiles)
+        assertEquals(mapOf("main" to 123, "main 10" to 93), hevc.profileLevels)
+        assertEquals(setOf("profile 0", "profile 2"), merged.single { it.codec == "vp9" }.profiles)
+
+        val profile = buildDeviceProfile(phone.copy(video = merged), "T", null)
+        val hevcProfiles = profile.codecProfiles.filter { it.codec == "hevc" }
+        fun levelOf(p: String) = hevcProfiles.single { it.applyConditions.single().value == p }.conditions.single { it.property == "VideoLevel" }.value
+        assertEquals("123", levelOf("main")) // not the 10-bit profile's level, and not the best level of any
+        assertEquals("93", levelOf("main 10"))
+        assertEquals("10", hevcProfiles.single { it.applyConditions.single().value == "main 10" }.conditions.single { it.property == "VideoBitDepth" }.value)
+        assertEquals("8", hevcProfiles.single { it.applyConditions.single().value == "main" }.conditions.single { it.property == "VideoBitDepth" }.value)
+    }
 }

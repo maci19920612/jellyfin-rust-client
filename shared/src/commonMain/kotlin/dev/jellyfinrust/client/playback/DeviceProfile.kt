@@ -44,6 +44,8 @@ data class CodecProfile(
     @SerialName("Type") val type: String,
     @SerialName("Codec") val codec: String,
     @SerialName("Conditions") val conditions: List<ProfileCondition>,
+    /** When not empty the limits hold only for files that meet these (a profile's own level). */
+    @SerialName("ApplyConditions") val applyConditions: List<ProfileCondition> = emptyList(),
 )
 
 /** Not required: a property the server doesn't know of a file (its profile, say) doesn't rule the device out. */
@@ -72,6 +74,8 @@ data class VideoCodecCapability(
     val maxHeight: Int,
     /** 10 bit even when no profile name says so (AV1's Main profile). */
     val tenBit: Boolean = false,
+    /** The best level each profile reaches, over every decoder that has the profile: one decoder's level is not another's profile. Empty when unknown. */
+    val profileLevels: Map<String, Int> = emptyMap(),
 ) {
     val maxBitDepth: Int get() = if (tenBit || profiles.any { it in TEN_BIT_PROFILES }) 10 else 8
 }
@@ -138,14 +142,28 @@ fun buildDeviceProfile(caps: DeviceCapabilities, name: String, maxStreamingBitra
         val music = audioCodecs.filter { it in MUSIC_CODECS }
         if (music.isNotEmpty()) add(DirectPlayProfile("Audio", null, null, music.joinToString(",")))
     }
-    val codecProfiles = caps.video.map { v ->
-        CodecProfile("Video", v.codec, buildList {
+    val codecProfiles = caps.video.flatMap { v ->
+        // Each profile with the level it was found with, so a software decoder's Main 10 does not lend its level to a hardware Main.
+        if (v.profileLevels.isNotEmpty()) return@flatMap v.profiles.sorted().map { profile ->
+            val depth = if (v.tenBit || profile in TEN_BIT_PROFILES) 10 else 8
+            CodecProfile(
+                "Video", v.codec,
+                buildList {
+                    v.profileLevels[profile]?.let { add(ProfileCondition("LessThanEqual", "VideoLevel", it.toString())) }
+                    add(ProfileCondition("LessThanEqual", "Width", v.maxWidth.toString()))
+                    add(ProfileCondition("LessThanEqual", "Height", v.maxHeight.toString()))
+                    add(ProfileCondition("LessThanEqual", "VideoBitDepth", depth.toString()))
+                },
+                applyConditions = listOf(ProfileCondition("Equals", "VideoProfile", profile)),
+            )
+        }
+        listOf(CodecProfile("Video", v.codec, buildList {
             if (v.profiles.isNotEmpty()) add(ProfileCondition("EqualsAny", "VideoProfile", v.profiles.sorted().joinToString("|")))
             v.maxLevel?.let { add(ProfileCondition("LessThanEqual", "VideoLevel", it.toString())) }
             add(ProfileCondition("LessThanEqual", "Width", v.maxWidth.toString()))
             add(ProfileCondition("LessThanEqual", "Height", v.maxHeight.toString()))
             add(ProfileCondition("LessThanEqual", "VideoBitDepth", v.maxBitDepth.toString()))
-        })
+        }))
     } + caps.audio.map { CodecProfile("VideoAudio", it.codec, listOf(ProfileCondition("LessThanEqual", "AudioChannels", it.maxChannels.toString()))) }
     return DeviceProfile(
         name = name,
@@ -182,7 +200,13 @@ fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidt
     val profiles = profileLevels.mapNotNull { (profile, _) -> profileName(codec, profile) }.toSet()
     val tenBit = codec == "av1" && profileLevels.any { (p, _) -> p == 2 || p == 0x1000 || p == 0x2000 }
     val level = profileLevels.mapNotNull { (_, level) -> levelNumber(codec, level) }.maxOrNull()
-    return VideoCodecCapability(codec, profiles, level, maxWidth, maxHeight, tenBit)
+    val perProfile = HashMap<String, Int>()
+    for ((profile, raw) in profileLevels) {
+        val name = profileName(codec, profile) ?: continue
+        val number = levelNumber(codec, raw) ?: continue
+        perProfile[name] = maxOf(perProfile[name] ?: 0, number)
+    }
+    return VideoCodecCapability(codec, profiles, level, maxWidth, maxHeight, tenBit, perProfile)
 }
 
 private fun profileName(codec: String, profile: Int): String? = when (codec) {
@@ -238,6 +262,7 @@ fun mergeVideoCapabilities(all: List<VideoCodecCapability>): List<VideoCodecCapa
             maxWidth = list.maxOf { it.maxWidth },
             maxHeight = list.maxOf { it.maxHeight },
             tenBit = list.any { it.tenBit },
+            profileLevels = buildMap { for (c in list) for ((p, l) in c.profileLevels) put(p, maxOf(this[p] ?: 0, l)) },
         )
     }
 

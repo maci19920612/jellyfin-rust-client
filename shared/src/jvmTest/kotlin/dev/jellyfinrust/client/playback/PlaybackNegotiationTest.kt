@@ -9,6 +9,7 @@ import dev.jellyfinrust.client.api.PlaybackInfoResponse
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.testSession
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -91,6 +92,22 @@ class PlaybackNegotiationTest {
         assertEquals(PlayMethod.Transcode, r.playMethod)
         assertEquals("ps2", r.playSessionId)
         assertEquals(2, r.audioStreamIndex)
+    }
+
+    private fun sized(reply: PlaybackInfoResponse, size: Pair<Int, Int>?) = PlaybackSourceResolver(
+        itemSource, { testSession },
+        negotiation = PlaybackNegotiation({ _, _ -> reply }, { 20_000_000 }, { DeviceProfile("Test", it) }, maxVideoSize = { size }),
+    )
+
+    @Test
+    fun aTranscodeIsScaledToWhatTheDeviceDecodes() = runTest {
+        val r = sized(transcodeOnly, 1920 to 1088).resolve("m1")
+        assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1088"), r.source.toString())
+        // A link that already says it is left alone; so is a device with no limit, and a direct play.
+        val own = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&maxWidth=1280&MaxHeight=720"}],"PlaySessionId":"p"}""")
+        assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&maxWidth=1280&MaxHeight=720", (sized(own, 1920 to 1088).resolve("m1").source as PlaybackSource.Remote).url)
+        assertTrue("MaxWidth" !in (sized(transcodeOnly, null).resolve("m1").source as PlaybackSource.Remote).url)
+        assertTrue("MaxWidth" !in (sized(directPlay, 1920 to 1088).resolve("m1").source as PlaybackSource.Remote).url)
     }
 
     @Test
@@ -306,5 +323,27 @@ class PlaybackNegotiationTest {
         assertEquals(0L, fromStart.streamOffsetMs)
         assertEquals(751_000L, fromStart.startPositionMs) // a restart keeps the resume point until it plays
         assertTrue(!(fromStart.source as PlaybackSource.Remote).url.contains("StartTimeTicks"))
+    }
+
+    @Test
+    fun theProfileAndTheSizeAreWorkedOutOffTheCallersThread() = runTest {
+        // The device lists its codecs to build them: never on the UI thread the resolver is called from.
+        val threads = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val res = PlaybackSourceResolver(
+            itemSource, { testSession },
+            negotiation = PlaybackNegotiation(
+                { _, _ -> transcodeOnly }, { 20_000_000 },
+                { threads += Thread.currentThread().name; DeviceProfile("Test", it) },
+                maxVideoSize = { threads += Thread.currentThread().name; 1920 to 1088 },
+            ),
+        )
+        val caller = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "pretend-ui-thread") }
+        try {
+            kotlinx.coroutines.withContext(caller.asCoroutineDispatcher()) { res.resolve("m1") }
+        } finally {
+            caller.shutdown()
+        }
+        assertEquals(2, threads.size)
+        assertTrue(threads.none { it == "pretend-ui-thread" }, threads.toString())
     }
 }

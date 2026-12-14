@@ -46,4 +46,14 @@ class ExoMappingTest {
         for (code in listOf(4001, 4002, 4003, 4004, 4005, 3003)) assertTrue(isDecodeFailureCode(code), "$code")
         for (code in listOf(1000, 2001, 2004, 2005, 3001, 3002, 4006, 5001, 6000)) assertTrue(!isDecodeFailureCode(code), "$code")
     }
+
+    @Test
+    fun aVideoNoDecoderTookIsAFailureOnlyForAStreamedFile() {
+        // Media3 plays such a file as sound alone, without an error: a stream is moved to a transcode, a download plays as before.
+        assertTrue(videoWithoutDecoder(remote = true, videoTracks = 1, videoSelected = false))
+        assertTrue(!videoWithoutDecoder(remote = false, videoTracks = 1, videoSelected = false))
+        // Selected, or no video at all (audio, or tracks not listed yet): nothing is wrong. A format only past the decoder's stated limits is still tried.
+        assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 1, videoSelected = true))
+        assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 0, videoSelected = false))
+    }
 }

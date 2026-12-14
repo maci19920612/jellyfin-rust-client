@@ -22,7 +22,12 @@ class FakePlatformServices(
     private val onExit: () -> Boolean = { true },
     private val capabilities: dev.jellyfinrust.client.playback.DeviceCapabilities = dev.jellyfinrust.client.playback.DeviceCapabilities.Baseline,
 ) : PlatformServices {
-    override fun deviceCapabilities() = capabilities
+    /** The threads that asked for the capabilities (a real device lists every codec: not on the UI thread). */
+    val capabilityThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
+    override fun deviceCapabilities(): dev.jellyfinrust.client.playback.DeviceCapabilities {
+        capabilityThreads += Thread.currentThread().name
+        return capabilities
+    }
     override fun exitApp(): Boolean = onExit()
     override val deviceName = "Test"
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
