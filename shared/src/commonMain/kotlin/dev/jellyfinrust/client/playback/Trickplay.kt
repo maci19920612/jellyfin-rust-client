@@ -64,3 +64,11 @@ fun sheetRequestSize(info: TrickplayInfoDto, frameDp: Float, density: Float): Pa
     val scale = minOf(frameDp * density / info.width, 1f)
     return (info.width * info.tileWidth * scale).roundToInt() to (info.height * info.tileHeight * scale).roundToInt()
 }
+
+/** The sheets to load ahead while playing at [positionMs], as the web does: the position's own and the next, if there is one. */
+fun TrickplayInfoDto.sheetsToPreload(positionMs: Long): List<Int> {
+    val current = tileAt(positionMs).sheet
+    val perSheet = (tileWidth * tileHeight).coerceAtLeast(1)
+    val last = (thumbnailCount - 1).coerceAtLeast(0) / perSheet
+    return (current..minOf(current + 1, last)).toList()
+}

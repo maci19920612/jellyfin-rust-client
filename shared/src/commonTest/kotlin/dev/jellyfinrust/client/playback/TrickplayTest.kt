@@ -71,4 +71,15 @@ class TrickplayTest {
         assertEquals("it", trickplayOf(item, "http://h", null)!!.mediaSourceId)
         assertNull(trickplayOf(BaseItemDto(id = "x", trickplay = manifest), "http://h", null))
     }
+
+    @Test
+    fun thePlayingPositionsSheetAndTheNextAreLoadedAhead() {
+        val i = info(320, 132) // 100 frames a sheet: two sheets
+        assertEquals(listOf(0, 1), i.sheetsToPreload(0))
+        assertEquals(listOf(0, 1), i.sheetsToPreload(999_000))
+        // The last sheet has no next.
+        assertEquals(listOf(1), i.sheetsToPreload(1_000_000))
+        assertEquals(listOf(1), i.sheetsToPreload(9_000_000))
+        assertEquals(listOf(0), info(320, 6).sheetsToPreload(30_000))
+    }
 }

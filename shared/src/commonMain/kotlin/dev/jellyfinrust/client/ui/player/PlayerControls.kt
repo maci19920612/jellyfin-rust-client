@@ -75,7 +75,12 @@ import dev.jellyfinrust.client.playback.sheetRequestSize
 import dev.jellyfinrust.client.playback.tileDraw
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
+import coil3.SingletonImageLoader
+import coil3.decode.BlackholeDecoder
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import androidx.compose.runtime.LaunchedEffect
+import dev.jellyfinrust.client.playback.sheetsToPreload
 import dev.jellyfinrust.client.playback.Trickplay
 import dev.jellyfinrust.client.playback.TrickplayTile
 import dev.jellyfinrust.client.playback.pickTrickplayWidth
@@ -240,6 +245,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
     val state = remember(duration) { SliderState(0f, 0, 0f..duration) }
     state.value = dragged ?: positionMs.toFloat().coerceIn(0f, duration)
     val thumbInset = with(LocalDensity.current) { THUMB_INSET.toPx() }
+    if (trickplay != null) PreloadSheets(trickplay, positionMs)
     // The position the preview shows: under the thumb while dragging, else under a mouse over the bar.
     val previewFraction = dragged?.let { it / duration } ?: hovered
     Box(
@@ -305,6 +311,31 @@ internal fun previewLeft(fraction: Float, barLeft: Float, barWidth: Float, inset
     return inWindow - barLeft
 }
 
+/**
+ * As the web does, loads the sheet of the playing position and the next into the disk cache while
+ * playing, so a drag finds them there. Nothing is decoded or kept in memory; it runs again only
+ * when the playing sheet changes.
+ */
+@Composable
+private fun PreloadSheets(trickplay: Trickplay, positionMs: Long) {
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val info = remember(trickplay, windowWidth) { pickTrickplayWidth(trickplay.sheets, windowWidth * 0.2) } ?: return
+    val playing = info.tileAt(positionMs).sheet
+    val context = LocalPlatformContext.current
+    LaunchedEffect(trickplay, info, playing) {
+        val loader = SingletonImageLoader.get(context)
+        for (sheet in info.sheetsToPreload(positionMs)) {
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(trickplay.sheetUrl(info, sheet))
+                    .decoderFactory(BlackholeDecoder.Factory())
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .build(),
+            )
+        }
+    }
+}
+
 /** The frame at [positionMs] and its time, above the seek bar. Sheets load as the position needs them. */
 @Composable
 private fun TrickplayPreview(trickplay: Trickplay, positionMs: Long, fraction: Float, barLeft: Float, barWidth: Int, thumbInset: Float) {
@@ -317,16 +348,18 @@ private fun TrickplayPreview(trickplay: Trickplay, positionMs: Long, fraction: F
     val frameH = frameW * info.height / info.width
     val tile = info.tileAt(positionMs)
     val (sheetW, sheetH) = sheetRequestSize(info, frameW.value, density.density)
-    val painter = rememberAsyncImagePainter(
-        ImageRequest.Builder(LocalPlatformContext.current)
-            .data(trickplay.sheetUrl(info, tile.sheet))
+    val context = LocalPlatformContext.current
+    val url = trickplay.sheetUrl(info, tile.sheet)
+    val request = remember(url, sheetW, sheetH) {
+        ImageRequest.Builder(context)
+            .data(url)
             // Decoded at the size its frames are shown at, never above the sheet's own pixels (a sheet is up to
             // 3200 px wide, 23 MB at 4 bytes a pixel), and in 2 bytes a pixel where the platform allows.
             .size(sheetW, sheetH)
             .cheapColors()
-            .build(),
-        contentScale = ContentScale.FillBounds,
-    )
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.FillBounds)
     Column(
         Modifier
             .layout { measurable, constraints ->
