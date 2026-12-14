@@ -297,7 +297,8 @@ class PlayerWiringTest {
                     dev.jellyfinrust.client.playback.Track(2, null, "eng", "subrip", false, external = false),
                 ),
             )
-            delay(300) // the model looks through the tracks on its own thread
+            // The model looks through the tracks on its own thread: wait for its choice.
+            until("the subtitle choice") { synchronized(player.calls) { player.calls.any { it.startsWith("subtitle=") } } }
             val chosen = synchronized(player.calls) { player.calls.filter { it.startsWith("subtitle=") } }
             withContext(Dispatchers.Main) { graph.navigator.pop() }
             return chosen

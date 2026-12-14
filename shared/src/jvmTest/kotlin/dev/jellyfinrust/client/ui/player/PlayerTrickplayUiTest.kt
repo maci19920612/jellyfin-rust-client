@@ -41,7 +41,17 @@ class PlayerTrickplayUiTest {
     )
     private val seeks = mutableListOf<Long>()
 
-    // The previews create Coil's singleton loader; another test that sets the app's own must find none.
+    // A loader that fetches nothing, so the previews never reach the network; reset so another test can set the app's own.
+    @kotlin.test.BeforeTest
+    fun noopLoader() = coil3.SingletonImageLoader.setUnsafe(
+        coil3.ImageLoader.Builder(coil3.PlatformContext.INSTANCE).components {
+            add(object : coil3.intercept.Interceptor {
+                override suspend fun intercept(chain: coil3.intercept.Interceptor.Chain): coil3.request.ImageResult =
+                    coil3.request.ErrorResult(null, chain.request, RuntimeException("no network in tests"))
+            })
+        }.build(),
+    )
+
     @kotlin.test.AfterTest
     fun resetLoader() = coil3.SingletonImageLoader.reset()
 
