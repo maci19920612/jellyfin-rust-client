@@ -156,7 +156,8 @@ class PlayerModel(
     private suspend fun start() {
         val resolving = scope.async {
             beforeResolve()
-            resolver.resolve(currentId)
+            // A restart starts a transcode at 0 too, where the server is asked to start it.
+            if (restart) resolver.resolveWith(currentId, PlaybackChoice(startPositionMs = 0)) else resolver.resolve(currentId)
         }
         val player = try {
             creation.await()
@@ -198,9 +199,13 @@ class PlayerModel(
             MenuTrack(it.index, streamLabel(it), selected = it.index == resolved.audioStreamIndex, streamIndex = it.index)
         } else null
         current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices) }
-        player.open(resolved.source, resolved.subtitles, openAtMs)
+        // A transcode counts from where the server started it.
+        player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
         playing = resolved
-        val wanted = DefaultTracks(if (transcoding) null else defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
+        // After a restart of the stream the user's subtitle stays (off included); otherwise the web's preferences pick it.
+        val subtitle = if (carryingSubtitle) carriedSubtitle else defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs)
+        carryingSubtitle = false
+        val wanted = DefaultTracks(if (transcoding) null else defaultAudioIndex(resolved.streams), subtitle)
         defaults = wanted
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
@@ -281,7 +286,25 @@ class PlayerModel(
         this == PlayerStatus.Playing || this == PlayerStatus.Paused || this == PlayerStatus.Buffering || this == PlayerStatus.Ended
 
     /** The player's own state is newer than [ui]'s copy, which is updated a moment later. */
-    private fun latestPlayerState(): PlayerState = created.value?.state?.value ?: current.value.player
+    private fun latestPlayerState(): PlayerState = created.value?.state?.value?.let(::inFile) ?: current.value.player
+
+    /** What a transcode's player says in the file's terms: its time plus where it started, and the file's length (the player only knows what was sent so far). */
+    private fun inFile(raw: PlayerState): PlayerState {
+        val p = playing ?: return raw
+        if (p.playMethod != PlayMethod.Transcode) return raw
+        val length = (p.item.runTimeTicks ?: 0) / 10_000
+        return raw.copy(positionMs = raw.positionMs + p.streamOffsetMs, durationMs = if (length > 0) length else raw.durationMs + p.streamOffsetMs)
+    }
+
+    /** Seeks to [ms] of the file. A transcode only has a part of it: the player seeks inside that, and beyond it the server is asked to start there. */
+    private fun seekInFile(ms: Long) {
+        val player = created.value ?: return
+        val p = playing
+        if (p == null || p.playMethod != PlayMethod.Transcode) return player.seekTo(ms)
+        val rel = ms - p.streamOffsetMs
+        val sent = player.state.value.durationMs
+        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS) player.seekTo(rel) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0))
+    }
 
     private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
         var audioDone = audio == null
@@ -346,15 +369,21 @@ class PlayerModel(
         if (!state.decodeFailure || state.status != PlayerStatus.Error) return false
         if (was.playMethod == PlayMethod.Transcode || was.source is PlaybackSource.Local || fellBackItem == currentId || asleep) return false
         fellBackItem = currentId
-        reopen(PlaybackChoice(afterDecodeFailure = true), lastLoadedPositionMs ?: was.startPositionMs)
+        val at = lastLoadedPositionMs ?: was.startPositionMs
+        reopen(PlaybackChoice(afterDecodeFailure = true, startPositionMs = at), at)
         return true
     }
+
+    private var carryingSubtitle = false
+    private var carriedSubtitle: Int? = null
 
     /** Asks the resolver again with [choice] and opens the answer at [atMs], ending the report of what played and starting one of what plays now. */
     private fun reopen(choice: PlaybackChoice, atMs: Long) {
         val player = created.value ?: return
         if (switchJob?.isActive == true) return
         val keepNeighbours = current.value
+        carriedSubtitle = keepNeighbours.player.subtitleTracks.firstOrNull { it.selected }?.streamIndex
+        carryingSubtitle = true
         endReport(latestPlayerState(), ended = false)
         defaults?.giveUp?.cancel()
         defaults = null
@@ -375,8 +404,9 @@ class PlayerModel(
         }
     }
 
-    private fun onPlayerState(state: PlayerState) {
-        if (fallBackToTranscode(state)) return
+    private fun onPlayerState(raw: PlayerState) {
+        if (fallBackToTranscode(raw)) return
+        val state = inFile(raw)
         applyDefaults(state)
         // While switching ([playing] is null) a loaded state is the old file's: it is no position of the next.
         if (state.status.isLoaded() && playing != null) lastLoadedPositionMs = state.positionMs
@@ -480,7 +510,7 @@ class PlayerModel(
             PlayerStatus.Playing, PlayerStatus.Buffering -> player.setPaused(true)
             PlayerStatus.Paused -> player.setPaused(false)
             PlayerStatus.Ended -> {
-                player.seekTo(0)
+                seekInFile(0)
                 player.setPaused(false)
             }
             else -> Unit
@@ -488,12 +518,18 @@ class PlayerModel(
     }
 
     fun seekBy(ms: Long) {
-        created.value?.seekBy(ms)
+        val p = playing
+        if (p?.playMethod == PlayMethod.Transcode) {
+            val now = latestPlayerState()
+            seekInFile((now.positionMs + ms).coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+        } else {
+            created.value?.seekBy(ms)
+        }
         onUserActivity()
     }
 
     fun seekTo(ms: Long) {
-        created.value?.seekTo(ms)
+        seekInFile(ms)
         onUserActivity()
     }
 
@@ -508,7 +544,8 @@ class PlayerModel(
         val resolved = playing
         if (resolved != null && resolved.playMethod == PlayMethod.Transcode && current.value.audioChoices != null) {
             if (id == resolved.audioStreamIndex) return
-            reopen(PlaybackChoice(audioStreamIndex = id), lastLoadedPositionMs ?: latestPlayerState().positionMs)
+            val at = lastLoadedPositionMs ?: latestPlayerState().positionMs
+            reopen(PlaybackChoice(audioStreamIndex = id, startPositionMs = at), at)
             return
         }
         defaults?.audioDone = true
@@ -568,6 +605,9 @@ class PlayerModel(
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
+
+        /** A seek this close to the end of what a transcode has sent restarts it there instead: the player would stop at the edge. */
+        private const val TRANSCODE_EDGE_MS = 3_000L
 
         /** How long after the tracks are known the model waits for the preferred subtitle's external file before it stops looking. */
         private const val DEFAULTS_WAIT_MS = 10_000L

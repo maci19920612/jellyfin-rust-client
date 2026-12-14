@@ -34,6 +34,11 @@ data class ResolvedPlayback(
     val playSessionId: String? = null,
     /** The audio track a transcode was asked for: it carries that one only. Null for a direct play, where the player has every track. */
     val audioStreamIndex: Int? = null,
+    /**
+     * Where a transcode's own timeline starts in the file: the server starts it at the position asked for, and the player
+     * counts from 0 there. Always 0 for a direct play.
+     */
+    val streamOffsetMs: Long = 0,
 )
 
 /** How an item reaches the player, in the words of Jellyfin's playback reports. */
@@ -53,6 +58,8 @@ data class PlaybackChoice(
     val audioStreamIndex: Int? = null,
     /** The player could not decode what direct play gave: the server is asked to transcode, and this item is from now on. */
     val afterDecodeFailure: Boolean = false,
+    /** Start here (in the file) instead of at the item's resume point; 0 starts over. A transcode is started there by the server. */
+    val startPositionMs: Long? = null,
 )
 
 fun interface PlaybackResolver {
@@ -99,14 +106,19 @@ class PlaybackSourceResolver(
         if (choice.afterDecodeFailure) failedToDecode += item.id
         val plan = negotiate(item, mediaSource, s, choice, force = item.id in failedToDecode)
         val original = ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.serverUrl, s.token)
-        val url = plan?.url ?: original ?: throw ApiException.InvalidResponse(IllegalArgumentException("The item's id leads outside the server"))
         val method = if (plan != null) plan.method else PlayMethod.DirectPlay
         val transcoding = method == PlayMethod.Transcode
+        val startMs = choice.startPositionMs ?: chooseStartPositionMs(local = null, server = item.userData)
+        // The server starts a transcode where it is asked to: the player can only seek within what has been sent.
+        val offsetMs = if (transcoding) startMs else 0L
+        val shift = if (offsetMs > 0) "StartTimeTicks=${offsetMs * TICKS_PER_MS}" else null
+        val url = plan?.url?.let { if (shift != null && transcoding) it + (if ('?' in it) "&" else "?") + shift else it }
+            ?: original ?: throw ApiException.InvalidResponse(IllegalArgumentException("The item's id leads outside the server"))
         fun externalOf(stream: MediaStream): ExternalSubtitle? {
             val delivered = plan?.deliveryUrls?.get(stream.index)?.let { withToken(absolute(it, s.serverUrl), s) }
             val file = delivered ?: mediaSource?.let { ApiUrls.subtitle(s.serverUrl, item.id, it.id, stream.index, if (stream.isExternal) ApiUrls.subtitleFormat(stream.codec) else "vtt") }
                 ?.let { ApiUrls.withApiKey(it, s.serverUrl, s.token) }
-            return ExternalSubtitle(file ?: return null, stream.title ?: stream.displayTitle, stream.language, stream.index)
+            return ExternalSubtitle(file?.let { if (shift != null) it + (if ('?' in it) "&" else "?") + shift else it } ?: return null, stream.title ?: stream.displayTitle, stream.language, stream.index)
         }
         // A transcode carries no subtitle tracks of the file: its text ones come as files too, and the others can't be shown.
         val offered = if (transcoding) streams.filter { it.type != "Subtitle" || it.isExternal || it.codec?.lowercase() in TEXT_SUBTITLES } else streams
@@ -116,7 +128,7 @@ class PlaybackSourceResolver(
             item = item,
             source = PlaybackSource.Remote(url),
             subtitles = subtitles,
-            startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
+            startPositionMs = startMs,
             mediaSourceId = mediaSource?.id,
             streams = shown,
             subtitlePrefs = prefs(),
@@ -124,6 +136,7 @@ class PlaybackSourceResolver(
             playMethod = method,
             playSessionId = plan?.playSessionId,
             audioStreamIndex = if (transcoding) plan?.audioStreamIndex else null,
+            streamOffsetMs = offsetMs,
         )
     }
 
@@ -228,6 +241,8 @@ class PlaybackSourceResolver(
     }
 
     private companion object {
+        const val TICKS_PER_MS = 10_000L
+
         /** The subtitle codecs the server can turn into a text file. */
         val TEXT_SUBTITLES = setOf("subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "text")
 

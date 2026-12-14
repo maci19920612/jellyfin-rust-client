@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** A player that records what it's asked to do; tests drive its [state]. [release] can be made slow. */
 class FakeVideoPlayer(private val releaseDelayMs: Long = 0) : VideoPlayer {
     override val state = MutableStateFlow(PlayerState())
-    val calls = mutableListOf<String>()
+    val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
     var opened: Triple<PlaybackSource, List<ExternalSubtitle>, Long>? = null
     @Volatile
     var released = false

@@ -232,4 +232,39 @@ class PlaybackNegotiationTest {
         val r = resolver({ delivered }).resolve("m1")
         assertEquals("http://h/Videos/m1/ms1/Subtitles/3/0/Stream.vtt?ApiKey=tok", r.subtitles.first { it.index == 3 }.uri)
     }
+
+    private val resumed = ItemSource { item.copy(userData = dev.jellyfinrust.client.api.UserItemDataDto(playbackPositionTicks = 7_510_000_000)) }
+
+    private fun resumedResolver(reply: PlaybackInfoResponse) = PlaybackSourceResolver(
+        resumed, { testSession },
+        negotiation = PlaybackNegotiation({ _, _ -> reply }, { 20_000_000 }, { DeviceProfile("Test", it) }),
+    )
+
+    @Test
+    fun aTranscodeStartsAtTheResumePointOfTheItemSoItsTimelineHasAnOffset() = runTest {
+        val r = resumedResolver(transcodeOnly).resolve("m1")
+        assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&StartTimeTicks=7510000000"))
+        assertEquals(751_000L, r.streamOffsetMs)
+        assertEquals(751_000L, r.startPositionMs)
+        // The server shifts the subtitle file to the transcode's timeline.
+        assertTrue(r.subtitles.all { it.uri.contains("StartTimeTicks=7510000000") })
+    }
+
+    @Test
+    fun aDirectPlayResumesInThePlayerWithNoOffset() = runTest {
+        val r = resumedResolver(directPlay).resolve("m1")
+        assertEquals(0L, r.streamOffsetMs)
+        assertEquals(751_000L, r.startPositionMs)
+        assertTrue(!(r.source as PlaybackSource.Remote).url.contains("StartTimeTicks"))
+    }
+
+    @Test
+    fun aChosenStartPositionWinsOverTheResumePoint() = runTest {
+        val r = resumedResolver(transcodeOnly).resolveWith("m1", PlaybackChoice(startPositionMs = 90_000))
+        assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&StartTimeTicks=900000000"))
+        assertEquals(90_000L, r.streamOffsetMs)
+        val fromStart = resumedResolver(transcodeOnly).resolveWith("m1", PlaybackChoice(startPositionMs = 0))
+        assertEquals(0L, fromStart.streamOffsetMs)
+        assertTrue(!(fromStart.source as PlaybackSource.Remote).url.contains("StartTimeTicks"))
+    }
 }
