@@ -88,12 +88,14 @@ fun thumbModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
         ApiUrls.image(session.serverUrl, item.id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
     }
 
-/** How much of the item has been watched, or null when it hasn't been started. */
+/** How much of the item has been watched, or null when it hasn't been started (the web draws the bar only above 0.5 %). */
 fun watchedFraction(item: BaseItemDto): Float? {
     val position = item.userData?.playbackPositionTicks ?: 0
     val runtime = item.runTimeTicks ?: 0
-    return if (position > 0 && runtime > 0) (position.toFloat() / runtime).coerceIn(0f, 1f) else null
+    return if (position > 0 && runtime > 0) (position.toFloat() / runtime).coerceIn(0f, 1f).takeIf { it > MIN_PROGRESS } else null
 }
+
+private const val MIN_PROGRESS = 0.005f
 
 /** The poster width in pixels on this screen, for [posterModel]. */
 @Composable

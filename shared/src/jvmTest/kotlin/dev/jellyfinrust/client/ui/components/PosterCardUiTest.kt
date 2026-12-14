@@ -125,5 +125,9 @@ class PosterCardUiTest {
     fun progressFromUserData() {
         assertEquals(0.5f, watchedFraction(movie("m1", positionTicks = 300_000_000, runtime = 600_000_000)))
         assertNull(watchedFraction(movie("m1")))
+        // As the web: a bar only above 0.5 %.
+        assertNull(watchedFraction(movie("m1", positionTicks = 2_900_000, runtime = 600_000_000))) // 0.48 %
+        assertNull(watchedFraction(movie("m1", positionTicks = 3_000_000, runtime = 600_000_000))) // exactly 0.5 %
+        assertEquals(0.006f, watchedFraction(movie("m1", positionTicks = 3_600_000, runtime = 600_000_000)))
     }
 }
