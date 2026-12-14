@@ -16,7 +16,8 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
             graph.libraryRepository, session,
             local = graph.downloadManager::localMedia,
             localPosition = { id -> session()?.let { graph.database.playbackPositionDao().get(it.serverId, it.userId, id) } },
-            subtitlePrefs = { graph.subtitlePrefs.stored(session()?.let { it.serverId to it.userId }) },
+            // The stored copy now; a fresh one is fetched meanwhile, for the next start (a setting may have changed in the web).
+            subtitlePrefs = { graph.subtitlePrefs.stored(session()?.let { it.serverId to it.userId }).also { graph.subtitlePrefs.refresh() } },
         ),
         createPlayer = graph.platform::createVideoPlayer,
         reporter = PlaybackReporter(

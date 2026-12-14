@@ -183,15 +183,12 @@ class AppGraph private constructor(
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
         sidebarLibraries.start(scope)
-        subtitlePrefs.start(
-            scope,
-            owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null),
-            connection = connectivity.state,
-        )
+        val owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null)
+        subtitlePrefs.start(scope, owner = owner, connection = connectivity.state)
         // The whole library, saved in the background while the server is reachable, for offline browsing.
         LibrarySync({ libraryRepository.libraries() }, libraryRepository, libraryRepository).start(
             scope,
-            owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null),
+            owner = owner,
             connection = connectivity.state,
             lastRuns = database.keyValueDao(),
             clock = { Clock.System.now().toEpochMilliseconds() },
