@@ -244,7 +244,7 @@ class DeviceProfileTest {
     fun softwareDecodersAreRecognisedByNameWhereTheSystemDoesNotSay() {
         assertEquals(true, isHardwareDecoder("OMX.MTK.VIDEO.DECODER.HEVC", flag = null))
         assertEquals(true, isHardwareDecoder("c2.qti.avc.decoder", flag = null))
-        for (name in listOf("OMX.google.h264.decoder", "c2.android.avc.decoder", "c2.sw.hevc.decoder", "OMX.sw.vdec", "OMX.qcom.swvdec", "OMX.ffmpeg.h264.decoder")) {
+        for (name in listOf("OMX.google.h264.decoder", "c2.android.avc.decoder", "c2.google.av1.decoder", "c2.sw.hevc.decoder", "OMX.sw.vdec", "OMX.qcom.swvdec", "OMX.ffmpeg.h264.decoder")) {
             assertEquals(false, isHardwareDecoder(name, flag = null), name)
         }
         // The system's own answer wins on the releases that have one.

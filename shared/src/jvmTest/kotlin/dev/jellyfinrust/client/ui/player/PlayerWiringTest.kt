@@ -481,4 +481,23 @@ class PlayerWiringTest {
         withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
         scope.cancel()
     }
+
+    @Test
+    fun aTranscodeIsScaledToTheLandscapeBoundNotTheOrientationFreeOne() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val player = FakeVideoPlayer()
+        // A decoder that says 1920 x 1920 (what a direct play is held to) and 1920 x 1088 when turned landscape (what a transcode is scaled to).
+        val caps = dev.jellyfinrust.client.playback.DeviceCapabilities(
+            video = listOf(dev.jellyfinrust.client.playback.VideoCodecCapability("h264", setOf("high"), 41, 1920, 1920, transcodeWidth = 1920, transcodeHeight = 1088)),
+            audio = listOf(dev.jellyfinrust.client.playback.AudioCodecCapability("aac", 2)), containers = listOf("mkv"), subtitleFormats = emptyList(),
+        )
+        val (graph, scope) = transcodingGraph(server, player, FakePlatformServices(player = player, capabilities = caps))
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1","MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160}]}]}""")
+        open(graph)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        val url = (player.opened!!.first as dev.jellyfinrust.client.playback.PlaybackSource.Remote).url
+        assertTrue("MaxWidth=1920&MaxHeight=1088" in url, url)
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
 }

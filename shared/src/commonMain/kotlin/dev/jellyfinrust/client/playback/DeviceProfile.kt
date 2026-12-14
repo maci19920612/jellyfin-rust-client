@@ -277,21 +277,22 @@ private fun levelNumber(codec: String, level: Int): Int? {
 fun isHardwareDecoder(name: String, flag: Boolean?): Boolean {
     flag?.let { return it }
     val n = name.lowercase()
-    return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || ".sw." in n || "swvdec" in n || n.startsWith("omx.ffmpeg."))
+    return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.startsWith("c2.google.") || ".sw." in n || "swvdec" in n || n.startsWith("omx.ffmpeg."))
 }
 
 /** One entry per codec, in order of first appearance: the union of the profiles and the best level and size of every decoder. */
 fun mergeVideoCapabilities(all: List<VideoCodecCapability>): List<VideoCodecCapability> =
     all.groupBy { it.codec }.map { (codec, list) ->
+        val sized = list.filter { it.hardware }.ifEmpty { list }
         VideoCodecCapability(
             codec = codec,
             profiles = list.flatMapTo(LinkedHashSet()) { it.profiles },
             maxLevel = list.mapNotNull { it.maxLevel }.maxOrNull(),
             // The size the hardware decodes; a codec with no hardware decoder has the software one's.
-            maxWidth = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.maxWidth },
-            maxHeight = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.maxHeight },
-            transcodeWidth = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.transcodeWidth },
-            transcodeHeight = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.transcodeHeight },
+            maxWidth = sized.maxOf { it.maxWidth },
+            maxHeight = sized.maxOf { it.maxHeight },
+            transcodeWidth = sized.maxOf { it.transcodeWidth },
+            transcodeHeight = sized.maxOf { it.transcodeHeight },
             tenBit = list.any { it.tenBit },
             hardware = list.any { it.hardware },
             profileLevels = buildMap { for (c in list) for ((p, l) in c.profileLevels) put(p, maxOf(this[p] ?: 0, l)) },

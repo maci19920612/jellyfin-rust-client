@@ -115,6 +115,17 @@ class PlaybackNegotiationTest {
     }
 
     @Test
+    fun aLinkThatAsksForMoreThanTheDeviceDecodesIsBroughtDownToItAndOneThatAsksForLessIsKept() = runTest {
+        // Upstream Jellyfin copies the profile's orientation-free 1920 x 1920 into the link: a 4:3 2880 x 2160 would become 1920 x 1440.
+        val upstream = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1920&maxHeight=1920"}],"PlaySessionId":"p"}""")
+        val url = (sized(upstream, 1920 to 1088, 2880 to 2160).resolve("m1").source as PlaybackSource.Remote).url
+        assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1920&maxHeight=1088", url)
+        // One that already asks for a smaller picture stays; a missing side is added.
+        val half = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&MaxHeight=720"}],"PlaySessionId":"p"}""")
+        assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&MaxHeight=720&MaxWidth=1920", (sized(half, 1920 to 1088, 2880 to 2160).resolve("m1").source as PlaybackSource.Remote).url)
+    }
+
+    @Test
     fun aPictureTheDeviceDecodesAsItIsKeepsTheServersH264StreamCopy() = runTest {
         // rust-impl only copies H.264 when no size is asked for.
         for (picture in listOf(1920 to 1080, 1280 to 720, 1920 to 1088)) {
@@ -124,6 +135,8 @@ class PlaybackNegotiationTest {
         // A portrait picture that fits the bound turned round fits too; one that doesn't is scaled.
         assertTrue("MaxHeight" !in (sized(transcodeOnly, 1920 to 1088, 1080 to 1920).resolve("m1").source as PlaybackSource.Remote).url)
         assertTrue("MaxHeight" in (sized(transcodeOnly, 1920 to 1088, 2160 to 3840).resolve("m1").source as PlaybackSource.Remote).url)
+        // 4:3 1920 x 1440 does not fit 1920 x 1088 either way round (a square bound would let it through).
+        assertTrue("MaxHeight=1088" in (sized(transcodeOnly, 1920 to 1088, 1920 to 1440).resolve("m1").source as PlaybackSource.Remote).url)
         // Too wide alone is too large; a picture of unknown size is left alone.
         assertTrue("MaxWidth" in (sized(transcodeOnly, 1920 to 1088, 2560 to 1080).resolve("m1").source as PlaybackSource.Remote).url)
         assertTrue("MaxHeight" !in (sized(transcodeOnly, 1920 to 1088, null).resolve("m1").source as PlaybackSource.Remote).url)

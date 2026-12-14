@@ -127,7 +127,7 @@ class PlaybackSourceResolver(
             var out = link
             fun add(param: String) { out += (if ('?' in out) "&" else "?") + param }
             // A picture larger than the device decodes is scaled down (unless the link says a size); any size turns off the server's H.264 stream copy, so a picture that fits asks for none.
-            if (size != null && exceeds(streams, size) && "maxwidth=" !in link.lowercase() && "maxheight=" !in link.lowercase()) { add("MaxWidth=${size.first}"); add("MaxHeight=${size.second}") }
+            if (size != null && exceeds(streams, size)) out = boundedTo(out, size)
             if (shift != null) add(shift)
             out
         }
@@ -222,6 +222,30 @@ class PlaybackSourceResolver(
             answered.supportsDirectPlay == false && transcode != null -> plan(PlayMethod.Transcode, transcode)
             else -> plan(PlayMethod.DirectPlay, null) // the server didn't say: the original, with the session it gave
         }
+    }
+
+    /**
+     * [link] with its MaxWidth and MaxHeight brought down to [size], or added: upstream Jellyfin copies the profile's orientation-free
+     * bound (1920 x 1920) into the link, which would let a 4:3 picture through at 1920 x 1440. A smaller size the link asks for stays.
+     */
+    private fun boundedTo(link: String, size: Pair<Int, Int>): String {
+        val base = link.substringBefore('?')
+        val params = if ('?' in link) link.substringAfter('?').split('&').toMutableList() else mutableListOf()
+        var width = false
+        var height = false
+        for (i in params.indices) {
+            val name = params[i].substringBefore('=')
+            val limit = when (name.lowercase()) {
+                "maxwidth" -> size.first.also { width = true }
+                "maxheight" -> size.second.also { height = true }
+                else -> continue
+            }
+            val asked = params[i].substringAfter('=', "").toIntOrNull()
+            if (asked == null || asked > limit) params[i] = "$name=$limit"
+        }
+        if (!width) params += "MaxWidth=${size.first}"
+        if (!height) params += "MaxHeight=${size.second}"
+        return base + "?" + params.joinToString("&")
     }
 
     /** Whether the video is known to be larger than [size] (width, height); a picture of unknown size is not. */
