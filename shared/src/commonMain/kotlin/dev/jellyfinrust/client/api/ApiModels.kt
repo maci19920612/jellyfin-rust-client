@@ -87,6 +87,8 @@ data class MediaStream(
     @SerialName("DisplayTitle") val displayTitle: String? = null,
     @SerialName("IsExternal") val isExternal: Boolean = false,
     @SerialName("IsDefault") val isDefault: Boolean = false,
+    @SerialName("IsForced") val isForced: Boolean = false,
+    @SerialName("Channels") val channels: Int? = null,
 )
 
 @Serializable
