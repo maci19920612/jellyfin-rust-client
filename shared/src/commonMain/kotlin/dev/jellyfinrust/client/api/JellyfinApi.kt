@@ -497,7 +497,7 @@ class JellyfinApi(
         const val REPORT_TIMEOUT_MS = 3_000L
         /** PlaybackInfo is asked right before playing, so a slow answer isn't worth waiting for: the original file plays then. */
         const val PLAYBACK_INFO_TIMEOUT_MS = 6_000L
-        private const val BITRATE_TEST_TIMEOUT_MS = 8_000L
+        private const val BITRATE_TEST_TIMEOUT_MS = 4_000L
         private const val BITRATE_TEST_CHUNK = 64 * 1024
         private const val MAX_POST_REDIRECTS = 5
         /** Episodes per page, with their media sources (a few KB each). */

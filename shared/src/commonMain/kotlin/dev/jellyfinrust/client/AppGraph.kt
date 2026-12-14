@@ -111,7 +111,7 @@ class AppGraph private constructor(
         )
         subtitlePrefs = SubtitlePrefsStore(database.keyValueDao()) { api.subtitlePrefs() }
         val clock = kotlin.time.TimeSource.Monotonic.markNow()
-        streamingBitrate = StreamingBitrate(download = { api.bitrateTestDownload(it) }, now = { clock.elapsedNow().inWholeMilliseconds })
+        streamingBitrate = StreamingBitrate(download = { api.bitrateTestDownload(it) }, now = { clock.elapsedNow().inWholeMilliseconds }, scope = scope)
         downloadManager = DownloadManager(
             scope = scope,
             dao = database.downloadDao(),

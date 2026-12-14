@@ -7,6 +7,8 @@ import dev.jellyfinrust.client.api.PlaybackReport
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.pendingWorkShutdownHook
+import kotlinx.serialization.json.jsonObject
+import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.testing.FakePlatformServices
@@ -91,9 +93,9 @@ class PlayerWiringTest {
         return graph to scope
     }
 
-    private suspend fun open(graph: AppGraph, restart: Boolean = false): PlayerModel = withContext(Dispatchers.Main) {
+    private suspend fun open(graph: AppGraph, restart: Boolean = false, bitrateWaitMs: Long = 6_000L): PlayerModel = withContext(Dispatchers.Main) {
         graph.navigator.push(Route.Player("m1"))
-        graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", restart) }
+        graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", restart, bitrateWaitMs) }
     }
 
     @Test
@@ -450,6 +452,34 @@ class PlayerWiringTest {
         until("another request when the item opened again") { prefsRequests() > beforeSecond }
         until("the new preference stored") { graph.subtitlePrefs.stored(owner).language == "eng" }
         assertEquals(listOf("subtitle=2"), openAndSubtitleChosen(), "the refreshed English preference")
+        scope.cancel()
+    }
+
+    @Test
+    fun aBandwidthTestTooSlowToWaitForStillFinishesAndIsUsedByTheNextPlay() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val player = FakeVideoPlayer()
+        val (graph, scope) = transcodingGraph(server, player)
+        // 100 kB take 1.5 s here: slower than a play waits (0.3 s in this test), but it does arrive.
+        server.on("/Playback/BitrateTest") { delay(1_500); respond(ByteArray(500_000), HttpStatusCode.OK) }
+        val started = System.nanoTime()
+        open(graph, bitrateWaitMs = 300)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 1_400, "the play did not wait for the whole test")
+        val first = server.requests.first { it.url.encodedPath == "/Items/m1/PlaybackInfo" }
+        assertEquals(StreamingBitrate.DEFAULT_BITRATE.toString(), ApiJson.parseToJsonElement((first.body as TextContent).text).jsonObject["MaxStreamingBitrate"].toString())
+        // The measurement went on in the app, and its result is kept: the next play asks with it, without testing again.
+        withTimeout(5_000) { while (server.requests.count { it.url.encodedPath == "/Items/m1/PlaybackInfo" } < 1 || graph.streamingBitrate.cachedFor(graph.sessionRepository.session.value!!.serverId + graph.sessionRepository.session.value!!.userId) == null) delay(20) }
+        val tests = server.requests.count { it.url.encodedPath == "/Playback/BitrateTest" }
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        player.opened = null
+        open(graph, bitrateWaitMs = 300)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        val second = server.requests.last { it.url.encodedPath == "/Items/m1/PlaybackInfo" }
+        val limit = ApiJson.parseToJsonElement((second.body as TextContent).text).jsonObject["MaxStreamingBitrate"]!!.toString().toLong()
+        assertTrue(limit < StreamingBitrate.DEFAULT_BITRATE, "limit $limit")
+        assertEquals(tests, server.requests.count { it.url.encodedPath == "/Playback/BitrateTest" })
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
         scope.cancel()
     }
 }

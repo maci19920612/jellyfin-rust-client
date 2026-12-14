@@ -1,6 +1,10 @@
 package dev.jellyfinrust.client.playback
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The most the connection can stream, as the web measures it: time a download from the server's
@@ -12,10 +16,27 @@ import kotlinx.coroutines.CancellationException
 class StreamingBitrate(
     private val download: suspend (sizeBytes: Int) -> Long,
     private val now: () -> Long,
+    /** Where a measurement runs when [limitWithin] is used: it goes on after the caller stops waiting, so its result is kept for the next play. */
+    private val scope: CoroutineScope? = null,
 ) {
     private class Entry(val bitrate: Long, val expiresAt: Long)
 
     private val entries = HashMap<String, Entry>()
+
+    /** The kept limit of [owner], or null when there is none (or it has run out). */
+    fun cachedFor(owner: String): Long? = entries[owner]?.takeIf { it.expiresAt > now() }?.bitrate
+
+    private val running = HashMap<String, Deferred<Long>>()
+
+    /**
+     * [limit], but a caller waits at most [waitMs] (and then gets [DEFAULT_BITRATE]): the measurement runs in [scope] and
+     * finishes anyway, so a link too slow to wait for is measured once and the result is used by the next play.
+     */
+    suspend fun limitWithin(owner: String, waitMs: Long): Long {
+        cachedFor(owner)?.let { return it }
+        val measuring = running[owner]?.takeIf { it.isActive } ?: (scope ?: return limit(owner)).async { limit(owner) }.also { running[owner] = it }
+        return withTimeoutOrNull(waitMs) { measuring.await() } ?: DEFAULT_BITRATE
+    }
 
     /** The limit in bit/s for [owner] (a server and user), measured when there is no fresh one. */
     suspend fun limit(owner: String): Long {

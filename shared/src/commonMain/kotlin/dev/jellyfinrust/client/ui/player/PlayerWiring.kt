@@ -3,7 +3,6 @@ package dev.jellyfinrust.client.ui.player
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
-import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.buildDeviceProfile
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
 import dev.jellyfinrust.client.ui.navigation.Route
@@ -11,7 +10,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
-fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false): PlayerModel {
+fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS): PlayerModel {
     val session = { graph.sessionRepository.session.value }
     return PlayerModel(
         itemId = itemId,
@@ -26,7 +25,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false): Play
                 // Measured once in a while; a play never waits long for it, and a slow test only leaves the limit it assumes.
                 bitrateLimit = {
                     val owner = session()?.let { it.serverId + it.userId }.orEmpty()
-                    withTimeoutOrNull(BITRATE_WAIT_MS) { graph.streamingBitrate.limit(owner) } ?: StreamingBitrate.DEFAULT_BITRATE
+                    graph.streamingBitrate.limitWithin(owner, bitrateWaitMs)
                 },
                 profile = { limit -> buildDeviceProfile(graph.platform.deviceCapabilities(), graph.platform.deviceName, limit) },
                 maxVideoSize = { graph.platform.deviceCapabilities().video.firstOrNull { it.codec == "h264" }?.let { it.maxWidth to it.maxHeight } },
