@@ -148,6 +148,18 @@ class PlayerTrickplayUiTest {
     }
 
     @Test
+    fun hoverStillPreviewsAfterTheSheetsChangeStraightToOthers() = runComposeUiTest {
+        var current by mutableStateOf(ui)
+        setContent { JellyfinTheme { Box(Modifier.width(800.dp)) { PlayerControls(current, onAction = {}, onSeekTo = {}, onSelectAudio = {}, onSelectSubtitle = {}, onVolume = {}) } } }
+        onNodeWithTag("player.seek").performMouseInput { moveTo(center) }
+        onNodeWithTag("player.preview").assertIsDisplayed()
+        current = ui.copy(trickplay = trickplay.copy(itemId = "m2", mediaSourceId = "m2")) // the next episode, resolved at once
+        waitForIdle()
+        onNodeWithTag("player.seek").performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(width * 0.3f, centerY)) }
+        onNodeWithTag("player.preview").assertIsDisplayed()
+    }
+
+    @Test
     fun withoutTrickplayDraggingShowsNoPreview() = runComposeUiTest {
         show(ui.copy(trickplay = null))
         onNodeWithTag("player.seek").performTouchInput {

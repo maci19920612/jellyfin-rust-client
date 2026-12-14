@@ -255,7 +255,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
                 width = it.size.width
             }
             .then(
-                if (trickplay == null) Modifier else Modifier.pointerInput(thumbInset) {
+                if (trickplay == null) Modifier else Modifier.pointerInput(thumbInset, trickplay) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
