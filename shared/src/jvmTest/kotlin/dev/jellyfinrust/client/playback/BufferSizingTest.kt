@@ -24,7 +24,13 @@ class BufferSizingTest {
     }
 
     @Test
-    fun neverBelowWhatSmoothPlaybackNeeds() {
+    fun aDefaultUnderTheFloorStaysAsItIs() {
+        val audioOnly = 13_107_200 // 12.5 MB
+        assertEquals(audioOnly, videoBufferBytes(audioOnly, memoryClassMb = 32))
+    }
+
+    @Test
+    fun theHeapShareHasAFloor() {
         assertEquals(16 * mb, videoBufferBytes(streamDefault, memoryClassMb = 32))
     }
 }

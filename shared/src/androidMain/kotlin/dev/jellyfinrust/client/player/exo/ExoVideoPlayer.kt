@@ -240,7 +240,4 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
 private class HeapCappedLoadControl(private val memoryClassMb: Int) : DefaultLoadControl() {
     override fun calculateTargetBufferBytes(parameters: LoadControl.Parameters, trackSelectionArray: Array<out ExoTrackSelection?>): Int =
         videoBufferBytes(super.calculateTargetBufferBytes(parameters, trackSelectionArray), memoryClassMb)
-
-    override fun calculateTargetBufferBytes(trackSelectionArray: Array<out ExoTrackSelection?>): Int =
-        videoBufferBytes(super.calculateTargetBufferBytes(trackSelectionArray), memoryClassMb)
 }

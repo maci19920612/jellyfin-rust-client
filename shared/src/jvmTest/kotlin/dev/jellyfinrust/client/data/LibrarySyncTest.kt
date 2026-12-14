@@ -138,6 +138,7 @@ class LibrarySyncTest {
         advanceTimeBy(10_001)
         runCurrent()
         val first = server.calls.size
+        assertEquals(true, first > 0)
 
         owner.value = null; runCurrent()
         now += LibrarySync.INTERVAL_MS
