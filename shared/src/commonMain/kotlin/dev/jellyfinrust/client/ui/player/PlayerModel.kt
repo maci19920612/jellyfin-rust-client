@@ -621,7 +621,9 @@ class PlayerModel(
         // A restart is on its way: the pick moves it (the player is stopped, and its position is not where the restart is going).
         val target = reopenTargetMs
         if (reopenJob?.isActive == true && target != null) {
-            if (id != pendingChoice?.audioStreamIndex) reopen(PlaybackChoice(audioStreamIndex = id, startPositionMs = target), target)
+            // The menu is the transcode's streams (ids are stream indexes) or, after a fallback from a direct play, still the player's tracks.
+            val stream = if (current.value.audioChoices != null) id else audioMenu(current.value.streams, current.value.player.audioTracks).firstOrNull { it.id == id }?.streamIndex
+            if (stream != null && stream != pendingChoice?.audioStreamIndex) reopen(PlaybackChoice(audioStreamIndex = stream, startPositionMs = target), target)
             return
         }
         val resolved = playing

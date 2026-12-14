@@ -714,4 +714,29 @@ class PlayerModelPlayMethodTest {
         assertEquals(310_000L, resolver.choices.last().startPositionMs, resolver.choices.toString())
         m.dispose()
     }
+
+    @Test
+    fun anAudioPickDuringAFallbackRestartIsTheStreamBehindThePlayersTrackNotItsId() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val resolver = Recorder().also { it.first = direct; it.onChoice = { gate.await(); transcoded } }
+        val m = model(resolver)
+        runCurrent()
+        val tracks = listOf(
+            dev.jellyfinrust.client.playback.Track(0, null, "eng", "eac3", selected = false, external = false),
+            dev.jellyfinrust.client.playback.Track(1, null, "hun", "aac", selected = true, external = false),
+        )
+        state(PlayerStatus.Playing, positionMs = 42_000, audio = tracks)
+        runCurrent()
+        state(PlayerStatus.Error, positionMs = 42_500, decodeFailure = true, audio = tracks)
+        runCurrent() // the fallback is on its way; the menu still lists the direct play's track ids
+        m.selectAudio(1) // the Hungarian track already playing: nothing to restart
+        m.selectAudio(0) // English: its menu id is the player's track id 0, which is stream 1 (stream 0 is the video)
+        m.selectAudio(7) // a track the menu never had
+        gate.complete(Unit)
+        settle()
+        assertEquals(1, resolver.choices.last().audioStreamIndex, resolver.choices.toString())
+        assertTrue(resolver.choices.none { it.audioStreamIndex == 0 || it.audioStreamIndex == 7 }, resolver.choices.toString())
+        assertTrue(fake.calls.none { it.startsWith("audio=") }, fake.calls.toString())
+        m.dispose()
+    }
 }
