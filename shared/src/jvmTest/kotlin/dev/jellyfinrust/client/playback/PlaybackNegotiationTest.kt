@@ -126,6 +126,16 @@ class PlaybackNegotiationTest {
     }
 
     @Test
+    fun aPortraitPictureIsScaledToTheBoundTurnedRoundNotToTheLandscapeOne() = runTest {
+        // 2160 x 3840 at 1920 x 1088 would come out 612 x 1088: turned round the bound is 1088 x 1920, and the server (which scales by height) gives 1080 x 1920.
+        val upstream = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1920&MaxHeight=1920"}],"PlaySessionId":"p"}""")
+        assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1088&MaxHeight=1920", (sized(upstream, 1920 to 1088, 2160 to 3840).resolve("m1").source as PlaybackSource.Remote).url)
+        assertTrue((sized(transcodeOnly, 1920 to 1088, 2160 to 3840).resolve("m1").source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1088&MaxHeight=1920"))
+        // A landscape picture keeps the bound as it is.
+        assertTrue((sized(transcodeOnly, 1920 to 1088, 3840 to 2160).resolve("m1").source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1088"))
+    }
+
+    @Test
     fun aPictureTheDeviceDecodesAsItIsKeepsTheServersH264StreamCopy() = runTest {
         // rust-impl only copies H.264 when no size is asked for.
         for (picture in listOf(1920 to 1080, 1280 to 720, 1920 to 1088)) {

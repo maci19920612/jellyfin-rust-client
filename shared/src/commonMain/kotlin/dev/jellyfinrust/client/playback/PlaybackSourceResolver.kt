@@ -127,7 +127,7 @@ class PlaybackSourceResolver(
             var out = link
             fun add(param: String) { out += (if ('?' in out) "&" else "?") + param }
             // A picture larger than the device decodes is scaled down (unless the link says a size); any size turns off the server's H.264 stream copy, so a picture that fits asks for none.
-            if (size != null && exceeds(streams, size)) out = boundedTo(out, size)
+            if (size != null && exceeds(streams, size)) out = boundedTo(out, turnedLikeThePicture(streams, size))
             if (shift != null) add(shift)
             out
         }
@@ -246,6 +246,12 @@ class PlaybackSourceResolver(
         if (!width) params += "MaxWidth=${size.first}"
         if (!height) params += "MaxHeight=${size.second}"
         return base + "?" + params.joinToString("&")
+    }
+
+    /** [size] turned round for a portrait picture, so it is scaled to 1080 x 1920 and not 612 x 1088 (the server scales by height). */
+    private fun turnedLikeThePicture(streams: List<MediaStream>, size: Pair<Int, Int>): Pair<Int, Int> {
+        val video = streams.firstOrNull { it.type == "Video" }
+        return if ((video?.height ?: 0) > (video?.width ?: 0)) size.second to size.first else size
     }
 
     /** Whether the video is known to be larger than [size] (width, height); a picture of unknown size is not. */

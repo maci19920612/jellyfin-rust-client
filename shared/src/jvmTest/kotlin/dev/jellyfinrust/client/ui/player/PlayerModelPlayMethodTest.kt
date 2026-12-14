@@ -730,6 +730,8 @@ class PlayerModelPlayMethodTest {
         state(PlayerStatus.Error, positionMs = 42_500, decodeFailure = true, audio = tracks)
         runCurrent() // the fallback is on its way; the menu still lists the direct play's track ids
         m.selectAudio(1) // the Hungarian track already playing: nothing to restart
+        runCurrent()
+        assertEquals(1, resolver.choices.size, resolver.choices.toString()) // only the fallback itself
         m.selectAudio(0) // English: its menu id is the player's track id 0, which is stream 1 (stream 0 is the video)
         m.selectAudio(7) // a track the menu never had
         gate.complete(Unit)

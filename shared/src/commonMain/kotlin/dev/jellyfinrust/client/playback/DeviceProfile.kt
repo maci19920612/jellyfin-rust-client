@@ -277,7 +277,7 @@ private fun levelNumber(codec: String, level: Int): Int? {
 fun isHardwareDecoder(name: String, flag: Boolean?): Boolean {
     flag?.let { return it }
     val n = name.lowercase()
-    return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.startsWith("c2.google.") || ".sw." in n || "swvdec" in n || n.startsWith("omx.ffmpeg."))
+    return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || ".sw." in n || "swvdec" in n || n.startsWith("omx.ffmpeg."))
 }
 
 /** One entry per codec, in order of first appearance: the union of the profiles and the best level and size of every decoder. */
