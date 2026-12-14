@@ -274,11 +274,10 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull() ?: continue
                             if (change.type != PointerType.Mouse && change.type != PointerType.Stylus) continue
-                            // Only a position over the bar hovers: a pressed drag also reports moves, and the
-                            // release, outside it, and no Exit follows those.
-                            val inside = event.type != PointerEventType.Exit &&
-                                change.position.x in 0f..size.width.toFloat() && change.position.y in 0f..size.height.toFloat()
-                            hovered = if (inside) seekFraction(change.position.x, size.width.toFloat(), thumbInset) else null
+                            hovered = hoverFraction(
+                                event.type, change.type, change.position.x, change.position.y,
+                                size.width.toFloat(), size.height.toFloat(), thumbInset,
+                            )
                         }
                     }
                 },
@@ -307,6 +306,18 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
 }
 
 private val THUMB_INSET = 7.dp
+
+/**
+ * Where the mouse or pen hovers the bar (0-1), or null when it doesn't. Only a position over the bar
+ * hovers: a pressed drag also reports moves, and the release, outside it, and no Exit follows those.
+ * A pen that lifts has left: one without hover support sends no Exit, so the hold on the controls
+ * would never end.
+ */
+internal fun hoverFraction(type: PointerEventType, pointer: PointerType, x: Float, y: Float, width: Float, height: Float, inset: Float): Float? {
+    val inside = type != PointerEventType.Exit && x in 0f..width && y in 0f..height
+    if (!inside || (pointer == PointerType.Stylus && type == PointerEventType.Release)) return null
+    return seekFraction(x, width, inset)
+}
 
 /** The position (0-1) a pointer [x] px into a bar [width] px wide points at: the thumb's centre runs from [inset] into the bar to [inset] before its end. */
 internal fun seekFraction(x: Float, width: Float, inset: Float): Float {
