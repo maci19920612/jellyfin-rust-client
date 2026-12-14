@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
@@ -46,6 +47,15 @@ class LibraryScreenUiTest {
         setContent { JellyfinTheme { LibraryContent("Movies", state, LazyGridState(), { null }, {}, {}, {}, downloaded = { it.id == "m1" }) } }
         onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Kept")), useUnmergedTree = true).assertExists()
         onNode(hasTestTag("poster.downloaded") and hasAnyAncestor(hasTestTag("poster.Streamed")), useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPlayedItemShowsTheWatchedCheckAndAnUnplayedOneDoesNot() = runComposeUiTest {
+        val seen = movie("m1", "Seen").copy(userData = UserItemDataDto(played = true))
+        val state = LibraryState(items = listOf(seen, movie("m2", "Unseen")), endReached = true)
+        setContent { JellyfinTheme { LibraryContent("Movies", state, LazyGridState(), { null }, {}, {}, {}) } }
+        onNode(hasTestTag("poster.played") and hasAnyAncestor(hasTestTag("poster.Seen")), useUnmergedTree = true).assertExists()
+        onNode(hasTestTag("poster.played") and hasAnyAncestor(hasTestTag("poster.Unseen")), useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

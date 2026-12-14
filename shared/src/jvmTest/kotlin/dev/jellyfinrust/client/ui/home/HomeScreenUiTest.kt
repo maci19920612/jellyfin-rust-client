@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.home
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.data.HomeData
 import dev.jellyfinrust.client.data.LatestRow
 import dev.jellyfinrust.client.testing.episode
@@ -50,6 +52,23 @@ class HomeScreenUiTest {
         val tall = onNodeWithTag("poster.Test Movie", useUnmergedTree = true).fetchSemanticsNode().children.first().size
         assertTrue(wide.width > wide.height, "Continue Watching is 16:9")
         assertTrue(tall.height > tall.width, "Recently Added is 2:3")
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.playedBadgeIn(title: String) = onAllNodes(hasTestTag("poster.played") and hasAnyAncestor(hasTestTag("poster.$title")), useUnmergedTree = true)
+
+    @Test
+    fun aPlayedItemShowsTheWatchedCheckAndAnUnplayedOneDoesNot() = runComposeUiTest {
+        val played = UserItemDataDto(played = true)
+        val watched = data.copy(
+            resume = listOf(episode("e1", name = "Pilot", played = true)),
+            latest = listOf(LatestRow(library("l1", "Movies", "movies"), listOf(movie("m1", "Test Movie").copy(userData = played), movie("m2", "Other Movie")))),
+        )
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(watched), { null }, {}, {}) } }
+        playedBadgeIn("Pilot").assertCountEquals(1) // a landscape card
+        playedBadgeIn("Second").assertCountEquals(0)
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3)
+        playedBadgeIn("Test Movie").assertCountEquals(1) // a poster
+        playedBadgeIn("Other Movie").assertCountEquals(0)
     }
 
     @Test
