@@ -45,6 +45,7 @@ import dev.jellyfinrust.client.ui.details.MovieDetailsModel
 import dev.jellyfinrust.client.ui.details.MovieDetailsScreen
 import dev.jellyfinrust.client.ui.details.SeriesDetailsModel
 import dev.jellyfinrust.client.ui.details.SeriesDetailsScreen
+import dev.jellyfinrust.client.ui.components.libraryModel
 import dev.jellyfinrust.client.ui.components.posterModel
 import dev.jellyfinrust.client.ui.components.posterWidthPx
 import dev.jellyfinrust.client.ui.home.HomeModel
@@ -101,9 +102,7 @@ fun App(graph: AppGraph) {
     val landscapeWidth = posterWidthPx(272.dp)
     val landscapeFor: (BaseItemDto) -> Any? = { item -> session?.let { landscapeModel(it, item, landscapeWidth) } }
     val libraryWidth = posterWidthPx(264.dp)
-    val libraryImageFor: (BaseItemDto) -> Any? = { library ->
-        session?.let { s -> library.imageTags["Primary"]?.let { ApiUrls.image(s.serverUrl, library.id, tag = it, fillWidth = libraryWidth, fillHeight = libraryWidth * 9 / 16) } }
-    }
+    val libraryImageFor: (BaseItemDto, BaseItemDto?) -> Any? = { library, cover -> session?.let { libraryModel(it, library, cover, libraryWidth) } }
     val play: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id)) }
     val restart: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id, restart = true)) }
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }

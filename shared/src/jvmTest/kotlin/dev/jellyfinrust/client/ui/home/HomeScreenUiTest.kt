@@ -80,6 +80,23 @@ class HomeScreenUiTest {
     }
 
     @Test
+    fun aLibraryTileIsCoveredByItsNewestItem() = runComposeUiTest {
+        // rust-impl never lists a library's own image: the web covers the tile with the newest item's poster.
+        val covers = mutableMapOf<String, String?>()
+        val twoLibraries = data.copy(
+            libraries = listOf(library("l1", "Movies", "movies"), library("l2", "Shows", "tvshows")),
+            latest = listOf(LatestRow(library("l1", "Movies", "movies"), listOf(movie("m1"), movie("m9")))),
+        )
+        setContent {
+            JellyfinTheme {
+                HomeContent(Loadable.Ready(twoLibraries), { null }, {}, {}, libraryModel = { library, cover -> covers[library.id] = cover?.id; null })
+            }
+        }
+        waitForIdle()
+        assertEquals(mapOf<String, String?>("l1" to "m1", "l2" to null), covers)
+    }
+
+    @Test
     fun clickOpensItem() = runComposeUiTest {
         var opened: String? = null
         setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, { opened = it.id }, {}) } }

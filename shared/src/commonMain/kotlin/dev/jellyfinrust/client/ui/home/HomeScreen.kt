@@ -50,7 +50,7 @@ fun HomeScreen(
     onOpen: (BaseItemDto) -> Unit,
     downloaded: (BaseItemDto) -> Boolean = { false },
     landscapeModel: (BaseItemDto) -> Any? = { null },
-    libraryModel: (BaseItemDto) -> Any? = { null },
+    libraryModel: (library: BaseItemDto, cover: BaseItemDto?) -> Any? = { _, _ -> null },
     onOpenLibrary: (BaseItemDto) -> Unit = {},
     available: (BaseItemDto) -> Boolean = { true },
 ) {
@@ -67,7 +67,7 @@ fun HomeContent(
     onRetry: () -> Unit,
     downloaded: (BaseItemDto) -> Boolean = { false },
     landscapeModel: (BaseItemDto) -> Any? = { null },
-    libraryModel: (BaseItemDto) -> Any? = { null },
+    libraryModel: (library: BaseItemDto, cover: BaseItemDto?) -> Any? = { _, _ -> null },
     onOpenLibrary: (BaseItemDto) -> Unit = {},
     /** Whether an item can be opened now; the rest are greyed (offline, not downloaded). Libraries always open. */
     available: (BaseItemDto) -> Boolean = { true },
@@ -87,7 +87,7 @@ fun HomeContent(
                 if (data.libraries.isNotEmpty()) {
                     item(key = "media") {
                         Section("My Media") {
-                            items(data.libraries, key = { it.id }) { library -> LibraryTile(library, libraryModel(library)) { onOpenLibrary(library) } }
+                            items(data.libraries, key = { it.id }) { library -> LibraryTile(library, libraryModel(library, data.latest.firstOrNull { it.library.id == library.id }?.items?.firstOrNull())) { onOpenLibrary(library) } }
                         }
                     }
                 }

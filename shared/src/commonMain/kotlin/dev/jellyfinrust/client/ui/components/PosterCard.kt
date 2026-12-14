@@ -84,6 +84,19 @@ fun landscapeModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     return ApiUrls.image(session.serverUrl, item.id, type = type, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
 }
 
+/**
+ * A library tile's 16:9 cover: the library's own image, else the poster of [cover], its newest item
+ * (rust-impl never lists a library image; the web does the same). Null when there is neither.
+ */
+fun libraryModel(session: Session, library: BaseItemDto, cover: BaseItemDto?, widthPx: Int): String? {
+    val (id, tag) = when {
+        library.imageTags["Primary"] != null -> library.id to library.imageTags.getValue("Primary")
+        cover != null -> cover.id to cover.imageTags["Primary"]
+        else -> return null
+    }
+    return ApiUrls.image(session.serverUrl, id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
+}
+
 /** A wide backdrop resized by the server; untagged for a movie or series without a tag, which the server may still make. */
 fun backdropModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     val tag = item.backdropImageTags.firstOrNull() ?: if (item.type == "Movie" || item.type == "Series") null else return null

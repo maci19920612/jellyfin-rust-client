@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.library
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.series
 import dev.jellyfinrust.client.testing.testSession
@@ -164,6 +165,24 @@ class PosterCardUiTest {
             backdropModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 800),
         )
         assertNull(backdropModel(testSession, episode("e1"), widthPx = 800))
+    }
+
+    @Test
+    fun aLibraryTileUsesItsOwnImageElseTheNewestItemsPoster() {
+        val lib = library("l1", "Movies", "movies")
+        assertEquals(
+            "http://h/Items/l1/Images/Primary?fillWidth=400&fillHeight=225&quality=80&tag=t",
+            libraryModel(testSession, lib.copy(imageTags = mapOf("Primary" to "t")), movie("m1"), widthPx = 400),
+        )
+        assertEquals(
+            "http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=225&quality=80&tag=tag-m1",
+            libraryModel(testSession, lib, movie("m1"), widthPx = 400),
+        )
+        assertEquals(
+            "http://h/Items/s1/Images/Primary?fillWidth=400&fillHeight=225&quality=80",
+            libraryModel(testSession, lib, series("s1").copy(imageTags = emptyMap()), widthPx = 400),
+        )
+        assertNull(libraryModel(testSession, lib, null, widthPx = 400))
     }
 
     @Test
