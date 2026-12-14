@@ -66,6 +66,7 @@ class LibrarySync(
     ) {
         scope.launch {
             var waitedFor: Pair<String, String>? = null // the owner whose first run has had its wait
+            launch { owner.collect { if (it == null) waitedFor = null } } // signing back in is a new start
             combine(owner, connection) { who, state -> who.takeIf { state == ConnectionState.Online } }
                 .distinctUntilChanged()
                 .collectLatest { who ->

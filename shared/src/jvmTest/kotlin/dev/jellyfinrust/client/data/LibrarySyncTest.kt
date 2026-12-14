@@ -130,6 +130,25 @@ class LibrarySyncTest {
     }
 
     @Test
+    fun signingBackInWaitsAgain() = runTest {
+        val state = MutableStateFlow(ConnectionState.Online)
+        val owner = MutableStateFlow<Pair<String, String>?>("srv" to "u1")
+        var now = 0L
+        sync().start(backgroundScope, owner, state, MemoryKeyValues(), clock = { now }, startDelayMs = 10_000)
+        advanceTimeBy(10_001)
+        runCurrent()
+        val first = server.calls.size
+
+        owner.value = null; runCurrent()
+        now += LibrarySync.INTERVAL_MS
+        owner.value = "srv" to "u1"; runCurrent()
+        assertEquals(first, server.calls.size, "a new sign-in waits first")
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(2 * first, server.calls.size)
+    }
+
+    @Test
     fun pausesBetweenPagesSoItNeverHogsAWeakProcessor() = runTest {
         sync(pauseMs = 100).saveAll()
         val fetches = server.calls.count { !it.startsWith("seasons") }

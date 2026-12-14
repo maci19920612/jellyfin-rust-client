@@ -13,7 +13,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
@@ -82,12 +85,8 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
         main.post {
             val app = context.applicationContext
             val memoryClass = (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
-            // The buffer's size, not just its length in seconds, is capped: without prioritizing time over size a
-            // high bitrate stops loading at the cap instead of filling a small heap up to the minimum duration.
-            val loadControl = DefaultLoadControl.Builder()
-                .setTargetBufferBytes(videoBufferBytes(memoryClass, DefaultLoadControl.DEFAULT_MUXED_BUFFER_SIZE))
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .build()
+            // Every Media3 default stays (streams and local files differ); only the buffer's size is capped to the heap.
+            val loadControl = HeapCappedLoadControl(memoryClass)
             exo = ExoPlayer.Builder(app).setLoadControl(loadControl).build().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
@@ -234,4 +233,14 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     private companion object {
         const val TICK_MS = 500L
     }
+}
+
+/** Media3's own load control, with the target buffer size capped by [videoBufferBytes]. */
+@OptIn(UnstableApi::class)
+private class HeapCappedLoadControl(private val memoryClassMb: Int) : DefaultLoadControl() {
+    override fun calculateTargetBufferBytes(parameters: LoadControl.Parameters, trackSelectionArray: Array<out ExoTrackSelection?>): Int =
+        videoBufferBytes(super.calculateTargetBufferBytes(parameters, trackSelectionArray), memoryClassMb)
+
+    override fun calculateTargetBufferBytes(trackSelectionArray: Array<out ExoTrackSelection?>): Int =
+        videoBufferBytes(super.calculateTargetBufferBytes(trackSelectionArray), memoryClassMb)
 }

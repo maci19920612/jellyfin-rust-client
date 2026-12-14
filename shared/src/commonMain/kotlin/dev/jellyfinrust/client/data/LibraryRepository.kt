@@ -81,6 +81,8 @@ class LibraryRepository(
                 try {
                     return call.await()
                 } catch (_: LeaderCancelled) {
+                    // Only matters on a multi-threaded dispatcher, where the leader's cleanup may not have run yet:
+                    // without it a retry could find the dead call again and spin.
                     // Drop the dead call if it is still the current one, so it can't be found again.
                     withContext(NonCancellable) { librariesLock.withLock { if (librariesCall === call) librariesCall = null } }
                     continue // the caller that was fetching went away: ask again (perhaps as the leader)

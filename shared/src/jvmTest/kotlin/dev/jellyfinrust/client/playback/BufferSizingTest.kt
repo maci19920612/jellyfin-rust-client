@@ -5,20 +5,26 @@ import kotlin.test.assertEquals
 
 class BufferSizingTest {
     private val mb = 1024 * 1024
-    private val ceiling = 144 * mb // Media3's DEFAULT_MUXED_BUFFER_SIZE
+    private val streamDefault = 144_310_272 // Media3's default for a muxed stream
+    private val localDefault = 32_899_072 // and for a local file
 
     @Test
-    fun aBudgetDeviceBuffersAQuarterOfItsHeap() {
-        assertEquals(48 * mb, videoBufferBytes(memoryClassMb = 192, ceilingBytes = ceiling))
+    fun aStreamOnABudgetTabletIsCappedAtAQuarterOfTheHeap() {
+        assertEquals(48 * mb, videoBufferBytes(streamDefault, memoryClassMb = 192))
+    }
+
+    @Test
+    fun aLocalFileKeepsItsSmallerDefault() {
+        assertEquals(localDefault, videoBufferBytes(localDefault, memoryClassMb = 192))
+    }
+
+    @Test
+    fun aBigHeapKeepsTheDefault() {
+        assertEquals(streamDefault, videoBufferBytes(streamDefault, memoryClassMb = 1024))
     }
 
     @Test
     fun neverBelowWhatSmoothPlaybackNeeds() {
-        assertEquals(16 * mb, videoBufferBytes(memoryClassMb = 32, ceilingBytes = ceiling))
-    }
-
-    @Test
-    fun neverAboveThePlayersOwnDefault() {
-        assertEquals(144 * mb, videoBufferBytes(memoryClassMb = 1024, ceilingBytes = ceiling))
+        assertEquals(16 * mb, videoBufferBytes(streamDefault, memoryClassMb = 32))
     }
 }
