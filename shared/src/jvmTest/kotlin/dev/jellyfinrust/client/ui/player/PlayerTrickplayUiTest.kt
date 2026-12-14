@@ -160,6 +160,36 @@ class PlayerTrickplayUiTest {
     }
 
     @Test
+    fun theBarReportsAHoverOrDragSoTheControlsStayWhileItLasts() = runComposeUiTest {
+        val active = mutableListOf<Boolean>()
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.width(800.dp)) {
+                    PlayerContent(ui, surface = {}, onAction = {}, onSeek = {}, onSeekBarActive = { active += it })
+                }
+            }
+        }
+        onNodeWithTag("player.seek").performMouseInput { moveTo(center) }
+        mainClock.advanceTimeBy(5_000)
+        onNodeWithTag("player.preview").assertIsDisplayed()
+        assertEquals(listOf(true), active.distinct().filter { it })
+        onNodeWithTag("player.seek").performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(width * 0.5f, -200f)) }
+        waitForIdle()
+        assertEquals(false, active.last())
+        // A touch drag held still counts too, and letting go ends it.
+        active.clear()
+        onNodeWithTag("player.seek").performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(width * 0.25f, centerY))
+            moveTo(androidx.compose.ui.geometry.Offset(width * 0.3f, centerY))
+        }
+        mainClock.advanceTimeBy(5_000)
+        assertEquals(true, active.last())
+        onNodeWithTag("player.seek").performTouchInput { up() }
+        waitForIdle()
+        assertEquals(false, active.last())
+    }
+
+    @Test
     fun withoutTrickplayDraggingShowsNoPreview() = runComposeUiTest {
         show(ui.copy(trickplay = null))
         onNodeWithTag("player.seek").performTouchInput {

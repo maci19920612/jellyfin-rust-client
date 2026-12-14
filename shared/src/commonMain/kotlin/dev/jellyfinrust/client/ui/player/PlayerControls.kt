@@ -102,6 +102,7 @@ fun PlayerControls(
     onVolume: (Int) -> Unit,
     modifier: Modifier = Modifier,
     onMenuOpenChanged: (Boolean) -> Unit = {},
+    onSeekBarActive: (Boolean) -> Unit = {},
     now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     val player = ui.player
@@ -120,7 +121,7 @@ fun PlayerControls(
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
             Row(Modifier.swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TimeText(formatPosition(player.positionMs), "player.time")
-                SeekBar(player.positionMs, player.durationMs, onSeekTo, ui.trickplay, Modifier.weight(1f))
+                SeekBar(player.positionMs, player.durationMs, onSeekTo, ui.trickplay, onSeekBarActive, Modifier.weight(1f))
                 TimeText("-" + formatPosition(remainingMs), "player.remaining")
             }
             val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
@@ -235,7 +236,7 @@ private fun ControlButton(icon: ImageVector, description: String, tag: String, e
  * a mouse hovers over the bar, as the web player's does.
  */
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, trickplay: Trickplay?, modifier: Modifier = Modifier) {
+private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, trickplay: Trickplay?, onActive: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     var dragged by remember { mutableStateOf<Float?>(null) }
     // Per sheets: a hover seen before they went away (an episode switch) mustn't come back with the next ones.
     var hovered by remember(trickplay) { mutableStateOf<Float?>(null) }
@@ -247,6 +248,18 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
     val thumbInset = with(LocalDensity.current) { THUMB_INSET.toPx() }
     // The position the preview shows: under the thumb while dragging, else under a mouse over the bar.
     val previewFraction = dragged?.let { it / duration } ?: hovered
+    // A hover or drag keeps the controls up (they would leave the Slider mid-drag, losing the seek).
+    val active = dragged != null || hovered != null
+    val currentOnActive by rememberUpdatedState(onActive)
+    // Only a change is reported: leaving without a hover or drag (the controls hiding) must not count as activity.
+    var reported by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (active != reported) {
+            reported = active
+            currentOnActive(active)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { if (reported) currentOnActive(false) } }
     Box(
         modifier
             .onGloballyPositioned {

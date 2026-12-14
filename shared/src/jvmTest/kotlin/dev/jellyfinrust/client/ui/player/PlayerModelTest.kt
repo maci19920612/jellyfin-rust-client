@@ -161,6 +161,23 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aHeldHoverOrDragOnTheSeekBarKeepsTheControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setSeekBarActive(true)
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible)
+        m.setSeekBarActive(false) // letting go counts as activity
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun pausingShowsControls() = runTest {
         val m = model()
         runCurrent()

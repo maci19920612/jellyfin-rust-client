@@ -83,6 +83,9 @@ class PlayerModel(
     /** An audio or subtitle menu is open: its popup gets the mouse, so the controls must stay. */
     private var menuOpen = false
 
+    /** The pointer hovers or drags the seek bar. */
+    private var seekBarActive = false
+
     /** What is playing, once resolved; reporting begins again if the user replays it after the end. */
     private var playing: ResolvedPlayback? = null
     private var reporting = false
@@ -277,6 +280,17 @@ class PlayerModel(
         scheduleHide()
     }
 
+    /** A hover or drag is on the seek bar: its preview and a drag in progress must not lose the controls, as the web's hovered bar keeps its own. */
+    fun setSeekBarActive(active: Boolean) {
+        seekBarActive = active
+        if (active) {
+            hideJob?.cancel()
+            current.update { it.copy(controlsVisible = true) }
+        } else {
+            onUserActivity()
+        }
+    }
+
     fun setMenuOpen(open: Boolean) {
         menuOpen = open
         if (open) {
@@ -359,7 +373,7 @@ class PlayerModel(
         hideJob?.cancel()
         hideJob = scope.launch {
             delay(CONTROLS_TIMEOUT_MS)
-            if (!menuOpen && current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
+            if (!menuOpen && !seekBarActive && current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
         }
     }
 

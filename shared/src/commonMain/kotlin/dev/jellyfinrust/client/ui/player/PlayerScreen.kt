@@ -74,6 +74,7 @@ fun PlayerScreen(
         onVolume = model::setVolume,
         onActivity = model::onUserActivity,
         onMenuOpenChanged = model::setMenuOpen,
+        onSeekBarActive = model::setSeekBarActive,
     )
 }
 
@@ -92,6 +93,7 @@ fun PlayerContent(
     onVolume: (Int) -> Unit = {},
     onActivity: () -> Unit = {},
     onMenuOpenChanged: (Boolean) -> Unit = {},
+    onSeekBarActive: (Boolean) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
@@ -180,6 +182,7 @@ fun PlayerContent(
                     menuOpen = open
                     onMenuOpenChanged(open)
                 },
+                onSeekBarActive = onSeekBarActive,
             )
         }
     }
