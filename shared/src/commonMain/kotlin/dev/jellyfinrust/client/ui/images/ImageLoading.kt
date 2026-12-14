@@ -29,6 +29,13 @@ private val start = TimeSource.Monotonic.markNow()
 private val monotonicMs: () -> Long = { start.elapsedNow().inWholeMilliseconds }
 
 private const val MEMORY_CACHE_BYTES = 64L * 1024 * 1024
+
+/**
+ * The decoded-image memory cache: Coil's share of what the device allows an app (a quarter of the
+ * memory class on Android, 15 % on a low-RAM device) up to 64 MB. A fixed 64 MB takes a third of a
+ * 192 MB app heap on a budget tablet and invites out-of-memory kills.
+ */
+internal fun imageMemoryCacheBytes(platformDefault: Long): Long = platformDefault.coerceAtMost(MEMORY_CACHE_BYTES)
 private const val DISK_CACHE_BYTES = 200L * 1024 * 1024
 
 /**
@@ -116,6 +123,6 @@ fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs, 
             add(NotFoundMemory(nowMs))
             add(KtorNetworkFetcherFactory(httpClient = { http }, cacheStrategy = { SuccessOnlyCacheStrategy }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }))
         }
-        .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_CACHE_BYTES).build() }
+        .memoryCache { MemoryCache.Builder().maxSizeBytes(imageMemoryCacheBytes(MemoryCache.Builder().maxSizePercent(context).build().maxSize.toLong())).build() }
         .diskCache { DiskCache.Builder().directory(dirs.imageCache.toString().toPath()).maxSizeBytes(DISK_CACHE_BYTES).build() }
         .build()

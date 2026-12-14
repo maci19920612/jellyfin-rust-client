@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.images
 
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import dev.jellyfinrust.client.api.createHttpClient
@@ -87,6 +88,20 @@ class ImageLoadingTest {
 
         assertEquals(listOf("/jellyfin/Items/i1/Images/Primary", "/other-app/x.jpg"), seen.map { it.url.encodedPath })
         assertNull(seen[1].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun theMemoryCacheNeverExceedsWhatThePlatformWouldGiveIt() {
+        // A budget phone's share of the heap (Coil: a quarter of the memory class, 15 % on low-RAM devices) is below the cap.
+        assertEquals(48L * 1024 * 1024, imageMemoryCacheBytes(platformDefault = 48L * 1024 * 1024))
+        assertEquals(64L * 1024 * 1024, imageMemoryCacheBytes(platformDefault = 512L * 1024 * 1024))
+    }
+
+    @Test
+    fun theLoaderUsesTheScaledMemoryCache() {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val loader = buildImageLoader(PlatformContext.INSTANCE, createHttpClient(MockEngine { error("no network") }), dirs)
+        assertEquals(imageMemoryCacheBytes(MemoryCache.Builder().maxSizePercent(PlatformContext.INSTANCE).build().maxSize.toLong()), loader.memoryCache!!.maxSize.toLong())
     }
 
     @Test
