@@ -460,12 +460,11 @@ class PlayerWiringTest {
         val server = MockServer().apply { publicInfo(); auth() }
         val player = FakeVideoPlayer()
         val (graph, scope) = transcodingGraph(server, player)
-        // 100 kB take 1.5 s here: slower than a play waits (0.3 s in this test), but it does arrive.
+        // 500 kB take 1.5 s here: slower than a play waits (0.3 s in this test), but it does arrive.
         server.on("/Playback/BitrateTest") { delay(1_500); respond(ByteArray(500_000), HttpStatusCode.OK) }
-        val started = System.nanoTime()
         open(graph, bitrateWaitMs = 300)
+        // The play opens while the test is still running (it takes 1.5 s): its request carries the default.
         withTimeout(5_000) { while (player.opened == null) delay(10) }
-        assertTrue((System.nanoTime() - started) / 1_000_000 < 1_400, "the play did not wait for the whole test")
         val first = server.requests.first { it.url.encodedPath == "/Items/m1/PlaybackInfo" }
         assertEquals(StreamingBitrate.DEFAULT_BITRATE.toString(), ApiJson.parseToJsonElement((first.body as TextContent).text).jsonObject["MaxStreamingBitrate"].toString())
         // The measurement went on in the app, and its result is kept: the next play asks with it, without testing again.

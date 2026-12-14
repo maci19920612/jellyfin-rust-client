@@ -90,10 +90,10 @@ data class MediaStream(
     @SerialName("IsDefault") val isDefault: Boolean = false,
     @SerialName("IsForced") val isForced: Boolean = false,
     @SerialName("Channels") val channels: Int? = null,
-    /** How a PlaybackInfo answer says a subtitle reaches the player (`External`, `Embed`...); upstream Jellyfin names its file in [deliveryUrl]. */
     /** A video stream's picture size in pixels; null for other streams or a server that doesn't say. */
     @SerialName("Width") val width: Int? = null,
     @SerialName("Height") val height: Int? = null,
+    /** How a PlaybackInfo answer says a subtitle reaches the player (`External`, `Embed`...); upstream Jellyfin names its file in [deliveryUrl]. */
     @SerialName("DeliveryMethod") val deliveryMethod: String? = null,
     @SerialName("DeliveryUrl") val deliveryUrl: String? = null,
 )

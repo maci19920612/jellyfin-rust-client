@@ -246,6 +246,8 @@ class PlayerModel(
         reopenJob?.cancel()
         pendingChoice = null
         reopenTargetMs = null
+        carryingSubtitle = false // the other episode's subtitle comes from the preferences, not from this one's choice
+        carriedSubtitle = null
         endReport(latestPlayerState(), ended = false)
         neighboursJob?.cancel()
         playing = null
@@ -589,7 +591,8 @@ class PlayerModel(
         val p = playing
         val target = reopenTargetMs
         if (reopenJob?.isActive == true && target != null) {
-            seekInFile((target + ms).coerceAtLeast(0))
+            val length = current.value.player.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+            seekInFile((target + ms).coerceIn(0, length))
         } else if (p?.playMethod == PlayMethod.Transcode) {
             val now = latestPlayerState()
             seekInFile((now.positionMs + ms).coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
@@ -612,6 +615,12 @@ class PlayerModel(
     }
 
     fun selectAudio(id: Int) {
+        // A restart is on its way: the pick moves it (the player is stopped, and its position is not where the restart is going).
+        val target = reopenTargetMs
+        if (reopenJob?.isActive == true && target != null) {
+            if (id != pendingChoice?.audioStreamIndex) reopen(PlaybackChoice(audioStreamIndex = id, startPositionMs = target), target)
+            return
+        }
         val resolved = playing
         if (resolved != null && resolved.playMethod == PlayMethod.Transcode && current.value.audioChoices != null) {
             if (id == resolved.audioStreamIndex) return
@@ -626,7 +635,7 @@ class PlayerModel(
     fun selectSubtitle(id: Int?) {
         if (id != null && id < 0) {
             // A transcode's embedded subtitle that isn't loaded: the stream restarts with it.
-            val at = lastLoadedPositionMs ?: latestPlayerState().positionMs
+            val at = reopenTargetMs?.takeIf { reopenJob?.isActive == true } ?: lastLoadedPositionMs ?: latestPlayerState().positionMs
             reopen(PlaybackChoice(subtitleStreamIndex = -id - 1, keepSubtitle = true, startPositionMs = at), at)
             return
         }

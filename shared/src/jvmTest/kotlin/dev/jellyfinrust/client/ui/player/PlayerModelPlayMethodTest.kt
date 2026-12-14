@@ -563,7 +563,8 @@ class PlayerModelPlayMethodTest {
         testScheduler.advanceTimeBy(2_000)
         runCurrent()
         assertEquals(1, resolver.choices.size, resolver.choices.toString())
-        assertEquals(165_000L, resolver.choices.single().startPositionMs)
+        // The retargeted restart keeps what the first one carried: the audio and the subtitle in use.
+        assertEquals(PlaybackChoice(startPositionMs = 165_000, audioStreamIndex = 2, keepSubtitle = true, subtitleStreamIndex = 3), resolver.choices.single())
         // Nothing was sent to the stopped player meanwhile.
         assertTrue(fake.calls.none { it.startsWith("seek") }, fake.calls.toString())
         m.dispose()
@@ -617,6 +618,82 @@ class PlayerModelPlayMethodTest {
         settle()
         assertTrue("seekTo=30000" in fake.calls, fake.calls.toString())
         assertTrue(resolver.choices.isEmpty())
+        m.dispose()
+    }
+
+    @Test
+    fun goingToAnotherEpisodeDuringAPendingRestartDoesNotCarryTheOldSubtitle() = runTest {
+        val e1 = dev.jellyfinrust.client.testing.episode("e1", number = 1)
+        val e2 = dev.jellyfinrust.client.testing.episode("e2", number = 2)
+        val first = withSub.copy(item = e1)
+        val e2Streams = listOf(
+            MediaStream(0, "Video", "hevc"), MediaStream(1, "Audio", "aac", "eng", isDefault = true),
+            MediaStream(5, "Subtitle", "subrip", "eng", isExternal = true),
+        )
+        val second = transcoded.copy(
+            item = e2, streams = e2Streams, startPositionMs = 0, streamOffsetMs = 0,
+            subtitles = listOf(dev.jellyfinrust.client.playback.ExternalSubtitle("http://h/s5.vtt", null, "eng", 5)),
+            subtitlePrefs = dev.jellyfinrust.client.playback.SubtitlePrefs("eng", "Always"),
+        )
+        val resolver = Recorder().also { it.first = first; it.onChoice = { c -> if (c.startPositionMs == 0L && !c.keepSubtitle && c.audioStreamIndex == null) second else first } }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val m = PlayerModel(
+            "e1", resolver, { fake }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
+            episodes = { _, _ -> listOf(e1, e2) },
+        )
+        runCurrent()
+        subtitleOn() // e1's subtitle, stream 3, is on
+        runCurrent()
+        m.seekTo(400_000) // a restart is pending (debouncing)
+        m.onAction(PlayerAction.NextEpisode)
+        settle()
+        fake.calls.clear()
+        fake.state.value = PlayerState(
+            status = PlayerStatus.Playing, positionMs = 1_000, durationMs = 90_000,
+            subtitleTracks = listOf(dev.jellyfinrust.client.playback.Track(7, null, "eng", "subrip", selected = false, external = true, streamIndex = 5)),
+        )
+        runCurrent()
+        assertTrue("subtitle=7" in fake.calls, fake.calls.toString()) // e2's own preferred English subtitle
+        m.dispose()
+    }
+
+    @Test
+    fun aSubtitleOrAudioPickedDuringAPendingRestartKeepsItsTarget() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val picks = withSub.copy(unloadedSubtitles = listOf(MediaStream(4, "Subtitle", "subrip", "hun", "Hungarian")))
+        val resolver = Recorder().also { it.first = picks; it.onChoice = { gate.await(); picks } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn()
+        runCurrent()
+        m.seekTo(300_000)
+        testScheduler.advanceTimeBy(1_000)
+        runCurrent() // the restart waits for the server
+        m.selectSubtitle(-5)
+        assertTrue(fake.calls.none { it.startsWith("subtitle=") })
+        m.selectAudio(1)
+        gate.complete(Unit)
+        settle()
+        assertEquals(1, resolver.choices.count { it.startPositionMs == 300_000L && it.audioStreamIndex == 1 && it.subtitleStreamIndex == 4 && it.keepSubtitle }, resolver.choices.toString())
+        assertTrue(resolver.choices.all { it.startPositionMs == 300_000L }, resolver.choices.toString())
+        assertTrue(fake.calls.none { it.startsWith("audio=") }, fake.calls.toString())
+        m.dispose()
+    }
+
+    @Test
+    fun aPendingSeekByIsKeptInsideTheFile() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val short = withSub.copy(item = runtime) // 600 s
+        val resolver = Recorder().also { it.first = short; it.onChoice = { gate.await(); short } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn()
+        runCurrent()
+        m.seekTo(590_000)
+        m.seekBy(30_000)
+        gate.complete(Unit)
+        settle()
+        assertEquals(600_000L, resolver.choices.single().startPositionMs)
         m.dispose()
     }
 }
