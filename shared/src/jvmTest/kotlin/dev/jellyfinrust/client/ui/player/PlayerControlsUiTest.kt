@@ -28,6 +28,8 @@ import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 
 @OptIn(ExperimentalTestApi::class)
 class PlayerControlsUiTest {
@@ -131,6 +133,26 @@ class PlayerControlsUiTest {
             for (width in listOf(600, 601, 640)) {
                 showNarrow(state, width)
                 onNodeWithTag("player.fullscreen").assertIsDisplayed().assertWidthIsEqualTo(40.dp)
+            }
+        }
+    }
+
+    @Test
+    fun onPhonesFullscreenAndMuteStayOnScreenInASecondRow() = runComposeUiTest {
+        for (state in listOf(episodeUi, ui)) {
+            for (width in listOf(360, 411, 640)) {
+                showNarrow(state, width)
+                for (tag in listOf("player.fullscreen", "player.mute", "player.subtitleMenu", "player.audioMenu")) {
+                    onNodeWithTag(tag).assertIsDisplayed().assertWidthIsEqualTo(40.dp)
+                }
+                // The web's phone layout: the main buttons centred on the first row, the side ones across a second.
+                val play = onNodeWithTag("player.playPause").getUnclippedBoundsInRoot()
+                val fullscreen = onNodeWithTag("player.fullscreen").getUnclippedBoundsInRoot()
+                assertTrue(fullscreen.top >= play.bottom, "fullscreen is on its own row at $width dp")
+                assertTrue(fullscreen.right <= width.dp)
+                val first = onNodeWithTag(if (state.isEpisode) "player.previous" else "player.restart").getUnclippedBoundsInRoot()
+                val last = onNodeWithTag(if (state.isEpisode) "player.next" else "player.fastForward").getUnclippedBoundsInRoot()
+                assertTrue(kotlin.math.abs((first.left.value + last.right.value) / 2 - width / 2f) < 2f, "primary buttons centred at $width dp")
             }
         }
     }

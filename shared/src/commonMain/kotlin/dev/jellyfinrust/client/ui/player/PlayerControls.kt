@@ -77,6 +77,7 @@ fun PlayerControls(
         // The web's rules for narrow bars (styles.css): up to 820 px the end time goes and the volume
         // slider shrinks to 68, up to 720 the slider goes too. Without them the fullscreen button fits.
         val barWidth = maxWidth
+        val phone = barWidth <= PHONE_BAR
         val showEndsAt = barWidth > WIDE_BAR
         val volumeWidth = when {
             barWidth > WIDE_BAR -> 100.dp
@@ -89,8 +90,8 @@ fun PlayerControls(
                 SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
                 TimeText("-" + formatPosition(remainingMs), "player.remaining")
             }
-            Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
-                val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
+            val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
+            val primary: @Composable () -> Unit = {
                 if (!ui.isEpisode) {
                     // As the web: anything but an episode has Restart where an episode has Previous.
                     ControlButton(AppIcons.SkipPrevious, "Restart", "player.restart") { onSeekTo(0) }
@@ -111,14 +112,8 @@ fun PlayerControls(
                         enabled = ui.next != null,
                     ) { onAction(PlayerAction.NextEpisode) }
                 }
-                if (showEndsAt && player.durationMs > 0) {
-                    Text(
-                        endsAtLabel(now(), remainingMs),
-                        color = Color.White, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
-                    )
-                }
-                Spacer(Modifier.weight(1f))
+            }
+            val secondary: @Composable () -> Unit = {
                 if (player.subtitleTracks.isNotEmpty()) {
                     TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
                         TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
@@ -153,6 +148,24 @@ fun PlayerControls(
                     "player.fullscreen",
                 ) { onAction(PlayerAction.ToggleFullscreen) }
             }
+            if (phone) {
+                // The web's phone layout (max-width 640px): the main buttons centred on one row, the side ones spread across a second.
+                Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) { primary() }
+                Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { secondary() }
+            } else {
+                Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
+                    primary()
+                if (showEndsAt && player.durationMs > 0) {
+                    Text(
+                        endsAtLabel(now(), remainingMs),
+                        color = Color.White, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
+                    )
+                }
+                    Spacer(Modifier.weight(1f))
+                    secondary()
+                }
+            }
         }
     }
 }
@@ -172,6 +185,7 @@ fun endsAtLabel(nowMs: Long, remainingMs: Long, zone: TimeZone = TimeZone.curren
 
 private val WIDE_BAR = 820.dp
 private val MEDIUM_BAR = 720.dp
+private val PHONE_BAR = 640.dp
 private const val REWIND_MS = 10_000L
 private const val FAST_FORWARD_MS = 30_000L
 
