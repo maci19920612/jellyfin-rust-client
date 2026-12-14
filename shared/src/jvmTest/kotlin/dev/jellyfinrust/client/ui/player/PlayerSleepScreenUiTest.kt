@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.ResolvedPlayback
@@ -17,7 +18,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class PlayerSleepScreenUiTest {
     private val quiet = object : PlaybackReporting {
-        override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long) = Unit
+        override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long, playMethod: PlayMethod, playSessionId: String?) = Unit
         override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) = Unit
         override fun end(positionMs: Long, durationMs: Long, ended: Boolean) = Unit
     }

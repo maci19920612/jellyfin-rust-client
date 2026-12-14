@@ -17,7 +17,12 @@ import kotlin.uuid.Uuid
 /** What the player screen tells about a playback. */
 interface PlaybackReporting {
     /** [startPositionMs] is where playback starts: a resume point, or 0. */
-    fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long)
+    fun begin(
+        item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long,
+        playMethod: PlayMethod = PlayMethod.DirectPlay,
+        /** The server's id of the play (a transcode's URL has it); null: a new one is made. */
+        playSessionId: String? = null,
+    )
     fun progress(positionMs: Long, durationMs: Long, paused: Boolean)
     fun end(positionMs: Long, durationMs: Long, ended: Boolean)
 }
@@ -43,6 +48,7 @@ class PlaybackReporter(
         val mediaSourceId: String?,
         val storeLocally: Boolean,
         val playSessionId: String,
+        val playMethod: PlayMethod,
         val serverId: String,
         val userId: String,
         val runtimeMs: Long,
@@ -53,10 +59,13 @@ class PlaybackReporter(
     private var current: Playback? = null
 
     @OptIn(ExperimentalUuidApi::class)
-    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long) {
+    override fun begin(
+        item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long,
+        playMethod: PlayMethod, playSessionId: String?,
+    ) {
         val s = session() ?: return
         val playback = Playback(
-            item.id, mediaSourceId, storeLocally, Uuid.random().toHexString(), s.serverId, s.userId,
+            item.id, mediaSourceId, storeLocally, playSessionId ?: Uuid.random().toHexString(), playMethod, s.serverId, s.userId,
             (item.runTimeTicks ?: 0) / TICKS_PER_MS, s.credentials(),
         )
         current = playback
@@ -138,6 +147,7 @@ class PlaybackReporter(
         positionTicks = positionMs * TICKS_PER_MS,
         isPaused = paused,
         playSessionId = playSessionId,
+        playMethod = playMethod.wire,
     )
 
     private companion object {

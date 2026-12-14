@@ -42,3 +42,10 @@ fun isExternalTrack(formatId: String?): Boolean = formatId?.contains("ext:") == 
 fun externalTrackIndex(formatId: String?): Int? = formatId?.let { EXTERNAL_ID.find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
 private val EXTERNAL_ID = Regex("""ext:(\d+)""")
+
+/**
+ * Whether a Media3 `PlaybackException` code says the device can't decode the file, so a transcode may play it:
+ * the decoder couldn't start (4001), be queried (4002) or failed (4003), the format is beyond it (4004) or
+ * unsupported (4005), or the container can't be read (3003).
+ */
+fun isDecodeFailureCode(errorCode: Int): Boolean = errorCode in 4001..4005 || errorCode == 3003

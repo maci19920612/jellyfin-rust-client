@@ -257,6 +257,24 @@ class PlayerControlsUiTest {
     }
 
     @Test
+    fun aTranscodesAudioMenuListsEveryStreamOfTheFileAndPicksByStreamIndex() = runComposeUiTest {
+        // The player has one audio track of a transcode; the menu is the file's streams, and a choice asks the server for another.
+        val transcode = multiUi.copy(
+            player = multiUi.player.copy(audioTracks = listOf(Track(1, null, "hun", "aac", selected = true, external = false))),
+            audioChoices = listOf(
+                dev.jellyfinrust.client.playback.MenuTrack(1, "English - Dolby Digital - 5.1", selected = false, streamIndex = 1),
+                dev.jellyfinrust.client.playback.MenuTrack(2, "Hungarian - AAC - Stereo - Default", selected = true, streamIndex = 2),
+            ),
+        )
+        show(transcode)
+        onNodeWithTag("player.audioMenu").performClick()
+        onNodeWithTag("player.audio.1").assertTrackItem("English - Dolby Digital - 5.1", selected = false)
+        onNodeWithTag("player.audio.2").assertTrackItem("Hungarian - AAC - Stereo - Default", selected = true)
+        onNodeWithTag("player.audio.1").performClick()
+        assertEquals(listOf(1), audio)
+    }
+
+    @Test
     fun offIsNotCheckedWhileATrackIs() = runComposeUiTest {
         show(multiUi.copy(player = multiUi.player.copy(subtitleTracks = multiUi.player.subtitleTracks.map { it.copy(selected = it.id == 3) })))
         onNodeWithTag("player.subtitleMenu").performClick()

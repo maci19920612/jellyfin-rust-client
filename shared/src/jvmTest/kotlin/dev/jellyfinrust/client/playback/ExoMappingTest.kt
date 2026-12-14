@@ -40,4 +40,10 @@ class ExoMappingTest {
         assertNull(externalTrackIndex(null))
         assertFalse(isExternalTrack("3"))
     }
+
+    @Test
+    fun decoderTroubleIsADecodeFailureAndNetworkTroubleIsNot() {
+        for (code in listOf(4001, 4002, 4003, 4004, 4005, 3003)) assertTrue(isDecodeFailureCode(code), "$code")
+        for (code in listOf(1000, 2001, 2004, 2005, 3001, 3002, 4006, 5001, 6000)) assertTrue(!isDecodeFailureCode(code), "$code")
+    }
 }

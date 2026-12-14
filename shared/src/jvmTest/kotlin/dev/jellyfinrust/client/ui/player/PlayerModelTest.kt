@@ -4,6 +4,7 @@ import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.platform.WindowController
 import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
@@ -1059,7 +1060,7 @@ class PlayerModelTest {
 
 private class FakeReporter : PlaybackReporting {
     val events = mutableListOf<String>()
-    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long) {
+    override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long, playMethod: PlayMethod, playSessionId: String?) {
         events += "begin ${item.id} $mediaSourceId local=$storeLocally at=$startPositionMs"
     }
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {

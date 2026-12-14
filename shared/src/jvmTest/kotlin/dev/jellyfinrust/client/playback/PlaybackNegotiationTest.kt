@@ -1,0 +1,235 @@
+package dev.jellyfinrust.client.playback
+
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.MediaSourceInfo
+import dev.jellyfinrust.client.api.MediaStream
+import dev.jellyfinrust.client.api.PlaybackInfoRequest
+import dev.jellyfinrust.client.api.PlaybackInfoResponse
+import dev.jellyfinrust.client.data.ItemSource
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.testSession
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** What the resolver plays from the answers of PlaybackInfo (real answers of rust-impl, ids shortened). */
+class PlaybackNegotiationTest {
+    private val streams = listOf(
+        MediaStream(0, "Video", "hevc"),
+        MediaStream(1, "Audio", "eac3", "eng", isDefault = false, channels = 6),
+        MediaStream(2, "Audio", "aac", "hun", isDefault = true, channels = 2),
+        MediaStream(3, "Subtitle", "subrip", "eng", "English (embedded)"),
+        MediaStream(4, "Subtitle", "hdmv_pgs_subtitle", "eng", "PGS"),
+        MediaStream(5, "Subtitle", "srt", "eng", displayTitle = "ENG (srt)", isExternal = true),
+    )
+    private val item = movie("m1").copy(mediaSources = listOf(MediaSourceInfo("ms1", "matroska", mediaStreams = streams)))
+    private val itemSource = ItemSource { item }
+
+    private fun answer(json: String): PlaybackInfoResponse = ApiJson.decodeFromString(PlaybackInfoResponse.serializer(), json)
+
+    private val directPlay = answer(
+        """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,
+            "DirectStreamUrl":"/Videos/m1/stream?static=true",
+            "TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps1&stream_token=st1.abc"}],"PlaySessionId":"ps1"}""",
+    )
+    private val transcodeOnly = answer(
+        """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"SupportsTranscoding":true,
+            "DirectStreamUrl":"/Videos/m1/stream?static=true",
+            "TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps2&stream_token=st1.abc&AudioStreamIndex=2&VideoBitrate=6000000",
+            "TranscodingSubProtocol":"hls"}],"PlaySessionId":"ps2"}""",
+    )
+
+    private val asked = mutableListOf<PlaybackInfoRequest>()
+
+    private fun resolver(reply: suspend (PlaybackInfoRequest) -> PlaybackInfoResponse, session: dev.jellyfinrust.client.data.Session = testSession) =
+        PlaybackSourceResolver(
+            itemSource, { session },
+            negotiation = PlaybackNegotiation(
+                playbackInfo = { _, request -> asked += request; reply(request) },
+                bitrateLimit = { 20_000_000 },
+                profile = { limit -> DeviceProfile("Test", limit) },
+            ),
+        )
+
+    @Test
+    fun aFileTheDeviceCanPlayDirectPlaysTheOriginal() = runTest {
+        val r = resolver({ directPlay }).resolve("m1")
+        assertEquals(PlaybackSource.Remote("http://h/Videos/m1/stream?static=true&mediaSourceId=ms1&ApiKey=tok"), r.source)
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+        assertEquals("ps1", r.playSessionId)
+        assertEquals(streams, r.streams) // nothing is moved to files: the player has the tracks itself
+    }
+
+    @Test
+    fun theRequestCarriesTheProfileTheBitrateAndTheDefaultAudio() = runTest {
+        resolver({ directPlay }).resolve("m1")
+        val sent = asked.single()
+        assertEquals(DeviceProfile("Test", 20_000_000), sent.deviceProfile)
+        assertEquals(20_000_000L, sent.maxStreamingBitrate)
+        assertEquals(2, sent.audioStreamIndex) // the file's default track, not the first
+        assertEquals("ms1", sent.mediaSourceId)
+        assertNull(sent.enableDirectPlay)
+        assertNull(sent.allowVideoStreamCopy)
+    }
+
+    @Test
+    fun aFileTheDeviceCannotPlayIsPlayedThroughTheServersTranscode() = runTest {
+        val r = resolver({ transcodeOnly }).resolve("m1")
+        // The link carries a token for this item alone: no ApiKey is added.
+        assertEquals(
+            PlaybackSource.Remote("http://h/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps2&stream_token=st1.abc&AudioStreamIndex=2&VideoBitrate=6000000"),
+            r.source,
+        )
+        assertEquals(PlayMethod.Transcode, r.playMethod)
+        assertEquals("ps2", r.playSessionId)
+        assertEquals(2, r.audioStreamIndex)
+    }
+
+    @Test
+    fun aTranscodeGetsItsEmbeddedTextSubtitlesAsFilesAndNoPictureSubtitles() = runTest {
+        val r = resolver({ transcodeOnly }).resolve("m1")
+        assertEquals(
+            listOf(
+                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/3/Stream.vtt?ApiKey=tok", "English (embedded)", "eng", index = 3),
+                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/5/Stream.srt?ApiKey=tok", "ENG (srt)", "eng", index = 5),
+            ),
+            r.subtitles,
+        )
+        // The menu pairs files with streams that are external; the picture subtitle can't be shown, so it is not offered.
+        assertEquals(listOf(0, 1, 2, 3, 5), r.streams.map { it.index })
+        assertTrue(r.streams.single { it.index == 3 }.isExternal)
+    }
+
+    @Test
+    fun anAnswerThatOnlyAllowsDirectStreamPlaysItsDirectStreamUrl() = runTest {
+        val streamOnly = answer(
+            """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":true,
+               "DirectStreamUrl":"/Videos/m1/stream.mp4?mediaSourceId=ms1"}],"PlaySessionId":"ps3"}""",
+        )
+        val r = resolver({ streamOnly }).resolve("m1")
+        assertEquals(PlaybackSource.Remote("http://h/Videos/m1/stream.mp4?mediaSourceId=ms1&ApiKey=tok"), r.source)
+        assertEquals(PlayMethod.DirectStream, r.playMethod)
+    }
+
+    @Test
+    fun aTranscodeLinkWithoutATokenGetsTheApiKey() = runTest {
+        val plain = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1"}],"PlaySessionId":"p"}""")
+        val r = resolver({ plain }).resolve("m1")
+        assertEquals(PlaybackSource.Remote("http://h/Videos/m1/master.m3u8?MediaSourceId=ms1&ApiKey=tok"), r.source)
+    }
+
+    @Test
+    fun aServerUnderAPathKeepsItsPathInTheLinks() = runTest {
+        val session = testSession.copy(serverUrl = "https://host/jellyfin")
+        val r = resolver({ transcodeOnly }, session).resolve("m1")
+        assertTrue((r.source as PlaybackSource.Remote).url.startsWith("https://host/jellyfin/Videos/m1/master.m3u8?"))
+    }
+
+    @Test
+    fun aLinkToAnotherHostIsNotFollowed() = runTest {
+        val elsewhere = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"http://evil.example/master.m3u8?stream_token=x"}],"PlaySessionId":"p"}""")
+        val r = resolver({ elsewhere }).resolve("m1")
+        assertEquals(PlaybackSource.Remote("http://h/Videos/m1/stream?static=true&mediaSourceId=ms1&ApiKey=tok"), r.source)
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+    }
+
+    @Test
+    fun aServerWithoutPlaybackInfoOrThatFailsPlaysTheOriginalFile() = runTest {
+        for (failure in listOf<Exception>(ApiException.NotFound(), ApiException.Network(java.io.IOException("down")), ApiException.Http(500))) {
+            val r = resolver({ throw failure }).resolve("m1")
+            assertEquals(PlaybackSource.Remote("http://h/Videos/m1/stream?static=true&mediaSourceId=ms1&ApiKey=tok"), r.source)
+            assertEquals(PlayMethod.DirectPlay, r.playMethod)
+            assertNull(r.playSessionId)
+        }
+    }
+
+    @Test
+    fun anAnswerThatSaysNothingAboutDirectPlayPlaysTheOriginalFile() = runTest {
+        val silent = answer("""{"MediaSources":[{"Id":"ms1","TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1"}],"PlaySessionId":"p"}""")
+        val r = resolver({ silent }).resolve("m1")
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+        assertTrue((r.source as PlaybackSource.Remote).url.contains("static=true"))
+        assertEquals("p", r.playSessionId)
+    }
+
+    @Test
+    fun anEmptyAnswerPlaysTheOriginalFile() = runTest {
+        val r = resolver({ PlaybackInfoResponse() }).resolve("m1")
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+    }
+
+    @Test
+    fun withoutNegotiationNothingIsAsked() = runTest {
+        val r = PlaybackSourceResolver(itemSource, { testSession }).resolve("m1")
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+        assertNull(r.playSessionId)
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun aChosenAudioTrackIsAskedFor() = runTest {
+        resolver({ transcodeOnly }).resolveWith("m1", PlaybackChoice(audioStreamIndex = 1))
+        assertEquals(1, asked.single().audioStreamIndex)
+    }
+
+    @Test
+    fun afterADecodeFailureTheServerIsAskedToTranscodeAndNothingElseIsAccepted() = runTest {
+        // A server that ignores the flags still offers direct play: the transcode link is used all the same.
+        val r = resolver({ directPlay }).resolveWith("m1", PlaybackChoice(afterDecodeFailure = true))
+        val sent = asked.single()
+        assertEquals(false, sent.enableDirectPlay)
+        assertEquals(false, sent.enableDirectStream)
+        assertEquals(false, sent.allowVideoStreamCopy)
+        assertEquals(false, sent.allowAudioStreamCopy)
+        assertEquals(PlayMethod.Transcode, r.playMethod)
+        assertTrue((r.source as PlaybackSource.Remote).url.contains("master.m3u8"))
+        assertEquals("ps1", r.playSessionId)
+    }
+
+    @Test
+    fun afterADecodeFailureWithoutATranscodeLinkTheOriginalIsAllThereIs() = runTest {
+        val noLink = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":true}],"PlaySessionId":"p"}""")
+        val r = resolver({ noLink }).resolveWith("m1", PlaybackChoice(afterDecodeFailure = true))
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+    }
+
+    @Test
+    fun anItemThatFailedToDecodeIsTranscodedFromThenOn() = runTest {
+        val res = resolver({ directPlay })
+        res.resolveWith("m1", PlaybackChoice(afterDecodeFailure = true))
+        asked.clear()
+        val again = res.resolve("m1")
+        assertEquals(false, asked.single().enableDirectPlay)
+        assertEquals(PlayMethod.Transcode, again.playMethod)
+        // Another item is not affected.
+        asked.clear()
+        assertFalse(resolver({ directPlay }).resolve("m1").playMethod == PlayMethod.Transcode)
+    }
+
+    @Test
+    fun aDownloadIsNeverNegotiated() = runTest {
+        val downloaded = dev.jellyfinrust.client.download.LocalMedia("/data/m1.mkv", item, emptyList())
+        val res = PlaybackSourceResolver(
+            ItemSource { throw ApiException.Network(java.io.IOException("offline")) }, { testSession }, local = { downloaded },
+            negotiation = PlaybackNegotiation({ _, _ -> error("not asked") }, { error("not measured") }, { error("no profile") }),
+        )
+        val r = res.resolve("m1")
+        assertEquals(PlaybackSource.Local("/data/m1.mkv"), r.source)
+        assertEquals(PlayMethod.DirectPlay, r.playMethod)
+    }
+
+    @Test
+    fun aSubtitleDeliveryUrlOfTheAnswerIsUsed() = runTest {
+        val delivered = answer(
+            """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,
+               "TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t",
+               "MediaStreams":[{"Index":3,"Type":"Subtitle","Codec":"subrip","DeliveryMethod":"External","DeliveryUrl":"/Videos/m1/ms1/Subtitles/3/0/Stream.vtt"}]}],"PlaySessionId":"p"}""",
+        )
+        val r = resolver({ delivered }).resolve("m1")
+        assertEquals("http://h/Videos/m1/ms1/Subtitles/3/0/Stream.vtt?ApiKey=tok", r.subtitles.first { it.index == 3 }.uri)
+    }
+}

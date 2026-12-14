@@ -127,6 +127,38 @@ class PlaybackReporterTest {
     }
 
     @Test
+    fun everyReportNamesTheWayItPlaysAndTheServersPlaySession() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0, playMethod = PlayMethod.Transcode, playSessionId = "server-session")
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        r.end(20_000, 600_000, ended = false)
+        r.flush()
+        val all = reports("/Sessions/Playing") + reports("/Sessions/Playing/Progress") + reports("/Sessions/Playing/Stopped")
+        assertEquals(3, all.size)
+        assertEquals(setOf("Transcode"), all.map { it.playMethod }.toSet())
+        assertEquals(setOf("server-session"), all.map { it.playSessionId }.toSet())
+    }
+
+    @Test
+    fun withoutAServerSessionTheReporterMakesOneAndDirectPlayIsTheDefault() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
+        r.flush()
+        val start = reports("/Sessions/Playing").single()
+        assertEquals("DirectPlay", start.playMethod)
+        assertTrue(!start.playSessionId.isNullOrEmpty())
+    }
+
+    @Test
+    fun aDirectStreamIsReportedAsOne() = runTest {
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0, playMethod = PlayMethod.DirectStream)
+        r.flush()
+        assertEquals("DirectStream", reports("/Sessions/Playing").single().playMethod)
+    }
+
+    @Test
     fun reportsFromOnePlayerAndTheNextStayInOrder() = runTest {
         val completed = mutableListOf<String>()
         val stopMayFinish = CompletableDeferred<Unit>()

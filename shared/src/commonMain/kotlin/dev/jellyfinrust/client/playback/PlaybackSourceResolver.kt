@@ -3,7 +3,11 @@ package dev.jellyfinrust.client.playback
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.api.MediaStream
+import dev.jellyfinrust.client.api.PlaybackInfoRequest
+import dev.jellyfinrust.client.api.PlaybackInfoResponse
+import dev.jellyfinrust.client.data.isUnderServer
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
@@ -24,11 +28,45 @@ data class ResolvedPlayback(
     val subtitlePrefs: SubtitlePrefs = SubtitlePrefs(),
     /** The seek bar's preview sheets; none for a download (they are not saved with it) or an item without any. */
     val trickplay: Trickplay? = null,
+    /** What the reports call the way this plays (`PlayMethod`). */
+    val playMethod: PlayMethod = PlayMethod.DirectPlay,
+    /** The server's id of this play (it is in a transcode's URL); null when the server gave none, and the reports make one. */
+    val playSessionId: String? = null,
+    /** The audio track a transcode was asked for: it carries that one only. Null for a direct play, where the player has every track. */
+    val audioStreamIndex: Int? = null,
+)
+
+/** How an item reaches the player, in the words of Jellyfin's playback reports. */
+enum class PlayMethod(val wire: String) {
+    /** The original file as it is. */
+    DirectPlay("DirectPlay"),
+
+    /** The original file, as the server's DirectStreamUrl gives it. */
+    DirectStream("DirectStream"),
+
+    /** The server's HLS transcode. */
+    Transcode("Transcode"),
+}
+
+/** What the user or the player asks of a play beyond the item: another audio track, or a way out of a file the device failed to decode. */
+data class PlaybackChoice(
+    val audioStreamIndex: Int? = null,
+    /** The player could not decode what direct play gave: the server is asked to transcode, and this item is from now on. */
+    val afterDecodeFailure: Boolean = false,
 )
 
 fun interface PlaybackResolver {
     suspend fun resolve(itemId: String): ResolvedPlayback
+
+    suspend fun resolveWith(itemId: String, choice: PlaybackChoice): ResolvedPlayback = resolve(itemId)
 }
+
+/** How a play asks the server what it may do: the call, the bitrate to ask for, and the device's profile for that bitrate. */
+class PlaybackNegotiation(
+    val playbackInfo: suspend (itemId: String, request: PlaybackInfoRequest) -> PlaybackInfoResponse,
+    val bitrateLimit: suspend () -> Long,
+    val profile: (maxStreamingBitrate: Long) -> DeviceProfile,
+)
 
 /**
  * Picks what to play for an item: the server's original file, its external subtitles, and where
@@ -45,35 +83,116 @@ class PlaybackSourceResolver(
     private val localPosition: suspend (itemId: String) -> PlaybackPositionEntity? = { null },
     /** The user's stored subtitle preferences (see [SubtitlePrefsStore]): a read on this device, never the network. A failure means the defaults. */
     private val subtitlePrefs: suspend () -> SubtitlePrefs = { SubtitlePrefs() },
+    /** Asks the server what the device may do with the item; without it (or when it fails) the original file plays. */
+    private val negotiation: PlaybackNegotiation? = null,
 ) : PlaybackResolver {
-    override suspend fun resolve(itemId: String): ResolvedPlayback {
+    /** Items the device failed to decode when played as they are: they are transcoded from then on. */
+    private val failedToDecode = HashSet<String>()
+
+    override suspend fun resolve(itemId: String): ResolvedPlayback = resolveWith(itemId, PlaybackChoice())
+
+    override suspend fun resolveWith(itemId: String, choice: PlaybackChoice): ResolvedPlayback {
         local(itemId)?.let { return resolveDownloaded(itemId, it) }
         val item = items.item(itemId)
         val s = session() ?: throw ApiException.Unauthorized()
         val mediaSource = item.mediaSources?.firstOrNull()
-        val subtitles = mediaSource?.mediaStreams.orEmpty()
-            .filter { it.type == "Subtitle" && it.isExternal }
-            .mapNotNull {
-                val url = ApiUrls.subtitle(s.serverUrl, item.id, mediaSource!!.id, it.index, ApiUrls.subtitleFormat(it.codec))
-                ExternalSubtitle(
-                    uri = ApiUrls.withApiKey(url, s.serverUrl, s.token) ?: return@mapNotNull null, // left out
-                    title = it.title ?: it.displayTitle,
-                    language = it.language,
-                    index = it.index,
-                )
-            }
-        val stream = ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.serverUrl, s.token)
-            ?: throw ApiException.InvalidResponse(IllegalArgumentException("The item's id leads outside the server"))
+        val streams = mediaSource?.mediaStreams.orEmpty()
+        if (choice.afterDecodeFailure) failedToDecode += item.id
+        val plan = negotiate(item, mediaSource, s, choice, force = item.id in failedToDecode)
+        val original = ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.serverUrl, s.token)
+        val url = plan?.url ?: original ?: throw ApiException.InvalidResponse(IllegalArgumentException("The item's id leads outside the server"))
+        val method = if (plan != null) plan.method else PlayMethod.DirectPlay
+        val transcoding = method == PlayMethod.Transcode
+        fun externalOf(stream: MediaStream): ExternalSubtitle? {
+            val delivered = plan?.deliveryUrls?.get(stream.index)?.let { withToken(absolute(it, s.serverUrl), s) }
+            val file = delivered ?: mediaSource?.let { ApiUrls.subtitle(s.serverUrl, item.id, it.id, stream.index, if (stream.isExternal) ApiUrls.subtitleFormat(stream.codec) else "vtt") }
+                ?.let { ApiUrls.withApiKey(it, s.serverUrl, s.token) }
+            return ExternalSubtitle(file ?: return null, stream.title ?: stream.displayTitle, stream.language, stream.index)
+        }
+        // A transcode carries no subtitle tracks of the file: its text ones come as files too, and the others can't be shown.
+        val offered = if (transcoding) streams.filter { it.type != "Subtitle" || it.isExternal || it.codec?.lowercase() in TEXT_SUBTITLES } else streams
+        val shown = if (transcoding) offered.map { if (it.type == "Subtitle") it.copy(isExternal = true) else it } else streams
+        val subtitles = offered.filter { it.type == "Subtitle" && (it.isExternal || transcoding) }.mapNotNull(::externalOf)
         return ResolvedPlayback(
             item = item,
-            source = PlaybackSource.Remote(stream),
+            source = PlaybackSource.Remote(url),
             subtitles = subtitles,
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
-            streams = mediaSource?.mediaStreams.orEmpty(),
+            streams = shown,
             subtitlePrefs = prefs(),
             trickplay = trickplayOf(item, s.serverUrl, mediaSource?.id),
+            playMethod = method,
+            playSessionId = plan?.playSessionId,
+            audioStreamIndex = if (transcoding) plan?.audioStreamIndex else null,
         )
+    }
+
+    private class Plan(
+        val method: PlayMethod,
+        val url: String?,
+        val playSessionId: String?,
+        val audioStreamIndex: Int?,
+        val deliveryUrls: Map<Int, String>,
+    )
+
+    /**
+     * What the server answers to PlaybackInfo for this device, as a plan; null when it can't be asked or says nothing usable
+     * (no such call, a failure, flags it doesn't give), which plays the original file as ever.
+     */
+    private suspend fun negotiate(item: BaseItemDto, source: MediaSourceInfo?, s: Session, choice: PlaybackChoice, force: Boolean): Plan? {
+        val n = negotiation ?: return null
+        val info = try {
+            val limit = n.bitrateLimit()
+            val audio = choice.audioStreamIndex ?: defaultAudioIndex(source?.mediaStreams.orEmpty())
+            n.playbackInfo(
+                item.id,
+                PlaybackInfoRequest(
+                    deviceProfile = n.profile(limit),
+                    maxStreamingBitrate = limit,
+                    audioStreamIndex = audio,
+                    mediaSourceId = source?.id,
+                    enableDirectPlay = if (force) false else null,
+                    enableDirectStream = if (force) false else null,
+                    allowVideoStreamCopy = if (force) false else null,
+                    allowAudioStreamCopy = if (force) false else null,
+                ),
+            ) to audio
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        val (response, audio) = info
+        val answered = response.mediaSources.firstOrNull { it.id == source?.id } ?: response.mediaSources.firstOrNull() ?: return null
+        val deliveries = answered.mediaStreams
+            .filter { it.deliveryMethod.equals("External", ignoreCase = true) && it.deliveryUrl != null }
+            .associate { it.index to it.deliveryUrl!! }
+        val transcode = answered.transcodingUrl?.let { withToken(absolute(it, s.serverUrl), s) }
+        fun plan(method: PlayMethod, url: String?) = Plan(method, url, response.playSessionId, audio, deliveries)
+        return when {
+            // A server that ignores the flags still offers direct play: after a failure only the transcode will do.
+            force -> if (transcode != null) plan(PlayMethod.Transcode, transcode) else plan(PlayMethod.DirectPlay, null)
+            answered.supportsDirectPlay == true -> plan(PlayMethod.DirectPlay, null)
+            answered.supportsDirectStream == true ->
+                answered.directStreamUrl?.let { withToken(absolute(it, s.serverUrl), s) }?.let { plan(PlayMethod.DirectStream, it) }
+                    ?: plan(PlayMethod.DirectPlay, null)
+            answered.supportsDirectPlay == false && transcode != null -> plan(PlayMethod.Transcode, transcode)
+            else -> plan(PlayMethod.DirectPlay, null) // the server didn't say: the original, with the session it gave
+        }
+    }
+
+    /** The server's own URL for [url] (they are usually a path), or null for one that points anywhere else. */
+    private fun absolute(url: String, serverUrl: String): String? {
+        val full = if (url.startsWith("/")) serverUrl.trimEnd('/') + url else url
+        return full.takeIf { isUnderServer(it, serverUrl) }
+    }
+
+    /** [url] ready to fetch: a link that has its own token (a stream token, covering this item alone) needs none; others get the session's as ApiKey. */
+    private fun withToken(url: String?, s: Session): String? {
+        url ?: return null
+        val lower = url.lowercase()
+        return if ("stream_token=" in lower || "api_key=" in lower) url else ApiUrls.withApiKey(url, s.serverUrl, s.token)
     }
 
     /**
@@ -110,6 +229,9 @@ class PlaybackSourceResolver(
     }
 
     private companion object {
+        /** The subtitle codecs the server can turn into a text file. */
+        val TEXT_SUBTITLES = setOf("subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "text")
+
         /** How long a download waits for the server's position before playing from its own. */
         const val ONLINE_WAIT_MS = 3_000L
     }

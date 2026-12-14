@@ -45,6 +45,8 @@ data class PlayerState(
     val audioTracks: List<Track> = emptyList(),
     val subtitleTracks: List<Track> = emptyList(),
     val error: String? = null,
+    /** The error is the device failing to decode (or to start a decoder for) what it was given: another form of the same file may play. */
+    val decodeFailure: Boolean = false,
     /** The picture's display size in pixels; 0 until known. */
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,

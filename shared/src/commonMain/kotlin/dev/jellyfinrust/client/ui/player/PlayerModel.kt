@@ -6,7 +6,11 @@ import dev.jellyfinrust.client.platform.NoWindowController
 import dev.jellyfinrust.client.platform.WindowController
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.MenuTrack
+import dev.jellyfinrust.client.playback.PlayMethod
+import dev.jellyfinrust.client.playback.PlaybackChoice
 import dev.jellyfinrust.client.playback.audioMenu
+import dev.jellyfinrust.client.playback.streamLabel
 import dev.jellyfinrust.client.playback.defaultAudioIndex
 import dev.jellyfinrust.client.playback.defaultSubtitleIndex
 import dev.jellyfinrust.client.playback.subtitleMenu
@@ -59,6 +63,11 @@ data class PlayerUi(
     val sleepMinutes: Int? = null,
     /** The sleep timer ended playback and the app could not exit: the screen leaves the player. */
     val sleepExpired: Boolean = false,
+    /**
+     * The audio menu of a transcode, which carries one track: every audio stream of the file, by stream
+     * index (the menu entry's id), asking the server for another when chosen. Null when the player has the tracks itself.
+     */
+    val audioChoices: List<MenuTrack>? = null,
 )
 
 /**
@@ -183,10 +192,15 @@ class PlayerModel(
 
     /** Opens what was resolved, reports its start and looks up the episodes around it. */
     private fun present(player: VideoPlayer, resolved: ResolvedPlayback, openAtMs: Long = resolved.startPositionMs) {
-        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams) }
+        val transcoding = resolved.playMethod == PlayMethod.Transcode
+        // A transcode has the one audio track it was asked for: the file's others are chosen by asking again.
+        val audioChoices = if (transcoding) resolved.streams.filter { it.type == "Audio" }.takeIf { it.size > 1 }?.map {
+            MenuTrack(it.index, streamLabel(it), selected = it.index == resolved.audioStreamIndex, streamIndex = it.index)
+        } else null
+        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices) }
         player.open(resolved.source, resolved.subtitles, openAtMs)
         playing = resolved
-        val wanted = DefaultTracks(defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
+        val wanted = DefaultTracks(if (transcoding) null else defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
         defaults = wanted
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
@@ -245,7 +259,7 @@ class PlayerModel(
 
     private fun beginReport(startPositionMs: Long) {
         val resolved = playing ?: return
-        reporter.begin(resolved.item, resolved.mediaSourceId, storeLocally = resolved.source is PlaybackSource.Local, startPositionMs)
+        reporter.begin(resolved.item, resolved.mediaSourceId, storeLocally = resolved.source is PlaybackSource.Local, startPositionMs, resolved.playMethod, resolved.playSessionId)
         reporting = true
     }
 
@@ -320,7 +334,49 @@ class PlayerModel(
         }
     }
 
+    /** The item that already moved from direct play to a transcode after a decode failure: it does that once. */
+    private var fellBackItem: String? = null
+
+    /**
+     * The device can't decode the file it was given as it is: play the server's transcode of it from where it got
+     * (the resume point if nothing played), instead of showing an error. Only once per item, and only for a direct play.
+     */
+    private fun fallBackToTranscode(state: PlayerState): Boolean {
+        val was = playing ?: return false
+        if (!state.decodeFailure || state.status != PlayerStatus.Error) return false
+        if (was.playMethod == PlayMethod.Transcode || was.source is PlaybackSource.Local || fellBackItem == currentId || asleep) return false
+        fellBackItem = currentId
+        reopen(PlaybackChoice(afterDecodeFailure = true), lastLoadedPositionMs ?: was.startPositionMs)
+        return true
+    }
+
+    /** Asks the resolver again with [choice] and opens the answer at [atMs], ending the report of what played and starting one of what plays now. */
+    private fun reopen(choice: PlaybackChoice, atMs: Long) {
+        val player = created.value ?: return
+        if (switchJob?.isActive == true) return
+        val keepNeighbours = current.value
+        endReport(latestPlayerState(), ended = false)
+        defaults?.giveUp?.cancel()
+        defaults = null
+        playing = null
+        lastLoadedPositionMs = null
+        player.stop()
+        current.update { it.copy(error = null, controlsVisible = true) }
+        switchJob = scope.launch {
+            val resolved = try {
+                resolver.resolveWith(currentId, choice)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch fail(e.message ?: "Couldn't load this item.")
+            }
+            present(player, resolved.copy(startPositionMs = atMs), openAtMs = atMs)
+            current.update { it.copy(previous = keepNeighbours.previous, next = keepNeighbours.next) }
+        }
+    }
+
     private fun onPlayerState(state: PlayerState) {
+        if (fallBackToTranscode(state)) return
         applyDefaults(state)
         // While switching ([playing] is null) a loaded state is the old file's: it is no position of the next.
         if (state.status.isLoaded() && playing != null) lastLoadedPositionMs = state.positionMs
@@ -449,6 +505,12 @@ class PlayerModel(
     }
 
     fun selectAudio(id: Int) {
+        val resolved = playing
+        if (resolved != null && resolved.playMethod == PlayMethod.Transcode && current.value.audioChoices != null) {
+            if (id == resolved.audioStreamIndex) return
+            reopen(PlaybackChoice(audioStreamIndex = id), lastLoadedPositionMs ?: latestPlayerState().positionMs)
+            return
+        }
         defaults?.audioDone = true
         created.value?.selectAudio(id)
     }

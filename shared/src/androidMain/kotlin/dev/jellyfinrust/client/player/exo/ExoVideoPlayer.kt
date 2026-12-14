@@ -14,6 +14,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
@@ -25,6 +26,7 @@ import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.playback.exoStatus
 import dev.jellyfinrust.client.playback.externalTrackId
+import dev.jellyfinrust.client.playback.isDecodeFailureCode
 import dev.jellyfinrust.client.playback.externalTrackIndex
 import dev.jellyfinrust.client.playback.isExternalTrack
 import dev.jellyfinrust.client.playback.subtitleMimeType
@@ -61,6 +63,12 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
         override fun onEvents(player: Player, events: Player.Events) = publish()
 
         override fun onTracksChanged(tracks: Tracks) {
+            // A video no decoder takes plays as sound alone, without an error: the same as a decode failure to the user.
+            val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
+            if (video.isNotEmpty() && video.none { g -> (0 until g.length).any(g::isTrackSupported) }) {
+                current.update { it.copy(status = PlayerStatus.Error, error = "Playback failed: no decoder for the video", decodeFailure = true) }
+                return
+            }
             audio = trackRefs(tracks, C.TRACK_TYPE_AUDIO)
             text = trackRefs(tracks, C.TRACK_TYPE_TEXT)
             publish()
@@ -69,7 +77,7 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
         override fun onVideoSizeChanged(videoSize: VideoSize) = publish()
 
         override fun onPlayerError(error: PlaybackException) {
-            current.update { it.copy(status = PlayerStatus.Error, error = "Playback failed: ${error.errorCodeName}") }
+            current.update { it.copy(status = PlayerStatus.Error, error = errorText(error), decodeFailure = isDecodeFailureCode(error.errorCode)) }
         }
     }
 
@@ -101,6 +109,16 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
                     }
                 })
             }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun errorText(error: PlaybackException): String {
+        val status = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return when (status) {
+            null -> "Playback failed: ${error.errorCodeName}"
+            503 -> "The server can't start another stream right now (its transcode limit is reached)."
+            else -> "Playback failed: the server answered $status"
         }
     }
 
