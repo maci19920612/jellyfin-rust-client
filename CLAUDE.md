@@ -22,6 +22,11 @@ Android is tested on a connected device (see below); iOS must keep compiling but
   conversation); whoever wrote the code never reviews it.
 - **Commit every change.** Make a commit after each small, coherent change, on the exact tree
   that passed the gates below.
+- **Check every commit for leaks before it is pushed.** After each commit, and before any
+  push, check the commit (`git show <sha>`) for confidential or sensitive information:
+  passwords, tokens, API keys, private server addresses, personal data, real user names or
+  emails, local paths that identify a person. Run the check in a fresh agent on Sonnet 5.5.
+  If it finds anything, amend or rewrite the commit before pushing.
 - **Performance matters: the app must run on low-end devices.** Request images at the size
   they are shown, page long lists, never hold a whole download in memory, and keep work off
   the UI thread.
