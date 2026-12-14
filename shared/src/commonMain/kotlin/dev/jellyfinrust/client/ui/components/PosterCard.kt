@@ -71,6 +71,8 @@ fun landscapeModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
         item.type == "Episode" && item.imageTags["Primary"] != null -> "Primary" to item.imageTags.getValue("Primary")
         item.backdropImageTags.isNotEmpty() -> "Backdrop" to item.backdropImageTags.first()
         item.imageTags["Thumb"] != null -> "Thumb" to item.imageTags.getValue("Thumb")
+        // An older server lists no tag for an episode's still but makes it when asked, as the web does.
+        item.type == "Episode" -> "Primary" to null
         else -> return null
     }
     return ApiUrls.image(session.serverUrl, item.id, type = type, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
@@ -82,11 +84,12 @@ fun backdropModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
         ApiUrls.image(session.serverUrl, item.id, type = "Backdrop", tag = tag, fillWidth = widthPx)
     }
 
-/** A 16:9 episode thumbnail resized by the server, or null when it has none. */
-fun thumbModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
-    item.imageTags["Primary"]?.let { tag ->
-        ApiUrls.image(session.serverUrl, item.id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
-    }
+/** A 16:9 episode thumbnail resized by the server, or null when it has none (an episode always asks: see the tag below). */
+fun thumbModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
+    // Untagged for an episode of an older server, which lists no tag but makes the still when asked.
+    val tag = item.imageTags["Primary"] ?: if (item.type == "Episode") null else return null
+    return ApiUrls.image(session.serverUrl, item.id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
+}
 
 /** How much of the item has been watched, or null when it hasn't been started (the web draws the bar only above 0.5 %). */
 fun watchedFraction(item: BaseItemDto): Float? {

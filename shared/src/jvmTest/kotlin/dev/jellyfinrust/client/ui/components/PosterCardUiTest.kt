@@ -117,6 +117,27 @@ class PosterCardUiTest {
     }
 
     @Test
+    fun anEpisodeWithoutAStillTagAsksForItUntagged() {
+        // An older rust-impl lists no Primary tag for an episode, yet makes the still when asked (as the web does).
+        val e = episode("e1").copy(imageTags = emptyMap())
+        assertEquals(
+            "http://h/Items/e1/Images/Primary?fillWidth=300&fillHeight=168&quality=80",
+            landscapeModel(testSession, e, widthPx = 300),
+        )
+        assertEquals(
+            "http://h/Items/e1/Images/Primary?fillWidth=300&fillHeight=168&quality=80",
+            thumbModel(testSession, e, widthPx = 300),
+        )
+    }
+
+    @Test
+    fun aMovieWithNoImageHasNoLandscapeOrThumbModel() {
+        val m = movie("m1").copy(imageTags = emptyMap())
+        assertNull(landscapeModel(testSession, m, widthPx = 300))
+        assertNull(thumbModel(testSession, m, widthPx = 300))
+    }
+
+    @Test
     fun noImageNoModel() {
         assertNull(posterModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 300))
     }
