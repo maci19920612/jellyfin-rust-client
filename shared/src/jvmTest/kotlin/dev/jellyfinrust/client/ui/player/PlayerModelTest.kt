@@ -842,6 +842,21 @@ class PlayerModelTest {
         assertNull(m.ui.value.sleepMinutes)
         m.dispose()
     }
+
+    @Test
+    fun settingTheTimerDuringTheStopWaitDoesNotCancelTheExit() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val m = model(afterStop = { gate.await(); reporter.events += "flushed" })
+        runCurrent()
+        m.setSleepTimer(30)
+        advanceTimeBy(30_000)
+        runCurrent() // waiting for the stop report
+        m.setSleepTimer(60)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue("exit" in reporter.events)
+        m.dispose()
+    }
 }
 
 private class FakeReporter : PlaybackReporting {

@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.Constraints
 import dev.jellyfinrust.client.playback.sheetRequestSize
@@ -517,7 +518,7 @@ private fun SleepMenu(deadlineMs: Long?, minutes: Int?, now: () -> Long, onSet: 
             if (left != null) {
                 Text(
                     left, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                    modifier = Modifier.widthIn(min = 40.dp).testTag("player.sleep.badge"),
+                    modifier = Modifier.widthIn(min = 40.dp).testTag("player.sleep.badge").semantics { invisibleToUser() }, // the button's description already says it
                 )
             }
         },

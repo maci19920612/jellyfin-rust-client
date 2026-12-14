@@ -289,7 +289,7 @@ class PlayerModel(
         neighboursJob?.cancel()
         close()
         afterStop()
-        // The screen leaves the player (and with it Android's keep-screen-on) before the app quits.
+        // Asks the screen to leave the player, which it does on its own time: exitApp follows at once, and the app's exit resets the back stack itself.
         current.update { it.copy(sleepExpired = true) }
         exitApp()
     }

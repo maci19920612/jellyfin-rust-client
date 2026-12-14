@@ -58,7 +58,7 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
         get() {
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             if (!debuggable) return 60_000L
-            return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrNull()?.takeIf { it > 0 } ?: 60_000L
+            return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrNull()?.takeIf { it > 0 }?.coerceAtMost(3_600_000L) ?: 60_000L
         }
 
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)

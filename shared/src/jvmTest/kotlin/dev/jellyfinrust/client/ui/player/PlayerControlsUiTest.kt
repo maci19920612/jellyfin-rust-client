@@ -325,4 +325,23 @@ class PlayerControlsUiTest {
         onNodeWithTag("player.sleep.30").assertIsNotSelected()
         onNodeWithTag("player.sleep.off").assertIsNotSelected()
     }
+
+    @Test
+    fun theBadgeCountsDownAsTheClockMoves() = runComposeUiTest {
+        var clock = 1_000_000L
+        mainClock.autoAdvance = false
+        setContent {
+            JellyfinTheme {
+                PlayerControls(ui.copy(sleepDeadlineMs = clock + 61_000), onAction = {}, onSeekTo = {}, onSelectAudio = {}, onSelectSubtitle = {}, onVolume = {}, now = { clock })
+            }
+        }
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag("player.sleep.badge").assert(hasText("2m"))
+        clock += 15_000
+        mainClock.advanceTimeBy(15_000)
+        onNodeWithTag("player.sleep.badge").assert(hasText("46s"))
+        clock += 1_000
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithTag("player.sleep.badge").assert(hasText("45s"))
+    }
 }
