@@ -114,6 +114,22 @@ class LibrarySyncTest {
     }
 
     @Test
+    fun onlyTheFirstRunAfterStartWaitsNotEveryReturnFromOffline() = runTest {
+        val state = MutableStateFlow(ConnectionState.Online)
+        var now = 0L
+        sync().start(backgroundScope, MutableStateFlow("srv" to "u1"), state, MemoryKeyValues(), clock = { now }, startDelayMs = 10_000)
+        advanceTimeBy(10_001)
+        runCurrent()
+        val first = server.calls.size
+        assertEquals(true, first > 0)
+
+        now += LibrarySync.INTERVAL_MS // due again
+        state.value = ConnectionState.Offline; runCurrent()
+        state.value = ConnectionState.Online; runCurrent()
+        assertEquals(2 * first, server.calls.size, "back from offline: no wait this time")
+    }
+
+    @Test
     fun pausesBetweenPagesSoItNeverHogsAWeakProcessor() = runTest {
         sync(pauseMs = 100).saveAll()
         val fetches = server.calls.count { !it.startsWith("seasons") }

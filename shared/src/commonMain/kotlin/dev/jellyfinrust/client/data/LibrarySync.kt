@@ -61,10 +61,11 @@ class LibrarySync(
         connection: StateFlow<ConnectionState>,
         lastRuns: KeyValueDao,
         clock: () -> Long,
-        /** How long after the server is reachable the first run waits: the start-up and the first screen come first. */
+        /** How long the first run after start or sign-in waits once the server is reachable: the start-up and the first screen come first. */
         startDelayMs: Long = START_DELAY_MS,
     ) {
         scope.launch {
+            var waitedFor: Pair<String, String>? = null // the owner whose first run has had its wait
             combine(owner, connection) { who, state -> who.takeIf { state == ConnectionState.Online } }
                 .distinctUntilChanged()
                 .collectLatest { who ->
@@ -73,7 +74,10 @@ class LibrarySync(
                     val last = lastRuns.get(key)?.toLongOrNull()
                     if (last != null && clock() - last < INTERVAL_MS) return@collectLatest
                     try {
-                        delay(startDelayMs)
+                        if (waitedFor != who) {
+                            delay(startDelayMs)
+                            waitedFor = who
+                        }
                         saveAll()
                         lastRuns.put(KeyValueEntity(key, clock().toString()))
                     } catch (e: CancellationException) {
