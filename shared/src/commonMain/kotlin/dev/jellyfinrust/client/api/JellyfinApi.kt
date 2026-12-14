@@ -7,8 +7,10 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -21,6 +23,7 @@ import dev.jellyfinrust.client.data.sameOrigin
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.takeFrom
+import io.ktor.utils.io.readAvailable
 import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
@@ -324,6 +327,63 @@ class JellyfinApi(
         }
     }
 
+    /**
+     * What the server lets this device do with an item: direct play, or a transcode link. Fails with
+     * [ApiException.NotFound] on a server that has no such call; callers then play the original file.
+     */
+    suspend fun playbackInfo(itemId: String, request: PlaybackInfoRequest, timeoutMs: Long = PLAYBACK_INFO_TIMEOUT_MS): PlaybackInfoResponse {
+        val c = creds()
+        val body = ApiJson.encodeToString(PlaybackInfoRequest.serializer(), request)
+        return call(PlaybackInfoResponse.serializer(), c) {
+            http.post("${c.baseUrl}/Items/${itemId.path()}/PlaybackInfo") {
+                auth(c.token)
+                parameter("UserId", c.userId)
+                timeout { requestTimeoutMillis = timeoutMs }
+                jsonBody(body)
+            }
+        }
+    }
+
+    /**
+     * Downloads [size] bytes from the server's bitrate test and returns how many arrived; they are
+     * read and dropped, never held. The caller times it.
+     */
+    suspend fun bitrateTestDownload(size: Int, timeoutMs: Long = BITRATE_TEST_TIMEOUT_MS): Long {
+        val c = creds()
+        val total = try {
+            http.prepareGet("${c.baseUrl}/Playback/BitrateTest") {
+                auth(c.token)
+                parameter("Size", size)
+                timeout { requestTimeoutMillis = timeoutMs }
+            }.execute { response ->
+                when {
+                    response.status == HttpStatusCode.Unauthorized -> {
+                        onUnauthorized(c)
+                        throw ApiException.Unauthorized()
+                    }
+                    response.status == HttpStatusCode.NotFound -> throw ApiException.NotFound()
+                    !response.status.isSuccess() -> throw ApiException.Http(response.status.value)
+                }
+                val channel = response.bodyAsChannel()
+                val buffer = ByteArray(BITRATE_TEST_CHUNK)
+                var read = 0L
+                while (true) {
+                    val n = channel.readAvailable(buffer, 0, buffer.size)
+                    if (n < 0) break
+                    read += n
+                }
+                read
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: Exception) {
+            throw ApiException.Network(e)
+        }
+        return total
+    }
+
     /** The playback reports go out as [session] (the one the playback started in), or the current one. */
     suspend fun reportStart(report: PlaybackReport, session: Credentials? = null) = report("/Sessions/Playing", report, session)
 
@@ -431,6 +491,10 @@ class JellyfinApi(
 
         /** The longest one playback report may take. */
         const val REPORT_TIMEOUT_MS = 3_000L
+        /** PlaybackInfo is asked right before playing, so a slow answer isn't worth waiting for: the original file plays then. */
+        const val PLAYBACK_INFO_TIMEOUT_MS = 6_000L
+        private const val BITRATE_TEST_TIMEOUT_MS = 8_000L
+        private const val BITRATE_TEST_CHUNK = 64 * 1024
         private const val MAX_POST_REDIRECTS = 5
         /** Episodes per page, with their media sources (a few KB each). */
         private const val EPISODE_PAGE = 100

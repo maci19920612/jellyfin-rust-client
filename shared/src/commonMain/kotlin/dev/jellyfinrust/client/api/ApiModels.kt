@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.api
 
+import dev.jellyfinrust.client.playback.DeviceProfile
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -89,6 +90,9 @@ data class MediaStream(
     @SerialName("IsDefault") val isDefault: Boolean = false,
     @SerialName("IsForced") val isForced: Boolean = false,
     @SerialName("Channels") val channels: Int? = null,
+    /** How a PlaybackInfo answer says a subtitle reaches the player (`External`, `Embed`...); upstream Jellyfin names its file in [deliveryUrl]. */
+    @SerialName("DeliveryMethod") val deliveryMethod: String? = null,
+    @SerialName("DeliveryUrl") val deliveryUrl: String? = null,
 )
 
 @Serializable
@@ -130,6 +134,47 @@ data class PlaybackReport(
     @SerialName("IsPaused") val isPaused: Boolean = false,
     @SerialName("PlaySessionId") val playSessionId: String? = null,
     @SerialName("PlayMethod") val playMethod: String = "DirectPlay",
+)
+
+/**
+ * The body of `POST /Items/{id}/PlaybackInfo`. Null fields are left out, so the server takes its
+ * defaults: a server that doesn't know the profile or a flag doesn't see it.
+ */
+@Serializable
+data class PlaybackInfoRequest(
+    @SerialName("DeviceProfile") val deviceProfile: DeviceProfile? = null,
+    @SerialName("MaxStreamingBitrate") val maxStreamingBitrate: Long? = null,
+    @SerialName("StartTimeTicks") val startTimeTicks: Long? = null,
+    @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerialName("MediaSourceId") val mediaSourceId: String? = null,
+    @SerialName("EnableDirectPlay") val enableDirectPlay: Boolean? = null,
+    @SerialName("EnableDirectStream") val enableDirectStream: Boolean? = null,
+    @SerialName("AllowVideoStreamCopy") val allowVideoStreamCopy: Boolean? = null,
+    @SerialName("AllowAudioStreamCopy") val allowAudioStreamCopy: Boolean? = null,
+    @SerialName("IsPlayback") val isPlayback: Boolean = true,
+    @SerialName("AutoOpenLiveStream") val autoOpenLiveStream: Boolean = false,
+)
+
+@Serializable
+data class PlaybackInfoResponse(
+    @SerialName("MediaSources") val mediaSources: List<PlaybackMediaSource> = emptyList(),
+    @SerialName("PlaySessionId") val playSessionId: String? = null,
+)
+
+/** A media source as PlaybackInfo describes it: what the client may do with it, and where. The URLs are the server's, usually relative. */
+@Serializable
+data class PlaybackMediaSource(
+    @SerialName("Id") val id: String,
+    @SerialName("Container") val container: String? = null,
+    /** Null when the server doesn't say (one that predates the profile): the flags are then unknown. */
+    @SerialName("SupportsDirectPlay") val supportsDirectPlay: Boolean? = null,
+    @SerialName("SupportsDirectStream") val supportsDirectStream: Boolean? = null,
+    @SerialName("SupportsTranscoding") val supportsTranscoding: Boolean? = null,
+    @SerialName("DirectStreamUrl") val directStreamUrl: String? = null,
+    @SerialName("TranscodingUrl") val transcodingUrl: String? = null,
+    @SerialName("TranscodingSubProtocol") val transcodingSubProtocol: String? = null,
+    @SerialName("TranscodingContainer") val transcodingContainer: String? = null,
+    @SerialName("MediaStreams") val mediaStreams: List<MediaStream> = emptyList(),
 )
 
 @Serializable
