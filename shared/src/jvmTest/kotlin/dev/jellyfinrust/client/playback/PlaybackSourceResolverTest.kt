@@ -129,6 +129,24 @@ class PlaybackSourceResolverTest {
     }
 
     @Test
+    fun theWebsSubtitlePreferencesTravelWithTheResolvedItem() = runTest {
+        val prefs = SubtitlePrefs("hun", "Always")
+        assertEquals(prefs, PlaybackSourceResolver(ItemSource { item }, { testSession }, subtitlePrefs = { prefs }).resolve("m1").subtitlePrefs)
+        // A download plays with them too while the server answers.
+        assertEquals(prefs, PlaybackSourceResolver(ItemSource { item }, { testSession }, local = { downloaded }, subtitlePrefs = { prefs }).resolve("m1").subtitlePrefs)
+    }
+
+    @Test
+    fun withoutPreferencesTheDefaultsApplyAndAFailureDoesNotStopPlayback() = runTest {
+        assertEquals(SubtitlePrefs(), resolver.resolve("m1").subtitlePrefs)
+        val failing = PlaybackSourceResolver(ItemSource { item }, { testSession }, subtitlePrefs = { throw ApiException.Network(java.io.IOException("offline")) })
+        assertEquals(SubtitlePrefs(), failing.resolve("m1").subtitlePrefs)
+        val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
+        val local = PlaybackSourceResolver(offline, { testSession }, local = { downloaded }, subtitlePrefs = { error("not asked while offline") })
+        assertEquals(SubtitlePrefs(), local.resolve("m1").subtitlePrefs)
+    }
+
+    @Test
     fun aDownloadedItemPlaysWithoutTheServer() = runTest {
         val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
         val local = PlaybackPositionEntity("s1", "u1", "m1", positionTicks = 1_000_000_000, played = false, updatedAt = 5, synced = false)

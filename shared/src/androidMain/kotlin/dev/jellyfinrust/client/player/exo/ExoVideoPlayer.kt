@@ -114,15 +114,19 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
                 .setLabel(sub.title)
                 .build()
         }
-        // Each file picks its own tracks: a choice made on the last one doesn't carry over.
+        // Each file picks its own tracks: a choice made on the last one doesn't carry over. Subtitles
+        // start off, as in the web; the player model turns on the one the preferences ask for.
         trackSelectionParameters = trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
         opened = true
         loaded = false
-        current.update { it.copy(status = PlayerStatus.Loading, error = null) }
+        // The last file's tracks are gone: the new file's are not known until it loads.
+        audio = emptyList()
+        text = emptyList()
+        current.update { it.copy(status = PlayerStatus.Loading, error = null, audioTracks = emptyList(), subtitleTracks = emptyList()) }
         setMediaItem(MediaItem.Builder().setUri(uri).setSubtitleConfigurations(sideloaded).build(), startPositionMs)
         prepare()
         playWhenReady = true

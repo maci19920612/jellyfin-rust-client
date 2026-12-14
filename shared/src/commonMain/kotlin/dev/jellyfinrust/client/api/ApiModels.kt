@@ -146,3 +146,9 @@ object Fields {
 
 /** A successful sign-in and the base URL it answered under (after any redirect). */
 data class Authenticated(val result: AuthenticationResult, val baseUrl: String)
+
+/** The web client's display preferences; only the free-form settings it keeps there matter here. */
+@Serializable
+data class DisplayPreferencesDto(
+    @SerialName("CustomPrefs") val customPrefs: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
+)

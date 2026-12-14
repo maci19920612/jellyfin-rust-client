@@ -47,7 +47,8 @@ class MpvOptionsTest {
     fun everyFileStartsWithTheAutomaticAudioAndSubtitleChoice() {
         // A track picked by number on one file must not carry over to the next.
         assertEquals("auto", fileOptions(0).toMap()["aid"])
-        assertEquals("auto", fileOptions(0).toMap()["sid"])
+        // The web opens with subtitles off; the player model turns on the one the preferences ask for.
+        assertEquals("no", fileOptions(0).toMap()["sid"])
     }
 
     @Test

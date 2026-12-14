@@ -190,7 +190,7 @@ class MpvPlayer(
         val subtitles = pendingSubtitles
         pendingSubtitles = emptyList()
         for (s in subtitles) {
-            val args = arrayOf<String?>("sub-add", s.uri, "cached", s.title ?: s.language ?: "External", s.language ?: "", null)
+            val args = arrayOf<String?>("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
             val result = api.mpv_command_async(handle, SUB_ADD_REPLY, args)
             if (result < 0) log("sub-add failed: ${api.mpv_error_string(result)}")
         }

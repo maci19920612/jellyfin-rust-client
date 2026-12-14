@@ -81,6 +81,7 @@ class MpvPlayerTest {
         assertEquals("eng", track.language)
         assertTrue(track.external)
         assertEquals(7, track.streamIndex)
+        assertTrue(!track.selected, "subtitles start off")
         p.selectSubtitle(track.id)
         p.awaitState { s -> s.subtitleTracks.any { it.selected } }
         p.selectSubtitle(null)

@@ -6,6 +6,10 @@ import dev.jellyfinrust.client.platform.NoWindowController
 import dev.jellyfinrust.client.platform.WindowController
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.audioMenu
+import dev.jellyfinrust.client.playback.defaultAudioIndex
+import dev.jellyfinrust.client.playback.defaultSubtitleIndex
+import dev.jellyfinrust.client.playback.subtitleMenu
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.PlayerState
@@ -121,6 +125,9 @@ class PlayerModel(
 
     /** The sleep timer ended playback: nothing may start it again (the next episode, a replay). */
     private var asleep = false
+
+    /** What the web would start the playing file on, until each track is chosen (by it or by the user). */
+    private var defaults: DefaultTracks? = null
     private val sleepTimer = SleepTimer(scope, sleepClock, ::fallAsleep)
 
     init {
@@ -175,6 +182,7 @@ class PlayerModel(
         current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
         playing = resolved
+        defaults = DefaultTracks(defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         loadNeighbours(resolved.item)
@@ -210,6 +218,7 @@ class PlayerModel(
         endReport(latestPlayerState(), ended = false)
         neighboursJob?.cancel()
         playing = null
+        defaults = null
         lastLoadedPositionMs = null
         currentId = link.id
         player.stop()
@@ -254,7 +263,38 @@ class PlayerModel(
     /** The player's own state is newer than [ui]'s copy, which is updated a moment later. */
     private fun latestPlayerState(): PlayerState = created.value?.state?.value ?: current.value.player
 
+    private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
+        var audioDone = audio == null
+        var subtitleDone = subtitle == null
+    }
+
+    /**
+     * The player opens with subtitles off and its own pick of audio. Once the tracks are known,
+     * start on the audio the web would (the default-flagged one, else the first) and on the
+     * subtitle the user's preferences ask for, if any; an external subtitle may only turn up later.
+     * A track the user picked first is not overridden.
+     */
+    private fun applyDefaults(state: PlayerState) {
+        val wanted = defaults ?: return
+        val streams = playing?.streams ?: return
+        val player = created.value ?: return
+        if (!wanted.audioDone) {
+            val menu = audioMenu(streams, state.audioTracks)
+            if (menu.isNotEmpty()) {
+                wanted.audioDone = true
+                menu.firstOrNull { it.streamIndex == wanted.audio }?.takeIf { !it.selected }?.let { player.selectAudio(it.id) }
+            }
+        }
+        if (!wanted.subtitleDone) {
+            subtitleMenu(streams, state.subtitleTracks).firstOrNull { it.streamIndex == wanted.subtitle }?.let {
+                wanted.subtitleDone = true
+                if (!it.selected) player.selectSubtitle(it.id)
+            }
+        }
+    }
+
     private fun onPlayerState(state: PlayerState) {
+        applyDefaults(state)
         // While switching ([playing] is null) a loaded state is the old file's: it is no position of the next.
         if (state.status.isLoaded() && playing != null) lastLoadedPositionMs = state.positionMs
         val previous = current.value.player.status
@@ -382,10 +422,12 @@ class PlayerModel(
     }
 
     fun selectAudio(id: Int) {
+        defaults?.audioDone = true
         created.value?.selectAudio(id)
     }
 
     fun selectSubtitle(id: Int?) {
+        defaults?.subtitleDone = true
         created.value?.selectSubtitle(id)
     }
 

@@ -35,7 +35,8 @@ fun fileOptions(startMs: Long): List<Pair<String, String>> = listOf(
     "start" to if (startMs > 0) mpvSeconds(startMs) else "none",
     // mpv keeps a track chosen by number for the next file: each file picks its own again.
     "aid" to "auto",
-    "sid" to "auto",
+    // Subtitles start off, as in the web; the player model turns on the one the preferences ask for.
+    "sid" to "no",
 )
 
 /** [text] with the value of every `ApiKey` or `api_key` URL parameter hidden, for logs. */

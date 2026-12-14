@@ -20,6 +20,8 @@ data class ResolvedPlayback(
     val mediaSourceId: String?,
     /** The server's streams of the file, which name the player's audio and subtitle tracks. */
     val streams: List<MediaStream> = emptyList(),
+    /** The web's subtitle preferences, which decide which subtitle (if any) playback starts on. */
+    val subtitlePrefs: SubtitlePrefs = SubtitlePrefs(),
     /** The seek bar's preview sheets; none for a download (they are not saved with it) or an item without any. */
     val trickplay: Trickplay? = null,
 )
@@ -41,6 +43,8 @@ class PlaybackSourceResolver(
     private val local: suspend (itemId: String) -> LocalMedia? = { null },
     /** Where the item was left on this device, kept while offline. */
     private val localPosition: suspend (itemId: String) -> PlaybackPositionEntity? = { null },
+    /** The user's subtitle preferences from the server; they are optional, so a failure means the defaults. */
+    private val subtitlePrefs: suspend () -> SubtitlePrefs = { SubtitlePrefs() },
 ) : PlaybackResolver {
     override suspend fun resolve(itemId: String): ResolvedPlayback {
         local(itemId)?.let { return resolveDownloaded(itemId, it) }
@@ -67,6 +71,7 @@ class PlaybackSourceResolver(
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
             streams = mediaSource?.mediaStreams.orEmpty(),
+            subtitlePrefs = prefs(),
             trickplay = trickplayOf(item, s.serverUrl, mediaSource?.id),
         )
     }
@@ -92,7 +97,16 @@ class PlaybackSourceResolver(
             mediaSourceId = item.mediaSources?.firstOrNull()?.id,
             // The ones saved with the download; an older download has none, so the server's will do.
             streams = media.streams.ifEmpty { fresh?.mediaSources?.firstOrNull()?.mediaStreams.orEmpty() },
+            subtitlePrefs = if (fresh != null) prefs() else SubtitlePrefs(), // the server is out of reach when the item didn't come
         )
+    }
+
+    private suspend fun prefs(): SubtitlePrefs = try {
+        withTimeoutOrNull(ONLINE_WAIT_MS) { subtitlePrefs() } ?: SubtitlePrefs()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        SubtitlePrefs()
     }
 
     private companion object {

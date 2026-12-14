@@ -179,6 +179,27 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun subtitlePreferencesComeFromTheWebsDisplayPreferences() = runTest {
+        val api = api {
+            respond(
+                """{"Id":"usersettings","Client":"web","CustomPrefs":{"subtitleLanguagePreference":"hun","subtitleMode":"Always","Other":"x"}}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+        assertEquals(dev.jellyfinrust.client.playback.SubtitlePrefs("hun", "Always"), api.subtitlePrefs())
+        val url = requests.single().url
+        assertEquals("/DisplayPreferences/usersettings", url.encodedPath)
+        assertEquals("web", url.parameters["client"])
+        assertEquals("u1", url.parameters["userId"])
+    }
+
+    @Test
+    fun displayPreferencesWithoutCustomPrefsMeanTheDefaults() = runTest {
+        val api = api { respond("""{"Id":"usersettings"}""", HttpStatusCode.OK, json) }
+        assertEquals(dev.jellyfinrust.client.playback.SubtitlePrefs(), api.subtitlePrefs())
+    }
+
+    @Test
     fun parsesItemWithUnknownFields() = runTest {
         val api = api {
             respond(

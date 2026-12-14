@@ -7,6 +7,8 @@ import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.SubtitlePrefs
+import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.VideoPlayer
@@ -540,6 +542,102 @@ class PlayerModelTest {
         assertEquals(emptyList(), m.ui.value.streams)
         runCurrent()
         assertEquals(streams("e2"), m.ui.value.streams)
+        m.dispose()
+    }
+
+    private val trackStreams = listOf(
+        dev.jellyfinrust.client.api.MediaStream(1, "Audio", "ac3", "eng"),
+        dev.jellyfinrust.client.api.MediaStream(2, "Audio", "aac", "hun", isDefault = true),
+        dev.jellyfinrust.client.api.MediaStream(3, "Subtitle", "subrip", "eng"),
+        dev.jellyfinrust.client.api.MediaStream(4, "Subtitle", "srt", "hun", isExternal = true),
+    )
+
+    private fun tracks(audioSelected: Int = 1, subtitles: List<Track> = listOf(Track(1, null, "eng", "subrip", false, external = false))) = PlayerState(
+        status = PlayerStatus.Playing, durationMs = 60_000,
+        audioTracks = listOf(Track(1, null, "eng", "ac3", audioSelected == 1, external = false), Track(2, null, "hun", "aac", audioSelected == 2, external = false)),
+        subtitleTracks = subtitles,
+    )
+
+    private val externalHungarian = Track(2, "HUN (srt)", "hun", "subrip", false, external = true, streamIndex = 4)
+
+    @Test
+    fun theWebsDefaultAudioTrackIsSelectedOnceTheTracksAreKnown() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams) })
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("audio=") })
+        fake.state.value = tracks(audioSelected = 1)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "audio=2" }) // the Hungarian one is flagged default
+        fake.state.value = tracks(audioSelected = 2)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it.startsWith("audio=") }) // asked once, not on every update
+        m.dispose()
+    }
+
+    @Test
+    fun anAudioTrackThatIsAlreadyTheDefaultIsLeftAlone() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams) })
+        runCurrent()
+        fake.state.value = tracks(audioSelected = 2)
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("audio=") })
+        m.dispose()
+    }
+
+    @Test
+    fun subtitlesStayOffWithoutPreferences() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams) })
+        runCurrent()
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("subtitle=") })
+        m.dispose()
+    }
+
+    @Test
+    fun thePreferredSubtitleIsSelectedWhenItsTrackAppearsEvenLate() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams, subtitlePrefs = SubtitlePrefs("hun", "Default")) })
+        runCurrent()
+        // Only the embedded English one has loaded: the external Hungarian file is still downloading.
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false)))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("subtitle=") })
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian))
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "subtitle=2" })
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian.copy(selected = true)))
+        runCurrent()
+        assertEquals(1, fake.calls.count { it.startsWith("subtitle=") })
+        m.dispose()
+    }
+
+    @Test
+    fun aChoiceTheUserMakesIsNotOverriddenByTheDefaults() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams, subtitlePrefs = SubtitlePrefs("hun", "Default")) })
+        runCurrent()
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false)))
+        runCurrent()
+        m.selectSubtitle(null) // Off, before the Hungarian file has loaded
+        m.selectAudio(1)
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian))
+        runCurrent()
+        // The default audio came with the first tracks; once the user chose, the Hungarian subtitle was not turned on.
+        assertEquals(listOf("audio=2", "subtitle=null", "audio=1"), fake.calls.filter { it.startsWith("subtitle=") || it.startsWith("audio=") })
+        m.dispose()
+    }
+
+    @Test
+    fun eachEpisodeStartsFromTheDefaultsAgain() = runTest {
+        val m = model(resolver = { id -> episodeResolver.resolve(id).copy(streams = trackStreams) }, startId = "e1", episodes = { _, _ -> series })
+        runCurrent()
+        fake.state.value = tracks(audioSelected = 1)
+        runCurrent()
+        m.selectAudio(1) // the user went back to English in e1
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        fake.state.value = tracks(audioSelected = 1).copy(durationMs = 30_000)
+        runCurrent()
+        assertEquals(listOf("audio=2", "audio=1", "audio=2"), fake.calls.filter { it.startsWith("audio=") })
         m.dispose()
     }
 

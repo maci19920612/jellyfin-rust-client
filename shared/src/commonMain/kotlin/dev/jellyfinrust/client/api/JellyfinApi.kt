@@ -14,6 +14,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import dev.jellyfinrust.client.data.appendPage
+import dev.jellyfinrust.client.playback.SubtitlePrefs
+import dev.jellyfinrust.client.playback.subtitlePrefsOf
+import kotlinx.serialization.json.JsonPrimitive
 import dev.jellyfinrust.client.data.sameOrigin
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
@@ -174,6 +177,22 @@ class JellyfinApi(
         return call(serializer(), c) {
             http.get("${c.baseUrl}/Users/${c.userId.path()}/Items/${itemId.path()}") { auth(c.token) }
         }
+    }
+
+    /**
+     * The subtitle preferences the web client keeps in the user's display preferences, which decide
+     * what the web starts on. The server answers with none for a user who never set any.
+     */
+    suspend fun subtitlePrefs(): SubtitlePrefs {
+        val c = creds()
+        val prefs = call(DisplayPreferencesDto.serializer(), c) {
+            http.get("${c.baseUrl}/DisplayPreferences/usersettings") {
+                auth(c.token)
+                parameter("userId", c.userId)
+                parameter("client", "web")
+            }
+        }
+        return subtitlePrefsOf(prefs.customPrefs.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.let { k to it.content } }.toMap())
     }
 
     suspend fun seasons(seriesId: String): List<BaseItemDto> {
