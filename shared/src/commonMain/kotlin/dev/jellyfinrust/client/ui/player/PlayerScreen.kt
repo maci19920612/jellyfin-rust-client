@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,6 +91,7 @@ fun PlayerContent(
     val fullscreen by rememberUpdatedState(ui.fullscreen)
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnActivity by rememberUpdatedState(onActivity)
+    val controlsVisible by rememberUpdatedState(ui.controlsVisible)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // A control that held focus (Tab, then Space) leaves with the controls, and focus would go
     // with it, taking the keys along: give it back to the player. The controls are the only other
@@ -123,6 +125,22 @@ fun PlayerContent(
         // hit tests take the first child whose bounds contain the point, whatever is drawn on top,
         // so a full-size node here would take every press meant for the controls.
         surface(Modifier.fillMaxSize())
+        // As on the web: a tap on the picture shows hidden controls, and toggles play/pause when
+        // they were already shown. A press shows the controls itself (see above), so whether they
+        // were shown is read when the press starts. The controls sit above this layer and take
+        // their own taps.
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                var shownAtPress = false
+                detectTapGestures(
+                    onPress = {
+                        shownAtPress = controlsVisible
+                        tryAwaitRelease()
+                    },
+                    onTap = { if (shownAtPress) currentOnAction(PlayerAction.TogglePause) },
+                )
+            },
+        )
         val status = ui.player.status
         if (ui.error != null) {
             PlayerError(ui.error) { onAction(PlayerAction.Close) }

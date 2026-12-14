@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.geometry.Offset
@@ -39,6 +41,50 @@ class PlayerScreenUiTest {
         onNodeWithTag("player.time").assertTextEquals("12:31")
         onNodeWithTag("player.remaining").assertTextEquals("-1:39:29")
         onNodeWithText("Test Movie").assertExists()
+    }
+
+    @Test
+    fun tapOnVideoWithControlsShownTogglesPlayback() = runComposeUiTest {
+        var toggles = 0
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {}) } }
+        onNodeWithTag("screen.player").performTouchInput { click(center) }
+        assertEquals(1, toggles)
+    }
+
+    @Test
+    fun tapOnVideoWithControlsHiddenOnlyShowsThem() = runComposeUiTest {
+        var toggles = 0
+        var activity = 0
+        setContent {
+            JellyfinTheme {
+                PlayerContent(
+                    playing.copy(controlsVisible = false), surface = {},
+                    onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {}, onActivity = { activity++ },
+                )
+            }
+        }
+        onNodeWithTag("screen.player").performTouchInput { click(center) }
+        assertEquals(0, toggles)
+        assertEquals(true, activity > 0)
+    }
+
+    @Test
+    fun tapOnAControlDoesNotToggleExtra() = runComposeUiTest {
+        var toggles = 0
+        var closed = 0
+        setContent {
+            JellyfinTheme {
+                PlayerContent(
+                    playing, surface = {},
+                    onAction = { if (it == PlayerAction.TogglePause) toggles++ else if (it == PlayerAction.Close) closed++ }, onSeek = {},
+                )
+            }
+        }
+        onNodeWithTag("player.close").performTouchInput { click(center) }
+        assertEquals(1, closed)
+        assertEquals(0, toggles)
+        onNodeWithTag("player.playPause").performTouchInput { click(center) }
+        assertEquals(1, toggles) // the button's own toggle, not a second one from the video underneath
     }
 
     @Test
