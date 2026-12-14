@@ -362,4 +362,23 @@ class PlaybackNegotiationTest {
         assertEquals(2, threads.size)
         assertTrue(threads.none { it == "pretend-ui-thread" }, threads.toString())
     }
+
+    @Test
+    fun aPictureSubtitleThatComesFirstDoesNotHideTheTextOneThePreferencesWant() = runTest {
+        // English PGS first and English SRT later: the PGS can't be shown on a transcode, so the SRT is the English one.
+        val mixed = listOf(
+            MediaStream(0, "Video", "hevc"),
+            MediaStream(1, "Audio", "aac", "eng", isDefault = true),
+            MediaStream(2, "Subtitle", "hdmv_pgs_subtitle", "eng", "PGS"),
+            MediaStream(3, "Subtitle", "subrip", "eng", "English SRT"),
+        )
+        val res = PlaybackSourceResolver(
+            ItemSource { item.copy(mediaSources = listOf(MediaSourceInfo("ms1", "matroska", mediaStreams = mixed))) }, { testSession },
+            subtitlePrefs = { SubtitlePrefs("eng", "Always") },
+            negotiation = PlaybackNegotiation({ _, _ -> transcodeOnly }, { 20_000_000 }, { DeviceProfile("Test", it) }),
+        )
+        val r = res.resolve("m1")
+        assertEquals(listOf(3), r.subtitles.map { it.index })
+        assertEquals(3, defaultSubtitleIndex(r.streams, r.subtitlePrefs)) // what the model starts on is what was loaded
+    }
 }

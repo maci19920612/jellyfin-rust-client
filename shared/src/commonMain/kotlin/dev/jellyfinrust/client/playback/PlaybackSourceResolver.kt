@@ -142,7 +142,8 @@ class PlaybackSourceResolver(
         // in use does (each is an extraction of the whole file on the server), and a pick of another restarts the stream with it.
         val prefs = prefs()
         val textual = streams.filter { it.type == "Subtitle" && (it.isExternal || it.codec?.lowercase() in TEXT_SUBTITLES) }
-        val active = if (choice.keepSubtitle) choice.subtitleStreamIndex else defaultSubtitleIndex(streams, prefs)
+        // The default is picked among what a transcode can show (as the model picks among the streams it is given): a picture subtitle is not a candidate.
+        val active = if (choice.keepSubtitle) choice.subtitleStreamIndex else defaultSubtitleIndex(streams.filter { it.type != "Subtitle" || it in textual }, prefs)
         val loaded = if (transcoding) textual.filter { it.isExternal || it.index == active } else streams.filter { it.type == "Subtitle" && it.isExternal }
         val unloaded = if (transcoding) textual.filter { it !in loaded } else emptyList()
         val shown = if (transcoding) {
