@@ -362,6 +362,34 @@ class DetailsModelTest {
     }
 
     @Test
+    fun aRefreshWhileAPageIsLoadingIsNotLostWhenThePageArrives() = runTest {
+        val all = (1..150).map { episode("e$it", number = it) }
+        val page2 = CompletableDeferred<Unit>()
+        val long = object : SeriesSource {
+            override suspend fun item(id: String) = series(id)
+            override suspend fun seasons(seriesId: String) = seasons.take(1)
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
+                if (startIndex > 0) page2.await()
+                return pageOf(all, startIndex, limit)
+            }
+        }
+        val m = SeriesDetailsModel(long, "s1", StandardTestDispatcher(testScheduler), beforeRefresh = { waited += "reports" }, changes = changes, byIds = byIds)
+        runCurrent()
+        m.loadMoreEpisodes() // page 2 is on its way, with the list as it was
+        runCurrent()
+        changes.record(listOf("e1", "s1"))
+        m.onShown()
+        runCurrent()
+        assertEquals(50_000_000L, m.episodes()[0].userData?.playbackPositionTicks)
+        page2.complete(Unit)
+        runCurrent()
+        val now = m.episodes()
+        assertEquals(150, now.size)
+        assertEquals(50_000_000L, now[0].userData?.playbackPositionTicks) // the fresh copy was not replaced by the page's stale one
+        assertEquals("e150", now.last().id)
+    }
+
+    @Test
     fun aFailedRefreshKeepsTheListAndTheNextVisitTriesAgain() = runTest {
         val m = refreshing()
         runCurrent()

@@ -26,6 +26,7 @@ import dev.jellyfinrust.client.testing.MockServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.playback.PlaybackSource
@@ -198,6 +199,25 @@ class AppUiTest {
         waitForTag("episode.restart.e1")
         val refresh = server.requests.filter { it.url.encodedPath == "/Users/u1/Items" }.single()
         assertEquals("e1,s1", refresh.url.parameters["Ids"]?.split(",")?.sorted()?.joinToString(",")) // just the watched episode and its series
+    }
+
+    @Test
+    fun theEpisodeRefreshWaitsForTheStopReport() = runComposeUiTest {
+        serveSeries(positionTicks = 0)
+        // The server takes the new position only when the stop report arrives, a moment after the close.
+        server.on("/Sessions/Playing/Stopped") {
+            delay(300)
+            server.json("/Users/u1/Items", """{"Items":[${episodeJson(300_000_000)}],"TotalRecordCount":1}""")
+            respond("", HttpStatusCode.NoContent)
+        }
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        runOnIdle { g.navigator.resetTo(Route.Series("s1")) }
+        waitForTag("episode.e1")
+        onNodeWithTag("episode.e1").performClick()
+        waitUntil { player.opened != null }
+        onNodeWithTag("player.close").performClick()
+        waitUntil(timeoutMillis = 3_000) { onAllNodes(hasTestTag("episode.progress.e1"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
