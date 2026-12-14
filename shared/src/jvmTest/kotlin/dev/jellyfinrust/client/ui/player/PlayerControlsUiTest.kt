@@ -7,6 +7,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.text.AnnotatedString
@@ -56,6 +59,47 @@ class PlayerControlsUiTest {
                 onMenuOpenChanged = { menus += it },
             )
         }
+    }
+
+    private val episodeUi = ui.copy(
+        isEpisode = true,
+        previous = EpisodeLink("e1", "S1:E1 · Pilot"),
+        next = EpisodeLink("e3", "S2:E1 · Return"),
+    )
+
+    @Test
+    fun anEpisodeShowsPreviousAndNextAndTheirClicksCallThrough() = runComposeUiTest {
+        show(episodeUi)
+        onNodeWithTag("player.previous").assertIsDisplayed().assertIsEnabled()
+        onNodeWithTag("player.next").assertIsDisplayed().assertIsEnabled()
+        onNodeWithContentDescription("Next episode: S2:E1 · Return").assertIsDisplayed()
+        onNodeWithTag("player.previous").performClick()
+        onNodeWithTag("player.next").performClick()
+        assertEquals(listOf(PlayerAction.PreviousEpisode, PlayerAction.NextEpisode), actions)
+    }
+
+    @Test
+    fun theFirstEpisodeHasADisabledPreviousButton() = runComposeUiTest {
+        show(episodeUi.copy(previous = null))
+        onNodeWithTag("player.previous").assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithTag("player.next").assertIsEnabled()
+        onNodeWithTag("player.previous").performClick()
+        assertEquals(emptyList(), actions)
+    }
+
+    @Test
+    fun theLastEpisodeHasADisabledNextButton() = runComposeUiTest {
+        show(episodeUi.copy(next = null))
+        onNodeWithTag("player.next").assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithContentDescription("No next episode").assertIsDisplayed()
+        onNodeWithTag("player.previous").assertIsEnabled()
+    }
+
+    @Test
+    fun aMovieShowsNeitherButton() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.previous").assertDoesNotExist()
+        onNodeWithTag("player.next").assertDoesNotExist()
     }
 
     @Test

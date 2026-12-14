@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -106,7 +107,7 @@ fun PlayerContent(
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val action = playerKeyAction(event.key, fullscreen) ?: return@onPreviewKeyEvent false
+                val action = playerKeyAction(event.key, fullscreen, event.isShiftPressed) ?: return@onPreviewKeyEvent false
                 currentOnAction(action)
                 true
             }

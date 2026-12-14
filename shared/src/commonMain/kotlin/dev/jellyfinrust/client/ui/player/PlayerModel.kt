@@ -33,6 +33,11 @@ data class PlayerUi(
     val controlsVisible: Boolean = true,
     val error: String? = null,
     val fullscreen: Boolean = false,
+    /** What is playing is an episode: the screen shows the previous and next episode buttons. */
+    val isEpisode: Boolean = false,
+    /** The episode before and after the playing one (null: none, or not known yet); the buttons are disabled without them. */
+    val previous: EpisodeLink? = null,
+    val next: EpisodeLink? = null,
 )
 
 /**
@@ -41,7 +46,7 @@ data class PlayerUi(
  * (start, progress every 10 s while playing, and the end when playback ends or the player closes).
  */
 class PlayerModel(
-    private val itemId: String,
+    itemId: String,
     private val resolver: PlaybackResolver,
     createPlayer: () -> VideoPlayer?,
     private val reporter: PlaybackReporting,
@@ -52,6 +57,8 @@ class PlayerModel(
     private val cleanup: CoroutineScope = CoroutineScope(io),
     /** Runs before the item is fetched: waits for an earlier playback's stop report, so it resumes where that one ended. */
     private val beforeResolve: suspend () -> Unit = {},
+    /** The episodes of the playing episode's series, to find its neighbours. */
+    private val episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { emptyList() },
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -78,6 +85,11 @@ class PlayerModel(
     /** The last position the player reported while the file was loaded; null until it has loaded. */
     private var lastLoadedPositionMs: Long? = null
 
+    /** The item being played or loading; changes when the user goes to another episode. */
+    private var currentId = itemId
+    private var neighboursJob: Job? = null
+    private var switchJob: Job? = null
+
     init {
         scope.launch { start() }
         scope.launch {
@@ -91,7 +103,7 @@ class PlayerModel(
     private suspend fun start() {
         val resolving = scope.async {
             beforeResolve()
-            resolver.resolve(itemId)
+            resolver.resolve(currentId)
         }
         val player = try {
             creation.await()
@@ -114,16 +126,66 @@ class PlayerModel(
         } catch (e: Exception) {
             return fail(e.message ?: "Couldn't load this item.")
         }
-        current.update { it.copy(title = titleOf(resolved.item)) }
-        player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
-        playing = resolved
-        beginReport(resolved.startPositionMs)
+        present(player, resolved)
         scope.launch {
             while (true) {
                 delay(PROGRESS_INTERVAL_MS)
                 val state = current.value.player
                 if (reporting && state.status == PlayerStatus.Playing) reporter.progress(state.positionMs, state.durationMs, paused = false)
             }
+        }
+    }
+
+    /** Opens what was resolved, reports its start and looks up the episodes around it. */
+    private fun present(player: VideoPlayer, resolved: ResolvedPlayback) {
+        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null) }
+        player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
+        playing = resolved
+        beginReport(resolved.startPositionMs)
+        loadNeighbours(resolved.item)
+    }
+
+    /** Fetched once per episode; when the series can't be listed, both buttons stay disabled. */
+    private fun loadNeighbours(item: BaseItemDto) {
+        neighboursJob?.cancel()
+        if (item.type != "Episode") return
+        neighboursJob = scope.launch {
+            val found = try {
+                episodeNeighbours(episodes(item), item)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                EpisodeNeighbours.None
+            }
+            current.update { it.copy(previous = found.previous, next = found.next) }
+        }
+    }
+
+    /**
+     * Goes to another episode in the same player: reports the end of this one (where it stopped),
+     * waits for that report to reach the server so a later return resumes from it, then opens the
+     * other from its own resume point. Both buttons are disabled meanwhile.
+     */
+    private fun switchTo(link: EpisodeLink?) {
+        val player = created.value ?: return
+        if (link == null || switchJob?.isActive == true) return
+        endReport(latestPlayerState(), ended = false)
+        neighboursJob?.cancel()
+        playing = null
+        lastLoadedPositionMs = null
+        currentId = link.id
+        player.stop()
+        current.update { it.copy(previous = null, next = null, error = null, controlsVisible = true) }
+        switchJob = scope.launch {
+            val resolved = try {
+                beforeResolve()
+                resolver.resolve(link.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch fail(e.message ?: "Couldn't load this item.")
+            }
+            present(player, resolved)
         }
     }
 
@@ -161,7 +223,10 @@ class PlayerModel(
         }
         if (state.status == previous) return
         when (state.status) {
-            PlayerStatus.Ended -> endReport(state, ended = true)
+            PlayerStatus.Ended -> {
+                endReport(state, ended = true)
+                switchTo(current.value.next) // plays on, as the web player does
+            }
             PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
             PlayerStatus.Playing -> if (!reporting) beginReport(state.positionMs) // played again after the end
             else -> Unit
@@ -186,6 +251,8 @@ class PlayerModel(
             }
             PlayerAction.ToggleFullscreen -> setFullscreen(!window.isFullscreen.value)
             PlayerAction.ExitFullscreen -> setFullscreen(false)
+            PlayerAction.PreviousEpisode -> switchTo(current.value.previous)
+            PlayerAction.NextEpisode -> switchTo(current.value.next)
             PlayerAction.Close -> close()
         }
     }

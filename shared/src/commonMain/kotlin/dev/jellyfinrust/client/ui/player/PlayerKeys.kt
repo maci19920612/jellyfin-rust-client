@@ -10,14 +10,18 @@ sealed interface PlayerAction {
     data object ToggleMute : PlayerAction
     data object ToggleFullscreen : PlayerAction
     data object ExitFullscreen : PlayerAction
+    data object PreviousEpisode : PlayerAction
+    data object NextEpisode : PlayerAction
     data object Close : PlayerAction
 }
 
 const val SEEK_STEP_MS = 10_000L
 const val VOLUME_STEP = 5
 
-/** Space plays or pauses, ←/→ seek 10 s, ↑/↓ change the volume, F toggles fullscreen, Esc leaves fullscreen or the player. */
-fun playerKeyAction(key: Key, isFullscreen: Boolean): PlayerAction? = when (key) {
+/** Space plays or pauses, ←/→ seek 10 s, ↑/↓ change the volume, F toggles fullscreen, Shift+N and Shift+P go to the next and previous episode, Esc leaves fullscreen or the player. */
+fun playerKeyAction(key: Key, isFullscreen: Boolean, shift: Boolean = false): PlayerAction? = when (key) {
+    Key.N -> if (shift) PlayerAction.NextEpisode else null
+    Key.P -> if (shift) PlayerAction.PreviousEpisode else null
     Key.Spacebar -> PlayerAction.TogglePause
     Key.DirectionLeft -> PlayerAction.SeekBy(-SEEK_STEP_MS)
     Key.DirectionRight -> PlayerAction.SeekBy(SEEK_STEP_MS)

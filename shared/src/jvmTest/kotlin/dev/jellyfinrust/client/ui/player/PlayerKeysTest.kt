@@ -25,6 +25,14 @@ class PlayerKeysTest {
     }
 
     @Test
+    fun shiftNAndShiftPChangeEpisode() {
+        assertEquals(PlayerAction.NextEpisode, playerKeyAction(Key.N, false, shift = true))
+        assertEquals(PlayerAction.PreviousEpisode, playerKeyAction(Key.P, false, shift = true))
+        assertNull(playerKeyAction(Key.N, false))
+        assertNull(playerKeyAction(Key.P, false))
+    }
+
+    @Test
     fun otherKeysDoNothing() {
         assertNull(playerKeyAction(Key.A, false))
         assertNull(playerKeyAction(Key.Enter, false))

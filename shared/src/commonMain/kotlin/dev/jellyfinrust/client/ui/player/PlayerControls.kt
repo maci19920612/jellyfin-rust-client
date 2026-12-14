@@ -53,7 +53,8 @@ import kotlin.math.roundToInt
 
 /**
  * The bottom bar, laid out as the web player's: the seek row (elapsed, seek bar, what is left),
- * then rewind, play/pause, fast-forward and the end time on the left, and the subtitle and audio
+ * then, for an episode, previous (disabled on the first), rewind, play/pause, fast-forward and
+ * next (disabled on the last), the end time on the left, and the subtitle and audio
  * menus (each only when there is something to pick), volume and fullscreen on the right.
  */
 @Composable
@@ -78,11 +79,23 @@ fun PlayerControls(
         }
         Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
             val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
+            if (ui.isEpisode) {
+                ControlButton(
+                    AppIcons.SkipPrevious, ui.previous?.let { "Previous episode: ${it.label}" } ?: "No previous episode", "player.previous",
+                    enabled = ui.previous != null,
+                ) { onAction(PlayerAction.PreviousEpisode) }
+            }
             ControlButton(AppIcons.FastRewind, "Rewind 10 seconds", "player.rewind") { onAction(PlayerAction.SeekBy(-REWIND_MS)) }
             ControlButton(
                 if (playing) AppIcons.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", "player.playPause",
             ) { onAction(PlayerAction.TogglePause) }
             ControlButton(AppIcons.FastForward, "Fast-forward 30 seconds", "player.fastForward") { onAction(PlayerAction.SeekBy(FAST_FORWARD_MS)) }
+            if (ui.isEpisode) {
+                ControlButton(
+                    AppIcons.SkipNext, ui.next?.let { "Next episode: ${it.label}" } ?: "No next episode", "player.next",
+                    enabled = ui.next != null,
+                ) { onAction(PlayerAction.NextEpisode) }
+            }
             if (player.durationMs > 0) {
                 Text(
                     endsAtLabel(now(), remainingMs),
@@ -145,9 +158,9 @@ private const val REWIND_MS = 10_000L
 private const val FAST_FORWARD_MS = 30_000L
 
 @Composable
-private fun ControlButton(icon: ImageVector, description: String, tag: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
-        Icon(icon, contentDescription = description, tint = Color.White)
+private fun ControlButton(icon: ImageVector, description: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.testTag(tag)) {
+        Icon(icon, contentDescription = description, tint = if (enabled) Color.White else Color.White.copy(alpha = 0.38f))
     }
 }
 

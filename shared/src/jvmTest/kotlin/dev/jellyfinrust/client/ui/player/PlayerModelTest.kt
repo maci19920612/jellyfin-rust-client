@@ -44,11 +44,13 @@ class PlayerModelTest {
         resolver: PlaybackResolver = PlaybackResolver { resolved },
         createPlayer: () -> VideoPlayer? = { fake },
         beforeResolve: suspend () -> Unit = {},
+        episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { emptyList() },
+        startId: String = "m1",
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
-        return PlayerModel("m1", resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve)
+        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes)
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -417,6 +419,164 @@ class PlayerModelTest {
             listOf("open", "pause=true", "seekBy=10000", "volume=95", "muted=true", "audio=2", "subtitle=null", "volume=100"),
             fake.calls,
         )
+        m.dispose()
+    }
+
+    // --- Previous and next episode ---------------------------------------------------------------
+
+    private val series = listOf(
+        episode("e1", season = 1, number = 1), episode("e2", season = 1, number = 2), episode("e3", season = 2, number = 1),
+    )
+    private val byId = series.associateBy { it.id }
+    private val episodeResolver = PlaybackResolver { id -> resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id", startPositionMs = 0) }
+
+    private fun TestScope.episodeModel(startId: String, episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { series }) =
+        model(resolver = episodeResolver, episodes = episodes, startId = startId)
+
+    @Test
+    fun anEpisodeKnowsItsNeighbours() = runTest {
+        val m = episodeModel("e2")
+        runCurrent()
+        assertTrue(m.ui.value.isEpisode)
+        assertEquals("e1", m.ui.value.previous?.id)
+        assertEquals("e3", m.ui.value.next?.id)
+        m.dispose()
+    }
+
+    @Test
+    fun theFirstEpisodeHasNoPreviousAndTheLastNoNext() = runTest {
+        val first = episodeModel("e1")
+        runCurrent()
+        assertTrue(first.ui.value.isEpisode)
+        assertNull(first.ui.value.previous)
+        assertEquals("e2", first.ui.value.next?.id)
+        first.dispose()
+        val last = episodeModel("e3")
+        runCurrent()
+        assertNull(last.ui.value.next)
+        assertEquals("e2", last.ui.value.previous?.id)
+        last.dispose()
+    }
+
+    @Test
+    fun aMovieHasNoEpisodeControlsAndAsksForNoEpisodes() = runTest {
+        var asked = false
+        val m = model(episodes = { asked = true; series })
+        runCurrent()
+        assertFalse(m.ui.value.isEpisode)
+        assertNull(m.ui.value.next)
+        assertFalse(asked)
+        m.dispose()
+    }
+
+    @Test
+    fun episodesThatCantBeListedLeaveBothButtonsDisabled() = runTest {
+        val m = episodeModel("e2", episodes = { throw IOException("offline") })
+        runCurrent()
+        assertTrue(m.ui.value.isEpisode)
+        assertNull(m.ui.value.previous)
+        assertNull(m.ui.value.next)
+        m.dispose()
+    }
+
+    @Test
+    fun nextStopsTheEpisodeAndPlaysTheNextFromItsOwnResumePoint() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 30_000)
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertEquals(
+            listOf("begin e1 ms-e1 local=false at=0", "end 30000/60000 ended=false", "begin e2 ms-e2 local=false at=0"),
+            reporter.events,
+        )
+        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertEquals("e1", m.ui.value.previous?.id)
+        assertEquals("e3", m.ui.value.next?.id)
+        assertEquals(2, fake.calls.count { it == "open" })
+        m.dispose()
+    }
+
+    @Test
+    fun nextFromTheLastOfASeasonGoesToTheNextSeasonAndPreviousComesBack() = runTest {
+        val m = episodeModel("e2")
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertEquals("Series s1 - S2:E1 - Episode e3", m.ui.value.title)
+        m.onAction(PlayerAction.PreviousEpisode)
+        runCurrent()
+        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        m.dispose()
+    }
+
+    @Test
+    fun noNeighbourMeansNoSwitch() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        m.onAction(PlayerAction.PreviousEpisode)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" })
+        assertEquals(listOf("begin e1 ms-e1 local=false at=0"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun theNextEpisodeIsResolvedOnlyAfterTheStopReportIsSent() = runTest {
+        val stopSent = CompletableDeferred<Unit>()
+        var gate = false
+        val m = model(
+            resolver = { id -> if (gate) stopSent.await(); resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },
+            beforeResolve = {},
+            episodes = { series }, startId = "e1",
+        )
+        runCurrent()
+        gate = true
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" }) // still waiting
+        stopSent.complete(Unit)
+        runCurrent()
+        assertEquals(2, fake.calls.count { it == "open" })
+        m.dispose()
+    }
+
+    @Test
+    fun theNextEpisodeStartsWhenOneEndsWithoutReportingTheEndTwice() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(
+            listOf("begin e1 ms-e1 local=false at=0", "end 60000/60000 ended=true", "begin e2 ms-e2 local=false at=0"),
+            reporter.events,
+        )
+        assertEquals("e2", m.ui.value.title.takeLast(2))
+        m.dispose()
+    }
+
+    @Test
+    fun theLastEpisodeEndingStaysOnItsEnd() = runTest {
+        val m = episodeModel("e3")
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" })
+        assertEquals("end 60000/60000 ended=true", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aSwitchThatFailsShowsTheError() = runTest {
+        val m = model(
+            resolver = { id -> if (id == "e2") throw IOException("gone") else resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },
+            episodes = { series }, startId = "e1",
+        )
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertEquals("gone", m.ui.value.error)
         m.dispose()
     }
 }
