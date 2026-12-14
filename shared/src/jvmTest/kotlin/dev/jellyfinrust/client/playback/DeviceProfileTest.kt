@@ -1,0 +1,176 @@
+package dev.jellyfinrust.client.playback
+
+import dev.jellyfinrust.client.api.ApiJson
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DeviceProfileTest {
+    private val phone = DeviceCapabilities(
+        video = listOf(
+            VideoCodecCapability("h264", profiles = setOf("baseline", "main", "high"), maxLevel = 41, maxWidth = 1920, maxHeight = 1088),
+            VideoCodecCapability("hevc", profiles = setOf("main"), maxLevel = 120, maxWidth = 1920, maxHeight = 1088),
+            VideoCodecCapability("vp9", profiles = setOf("profile 0"), maxLevel = null, maxWidth = 1920, maxHeight = 1088),
+        ),
+        audio = listOf(AudioCodecCapability("aac", 8), AudioCodecCapability("mp3", 2), AudioCodecCapability("opus", 2), AudioCodecCapability("vorbis", 2)),
+        containers = listOf("mp4", "m4v", "mov", "mkv", "webm", "ts"),
+        subtitleFormats = listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt"),
+    )
+
+    private fun profile(caps: DeviceCapabilities = phone, maxBitrate: Long? = 20_000_000) = buildDeviceProfile(caps, "Tablet", maxBitrate)
+
+    @Test
+    fun theProfileListsOnlyTheCodecsTheDeviceDecodes() {
+        val video = profile().directPlayProfiles.first { it.container?.contains("mkv") == true }
+        assertEquals("h264,hevc,vp9", video.videoCodec)
+        assertEquals("aac,mp3,opus,vorbis", video.audioCodec)
+        assertEquals("Video", video.type)
+    }
+
+    @Test
+    fun aCodecTheDeviceCannotDecodeIsLeftOut() {
+        val noHevc = phone.copy(video = phone.video.filter { it.codec != "hevc" })
+        assertEquals("h264,vp9", profile(noHevc).directPlayProfiles.first { it.type == "Video" }.videoCodec)
+    }
+
+    @Test
+    fun webmOnlyCarriesTheCodecsWebmAllows() {
+        val webm = profile().directPlayProfiles.single { it.container == "webm" }
+        assertEquals("vp9", webm.videoCodec)
+        assertEquals("opus,vorbis", webm.audioCodec)
+    }
+
+    @Test
+    fun theTranscodeProfileIsHlsOfH264AndAac() {
+        val t = profile().transcodingProfiles.single { it.type == "Video" }
+        assertEquals("hls", t.protocol)
+        assertEquals("ts", t.container)
+        assertEquals("h264", t.videoCodec)
+        assertEquals("aac", t.audioCodec)
+    }
+
+    @Test
+    fun codecProfilesLimitProfileLevelAndSize() {
+        val hevc = profile().codecProfiles.single { it.codec == "hevc" && it.type == "Video" }
+        fun condition(property: String) = hevc.conditions.single { it.property == property }
+        assertEquals("EqualsAny", condition("VideoProfile").condition)
+        assertEquals("main", condition("VideoProfile").value)
+        assertEquals("LessThanEqual", condition("VideoLevel").condition)
+        assertEquals("120", condition("VideoLevel").value)
+        assertEquals("1920", condition("Width").value)
+        assertEquals("1088", condition("Height").value)
+        assertEquals("8", condition("VideoBitDepth").value)
+        assertTrue(hevc.conditions.none { it.isRequired })
+    }
+
+    @Test
+    fun aDeviceWithMain10AllowsTenBitAndTheMain10Profile() {
+        val main10 = phone.copy(video = listOf(VideoCodecCapability("hevc", profiles = setOf("main", "main 10"), maxLevel = 153, maxWidth = 3840, maxHeight = 2160)))
+        val hevc = profile(main10).codecProfiles.single { it.codec == "hevc" }
+        assertEquals("main|main 10", hevc.conditions.single { it.property == "VideoProfile" }.value)
+        assertEquals("10", hevc.conditions.single { it.property == "VideoBitDepth" }.value)
+    }
+
+    @Test
+    fun audioChannelsAreLimitedPerCodec() {
+        val aac = profile().codecProfiles.single { it.codec == "aac" && it.type == "VideoAudio" }
+        assertEquals("8", aac.conditions.single().value)
+        assertEquals("AudioChannels", aac.conditions.single().property)
+    }
+
+    @Test
+    fun theSecondaryAudioConditionStopsDirectPlayOfAnotherTrack() {
+        // The device's player switches tracks itself, but a track other than the default can only be asked from a transcode.
+        val secondary = profile().codecProfiles.flatMap { it.conditions }.any { it.property == "IsSecondaryAudio" }
+        assertFalse(secondary)
+    }
+
+    @Test
+    fun subtitlesAreDeliveredAsExternalFiles() {
+        val methods = profile().subtitleProfiles.associate { it.format to it.method }
+        assertEquals("External", methods["srt"])
+        assertEquals("External", methods["vtt"])
+        assertEquals("External", methods["ass"])
+        assertEquals(6, methods.size)
+    }
+
+    @Test
+    fun theBitrateLimitIsTheProfilesAndAbsentWhenUnknown() {
+        assertEquals(20_000_000L, profile().maxStreamingBitrate)
+        assertNull(profile(maxBitrate = null).maxStreamingBitrate)
+    }
+
+    @Test
+    fun aPermissiveDeviceNamesNoContainerOrCodec() {
+        val p = buildDeviceProfile(DeviceCapabilities.Permissive, "Desktop", null)
+        val video = p.directPlayProfiles.single { it.type == "Video" }
+        assertNull(video.container)
+        assertNull(video.videoCodec)
+        assertNull(video.audioCodec)
+        assertTrue(p.codecProfiles.isEmpty())
+    }
+
+    @Test
+    fun theJsonIsWhatTheServersReadAndOmitsNulls() {
+        val json = ApiJson.parseToJsonElement(ApiJson.encodeToString(DeviceProfile.serializer(), profile())).jsonObject
+        assertEquals("Tablet", json["Name"]?.jsonPrimitive?.content)
+        val first = json["DirectPlayProfiles"]!!.jsonArray.first().jsonObject
+        assertTrue("Container" in first && "VideoCodec" in first && "AudioCodec" in first && "Type" in first)
+        val permissive = ApiJson.parseToJsonElement(ApiJson.encodeToString(DeviceProfile.serializer(), buildDeviceProfile(DeviceCapabilities.Permissive, "D", null))).jsonObject
+        assertFalse("Container" in permissive["DirectPlayProfiles"]!!.jsonArray.first().jsonObject)
+        assertFalse("MaxStreamingBitrate" in permissive)
+    }
+
+    @Test
+    fun androidCodecsMapToTheProfileNamesAndLevelsOfJellyfin() {
+        // MediaCodecInfo constants: AVCProfileHigh=8, AVCLevel41=4096, AVCProfileConstrainedBaseline=65536.
+        val avc = videoCapabilityOf(
+            "video/avc", listOf(8 to 4096, 65536 to 512, 8 to 2048), 1920, 1088,
+        )!!
+        assertEquals("h264", avc.codec)
+        assertEquals(setOf("high", "constrained baseline"), avc.profiles)
+        assertEquals(41, avc.maxLevel)
+        // HEVCProfileMain=1, Main10=2, HEVCMainTierLevel41=4096, Level51=65536 (main tier), High-tier 5.1 = 131072.
+        val hevc = videoCapabilityOf("video/hevc", listOf(1 to 4096, 2 to 65536, 2 to 131072), 3840, 2160)!!
+        assertEquals("hevc", hevc.codec)
+        assertEquals(setOf("main", "main 10"), hevc.profiles)
+        assertEquals(153, hevc.maxLevel)
+        // Profile 1 and 2 are the 8 and 10 bit profiles of VP9 (VP9Profile0=1, Profile2=4); it has no levels here.
+        val vp9 = videoCapabilityOf("video/x-vnd.on2.vp9", listOf(1 to 0, 4 to 0), 1920, 1080)!!
+        assertEquals(setOf("profile 0", "profile 2"), vp9.profiles)
+        assertNull(videoCapabilityOf("video/something", emptyList(), 1, 1))
+    }
+
+    @Test
+    fun capabilitiesOfSeveralDecodersForOneCodecAreMerged() {
+        val merged = mergeVideoCapabilities(
+            listOf(
+                VideoCodecCapability("hevc", setOf("main"), 120, 1920, 1088),
+                VideoCodecCapability("hevc", setOf("main", "main 10"), 150, 3840, 2160),
+                VideoCodecCapability("h264", setOf("high"), 41, 1920, 1088),
+            ),
+        )
+        assertEquals(listOf("hevc", "h264"), merged.map { it.codec })
+        val hevc = merged.first()
+        assertEquals(setOf("main", "main 10"), hevc.profiles)
+        assertEquals(150, hevc.maxLevel)
+        assertEquals(3840, hevc.maxWidth)
+    }
+
+    @Test
+    fun audioMimeTypesMapToTheNamesOfJellyfin() {
+        assertEquals("aac", audioCodecName("audio/mp4a-latm"))
+        assertEquals("eac3", audioCodecName("audio/eac3"))
+        assertEquals("ac3", audioCodecName("audio/ac3"))
+        assertEquals("mp3", audioCodecName("audio/mpeg"))
+        assertEquals("opus", audioCodecName("audio/opus"))
+        assertEquals("vorbis", audioCodecName("audio/vorbis"))
+        assertEquals("flac", audioCodecName("audio/flac"))
+        assertNull(audioCodecName("audio/raw"))
+    }
+}
