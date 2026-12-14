@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.player.exo.ExoVideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
@@ -62,6 +63,9 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
         }
 
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)
+
+    private val capabilities by lazy { androidDeviceCapabilities() }
+    override fun deviceCapabilities(): DeviceCapabilities = capabilities
 
     /** The picture and subtitles; the app draws its own controls on top. */
     @OptIn(UnstableApi::class)

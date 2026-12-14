@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -24,6 +25,9 @@ interface PlatformServices {
 
     /** The length of a minute for the sleep timer's menu; only debug builds change it, to test the timer in seconds. */
     val sleepMinuteMs: Long get() = 60_000L
+
+    /** What this device's player plays as it is, which decides what the server direct plays and what it transcodes. */
+    fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Baseline
 
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?

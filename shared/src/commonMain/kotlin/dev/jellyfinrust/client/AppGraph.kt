@@ -22,6 +22,7 @@ import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.ReportQueue
+import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.SubtitlePrefsStore
 import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.storage.freeBytes
@@ -71,6 +72,12 @@ class AppGraph private constructor(
     /** The web's subtitle preferences, stored for playback to read without the network. */
     val subtitlePrefs: SubtitlePrefsStore
 
+    /** What the connection streams at most, measured once in a while (not before every play). */
+    val streamingBitrate: StreamingBitrate
+
+    /** The items the device failed to decode as they are; they play as a transcode for the rest of the run. */
+    val decodeFailures: MutableSet<String> = HashSet()
+
     /** For images: adds the auth header to requests for the session's server, and only those. */
     val imageHttp: HttpClient = imageHttpClient(http) { url ->
         sessionRepository.session.value
@@ -103,6 +110,8 @@ class AppGraph private constructor(
             connection = connectivity.state,
         )
         subtitlePrefs = SubtitlePrefsStore(database.keyValueDao()) { api.subtitlePrefs() }
+        val clock = kotlin.time.TimeSource.Monotonic.markNow()
+        streamingBitrate = StreamingBitrate(download = { api.bitrateTestDownload(it) }, now = { clock.elapsedNow().inWholeMilliseconds })
         downloadManager = DownloadManager(
             scope = scope,
             dao = database.downloadDao(),

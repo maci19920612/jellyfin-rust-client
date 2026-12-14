@@ -85,10 +85,9 @@ class PlaybackSourceResolver(
     private val subtitlePrefs: suspend () -> SubtitlePrefs = { SubtitlePrefs() },
     /** Asks the server what the device may do with the item; without it (or when it fails) the original file plays. */
     private val negotiation: PlaybackNegotiation? = null,
+    /** Items the device failed to decode when played as they are: they are transcoded from then on. The app keeps it between plays. */
+    private val failedToDecode: MutableSet<String> = HashSet(),
 ) : PlaybackResolver {
-    /** Items the device failed to decode when played as they are: they are transcoded from then on. */
-    private val failedToDecode = HashSet<String>()
-
     override suspend fun resolve(itemId: String): ResolvedPlayback = resolveWith(itemId, PlaybackChoice())
 
     override suspend fun resolveWith(itemId: String, choice: PlaybackChoice): ResolvedPlayback {

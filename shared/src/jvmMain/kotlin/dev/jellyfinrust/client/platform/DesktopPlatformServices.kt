@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.player.mpv.MpvLibraryLoader
 import dev.jellyfinrust.client.player.mpv.MpvPlayer
@@ -57,6 +58,9 @@ class DesktopPlatformServices(
 
     /** The bundled libmpv; throws [MpvUnavailableException] with a message for the user when it can't load. */
     override fun createVideoPlayer(): VideoPlayer = MpvPlayer(MpvLibraryLoader.load())
+
+    /** mpv plays nearly everything. */
+    override fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Permissive
 
     @Composable
     override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {

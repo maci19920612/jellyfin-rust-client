@@ -71,6 +71,45 @@ class PlayerWiringTest {
     }
 
     @Test
+    fun theAppAsksTheServerWithItsProfileAndPlaysTheTranscodeItOffersReportingIt() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1","MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc"}]}]}""")
+        server.on("/Playback/BitrateTest") { respond(ByteArray(1_000_000), HttpStatusCode.OK) }
+        server.json(
+            "/Items/m1/PlaybackInfo",
+            """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,
+               "TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps9&stream_token=t"}],"PlaySessionId":"ps9"}""",
+        )
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(5_000) { model.ui.first { it.title == "Test Movie" } }
+        withTimeout(2_000) { while (player.opened == null) delay(10) }
+        assertEquals(
+            dev.jellyfinrust.client.playback.PlaybackSource.Remote("http://h/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps9&stream_token=t"),
+            player.opened!!.first,
+        )
+        val asked = ApiJson.parseToJsonElement((server.requests.single { it.url.encodedPath == "/Items/m1/PlaybackInfo" }.body as TextContent).text)
+            as kotlinx.serialization.json.JsonObject
+        assertTrue(asked["DeviceProfile"] != null && asked["MaxStreamingBitrate"] != null)
+        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing" }) delay(10) }
+        val start = ApiJson.decodeFromString(PlaybackReport.serializer(), (server.requests.first { it.url.encodedPath == "/Sessions/Playing" }.body as TextContent).text)
+        assertEquals("Transcode", start.playMethod)
+        assertEquals("ps9", start.playSessionId)
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
+
+    @Test
     fun restartOpensAtZeroWhereAPlainPlayResumes() = runBlocking {
         val server = MockServer().apply { publicInfo(); auth() }
         server.json(
