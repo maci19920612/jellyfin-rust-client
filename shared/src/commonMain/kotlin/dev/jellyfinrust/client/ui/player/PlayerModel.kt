@@ -147,7 +147,7 @@ class PlayerModel(
     private suspend fun start() {
         val resolving = scope.async {
             beforeResolve()
-            resolver.resolve(currentId).let { if (restart) it.copy(startPositionMs = 0) else it }
+            resolver.resolve(currentId)
         }
         val player = try {
             creation.await()
@@ -170,7 +170,8 @@ class PlayerModel(
         } catch (e: Exception) {
             return fail(e.message ?: "Couldn't load this item.")
         }
-        present(player, resolved)
+        // A restart plays from 0:00 but keeps the resume point in [playing]: that is what is reported until it plays.
+        present(player, resolved, openAtMs = if (restart) 0 else resolved.startPositionMs)
         scope.launch {
             while (true) {
                 delay(PROGRESS_INTERVAL_MS)
@@ -181,9 +182,9 @@ class PlayerModel(
     }
 
     /** Opens what was resolved, reports its start and looks up the episodes around it. */
-    private fun present(player: VideoPlayer, resolved: ResolvedPlayback) {
+    private fun present(player: VideoPlayer, resolved: ResolvedPlayback, openAtMs: Long = resolved.startPositionMs) {
         current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams) }
-        player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
+        player.open(resolved.source, resolved.subtitles, openAtMs)
         playing = resolved
         val wanted = DefaultTracks(defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
         defaults = wanted

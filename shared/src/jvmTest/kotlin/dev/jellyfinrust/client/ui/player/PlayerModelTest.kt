@@ -86,11 +86,44 @@ class PlayerModelTest {
     }
 
     @Test
-    fun restartOpensFromTheStartAndReportsTheStartThere() = runTest {
+    fun restartOpensFromTheStartButReportsTheResumePointUntilItPlays() = runTest {
         val m = model(restart = true)
         runCurrent()
         assertEquals(0L, fake.opened?.third) // the resolved item has a resume point of 5 s
-        assertTrue(reporter.events.any { it.endsWith("at=0") })
+        // If nothing follows (the app dies) the server must keep the old resume point, not 0.
+        assertTrue(reporter.events.any { it.endsWith("at=5000") })
+        m.dispose()
+    }
+
+    @Test
+    fun closingARestartBeforePlaybackStartsKeepsTheServersResumePoint() = runTest {
+        val m = model(restart = true)
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Loading, positionMs = 0)
+        runCurrent()
+        m.close()
+        assertEquals("end 5000/0 ended=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aRestartThatFailsToLoadKeepsTheServersResumePoint() = runTest {
+        val m = model(restart = true)
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.")
+        runCurrent()
+        m.dispose()
+        assertEquals("end 5000/0 ended=false", reporter.events.last())
+    }
+
+    @Test
+    fun aRestartThatPlayedReportsWhereItGot() = runTest {
+        val m = model(restart = true)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 12_000)
+        runCurrent()
+        m.close()
+        assertEquals("end 12000/60000 ended=false", reporter.events.last())
         m.dispose()
     }
 
