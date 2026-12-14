@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.images
 
+import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -144,6 +145,13 @@ class ImageLoadingTest {
     }
 
     @Test
+    fun sameImageAtDifferentCropsIsFetchedSeparately() = runTest {
+        val (fetches, results) = fetchTogether(listOf("http://h/i/Images/Primary?fillWidth=150&fillHeight=225", "http://h/i/Images/Primary?fillWidth=264&fillHeight=148"), listOf(100, 100))
+        assertEquals(2, fetches)
+        assertEquals(2, results.count { it is SuccessResult })
+    }
+
+    @Test
     fun differentUrlsAreFetchedSeparately() = runTest {
         val (fetches, results) = fetchTogether(listOf("http://h/a.jpg", "http://h/b.jpg"), listOf(100, 100))
         assertEquals(2, fetches)
@@ -164,12 +172,91 @@ class ImageLoadingTest {
                 }
             },
         )
-        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs)
+        var now = 0L
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { now })
         fun request() = ImageRequest.Builder(PlatformContext.INSTANCE).data("http://h/Items/e1/Images/Primary").memoryCachePolicy(coil3.request.CachePolicy.DISABLED).size(100, 100).build()
 
         assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        now += 61_000 // past the minute the app itself remembers a missing image
         assertIs<SuccessResult>(loader.execute(request()))
         assertEquals(2, answers.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    private fun request(url: String = "http://h/Items/e1/Images/Primary") =
+        ImageRequest.Builder(PlatformContext.INSTANCE).data(url).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).size(100, 100).build()
+
+    /** A 404 kept on disk by an older build, which cached every answer. */
+    private suspend fun seedCachedNotFound(dirs: AppDirs) {
+        val old = createHttpClient(MockEngine { respond("", HttpStatusCode.NotFound, headersOf(HttpHeaders.CacheControl, "max-age=3600")) })
+        val loader = ImageLoader.Builder(PlatformContext.INSTANCE)
+            .components { add(coil3.network.ktor3.KtorNetworkFetcherFactory(httpClient = { old })) }
+            .diskCache { coil3.disk.DiskCache.Builder().directory(dirs.imageCache.toString().toPath()).build() }
+            .build()
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        loader.shutdown()
+    }
+
+    @Test
+    fun aNotFoundKeptOnDiskByAnOlderBuildIsAskedAgainAndReplaced() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        seedCachedNotFound(dirs)
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(MockEngine { answers.incrementAndGet(); respond(jpeg(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) })
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs)
+
+        assertIs<SuccessResult>(loader.execute(request()))
+        assertEquals(1, answers.get())
+        // Replaced by the image: nothing more to fetch.
+        assertIs<SuccessResult>(loader.execute(request()))
+        assertEquals(1, answers.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun aKeptNotFoundTheServerStillAnswersWithDoesNotLockTheEntry() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        seedCachedNotFound(dirs)
+        var now = 0L
+        val found = java.util.concurrent.atomic.AtomicBoolean(false)
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                answers.incrementAndGet()
+                if (found.get()) respond(jpeg(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) else respond("", HttpStatusCode.NotFound)
+            },
+        )
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { now })
+
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        found.set(true)
+        now += 120_000
+        assertIs<SuccessResult>(loader.execute(request()))
+        assertEquals(2, answers.get())
+        assertIs<SuccessResult>(loader.execute(request()))
+        assertEquals(2, answers.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun aMissingImageIsNotAskedForAgainWithinAMinute() = runTest {
+        // Scrolling back and forth must not repeat a 404: on rust-impl each one can re-run a frame grab.
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        var now = 1_000L
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(MockEngine { answers.incrementAndGet(); respond("", HttpStatusCode.NotFound) })
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { now })
+
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        now += 30_000
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        assertEquals(1, answers.get())
+        assertEquals(1, answers.get())
+        assertIs<coil3.request.ErrorResult>(loader.execute(request("http://h/Items/e2/Images/Primary")))
+        assertEquals(2, answers.get()) // another URL is asked
+        now += 31_000
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        assertEquals(3, answers.get()) // after the minute, asked again
         File(dirs.root.toString()).deleteRecursively()
     }
 }

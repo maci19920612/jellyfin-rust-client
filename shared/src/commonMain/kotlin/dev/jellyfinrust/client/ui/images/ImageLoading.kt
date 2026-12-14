@@ -5,10 +5,14 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.PlatformContext
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.intercept.Interceptor
 import coil3.network.CacheStrategy
+import coil3.network.HttpException
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.NetworkRequest
 import coil3.network.NetworkResponse
+import coil3.request.ErrorResult
+import coil3.request.ImageResult
 import coil3.request.Options
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import dev.jellyfinrust.client.storage.AppDirs
@@ -16,7 +20,10 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.Path.Companion.toPath
+import kotlin.time.Clock
 
 private const val MEMORY_CACHE_BYTES = 64L * 1024 * 1024
 private const val DISK_CACHE_BYTES = 200L * 1024 * 1024
@@ -47,25 +54,64 @@ fun imageHttpClient(base: HttpClient, authFor: (url: String) -> String?): HttpCl
 /**
  * Coil's default caching, except that only a successful answer is kept. An untagged image URL
  * stays the same while the server makes the image later, so a 404 kept on disk would hide it for good.
+ * A 404 an older build kept is not used either: it goes back to the server.
  */
 @OptIn(ExperimentalCoilApi::class)
 internal object SuccessOnlyCacheStrategy : CacheStrategy {
-    override suspend fun read(cacheResponse: NetworkResponse, networkRequest: NetworkRequest, options: Options) =
-        CacheStrategy.DEFAULT.read(cacheResponse, networkRequest, options)
-
-    override suspend fun write(cacheResponse: NetworkResponse?, networkRequest: NetworkRequest, networkResponse: NetworkResponse, options: Options) =
-        if (networkResponse.code in 200..299 || networkResponse.code == 304) {
-            CacheStrategy.DEFAULT.write(cacheResponse, networkRequest, networkResponse, options)
+    override suspend fun read(cacheResponse: NetworkResponse, networkRequest: NetworkRequest, options: Options): CacheStrategy.ReadResult =
+        if (cacheResponse.code in 200..299) {
+            CacheStrategy.DEFAULT.read(cacheResponse, networkRequest, options)
         } else {
-            CacheStrategy.WriteResult.DISABLED
+            CacheStrategy.ReadResult(networkRequest)
         }
+
+    override suspend fun write(cacheResponse: NetworkResponse?, networkRequest: NetworkRequest, networkResponse: NetworkResponse, options: Options): CacheStrategy.WriteResult = when {
+        // A 304 answers the conditional request DEFAULT.read makes for a kept image; DEFAULT merges it.
+        networkResponse.code in 200..299 || networkResponse.code == 304 -> CacheStrategy.DEFAULT.write(cacheResponse, networkRequest, networkResponse, options)
+        // With an entry on disk, Coil still holds its snapshot open: writing the answer over it
+        // closes it (disabling the write would leave it locked, and every later load would fetch again).
+        cacheResponse != null -> CacheStrategy.WriteResult(networkResponse)
+        else -> CacheStrategy.WriteResult.DISABLED
+    }
+}
+
+/**
+ * Remembers for [ttlMs] that an image was not found, so scrolling back and forth does not ask again
+ * (on rust-impl every ask may re-run a frame grab). Only in memory: the next start asks anew.
+ */
+internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: Long = NOT_FOUND_TTL_MS) : Interceptor {
+    private val expiry = mutableMapOf<String, Long>()
+    private val lock = Mutex()
+
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val key = chain.request.data as? String ?: return chain.proceed()
+        val remembered = lock.withLock { expiry[key]?.let { it > nowMs() } == true }
+        if (remembered) return ErrorResult(null, chain.request, HttpException(NetworkResponse(code = 404)))
+        val result = chain.proceed()
+        if (result is ErrorResult && (result.throwable as? HttpException)?.response?.code == 404) {
+            lock.withLock {
+                val now = nowMs()
+                if (expiry.size >= MAX_REMEMBERED) expiry.entries.removeAll { it.value <= now }
+                expiry[key] = now + ttlMs
+            }
+        }
+        return result
+    }
+
+    private companion object {
+        const val NOT_FOUND_TTL_MS = 60_000L
+        const val MAX_REMEMBERED = 512
+    }
 }
 
 /** Coil with bounded caches: images are requested at display size, so these hold many posters. */
 @OptIn(ExperimentalCoilApi::class)
-fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs): ImageLoader =
+fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs, nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }): ImageLoader =
     ImageLoader.Builder(context)
-        .components { add(KtorNetworkFetcherFactory(httpClient = { http }, cacheStrategy = { SuccessOnlyCacheStrategy }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() })) }
+        .components {
+            add(NotFoundMemory(nowMs))
+            add(KtorNetworkFetcherFactory(httpClient = { http }, cacheStrategy = { SuccessOnlyCacheStrategy }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }))
+        }
         .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_CACHE_BYTES).build() }
         .diskCache { DiskCache.Builder().directory(dirs.imageCache.toString().toPath()).maxSizeBytes(DISK_CACHE_BYTES).build() }
         .build()
