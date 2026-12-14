@@ -211,4 +211,17 @@ class DeviceProfileTest {
             assertEquals(1, profile.codecProfiles.count { it.codec == codec && it.applyConditions.isNotEmpty() })
         }
     }
+
+    @Test
+    fun theSizeBoundComesFromTheHardwareDecodersAndASoftwareOneOnlyAddsProfiles() {
+        val hardware = videoCapabilityOf("video/avc", listOf(8 to 4096), 1920, 1088, hardware = true)!!
+        val software = videoCapabilityOf("video/avc", listOf(2 to 512), 4080, 4080, hardware = false)!!
+        val merged = mergeVideoCapabilities(listOf(hardware, software)).single()
+        assertEquals(1920, merged.maxWidth)
+        assertEquals(1088, merged.maxHeight)
+        assertEquals(setOf("high", "main"), merged.profiles) // the software decoder's profile is still there
+        // With no hardware decoder for a codec, the software one's size is what there is.
+        val only = mergeVideoCapabilities(listOf(videoCapabilityOf("video/hevc", listOf(1 to 4096), 4080, 4080, hardware = false)!!)).single()
+        assertEquals(4080, only.maxWidth)
+    }
 }

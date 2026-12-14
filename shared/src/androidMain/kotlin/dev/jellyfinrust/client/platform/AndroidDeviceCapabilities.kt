@@ -1,6 +1,8 @@
 package dev.jellyfinrust.client.platform
 
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.os.Build
 import dev.jellyfinrust.client.playback.AudioCodecCapability
 import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoCodecCapability
@@ -9,7 +11,7 @@ import dev.jellyfinrust.client.playback.mergeVideoCapabilities
 import dev.jellyfinrust.client.playback.videoCapabilityOf
 
 /**
- * What this device plays, asked of its codecs: the video decoders' profiles, levels and sizes (every decoder, hardware or software), the audio decoders and their channels,
+ * What this device plays, asked of its codecs: the video decoders' profiles, levels and sizes (every decoder for the profiles; the size bound is the hardware decoders'), the audio decoders and their channels,
  * and what Media3 demuxes and renders as subtitles. Asked once, as it lists every codec.
  */
 fun androidDeviceCapabilities(): DeviceCapabilities {
@@ -26,7 +28,14 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
             val video = caps.videoCapabilities
             if (video != null) {
                 val levels = caps.profileLevels.map { it.profile to it.level }
-                val found = videoCapabilityOf(type, levels, video.supportedWidths.upper, video.supportedHeights.upper) ?: continue
+                val width = video.supportedWidths.upper
+                // The height at the widest picture (landscape, about 1088 for 1080p hardware): the plain upper bound is the longer side of a portrait picture too.
+                val height = try {
+                    video.getSupportedHeightsFor(width).upper
+                } catch (_: IllegalArgumentException) {
+                    video.supportedHeights.upper
+                }
+                val found = videoCapabilityOf(type, levels, width, minOf(height, width), info.isHardware()) ?: continue
                 decoderCaps += found
             } else {
                 val codec = audioCodecName(type) ?: continue
@@ -48,3 +57,6 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
         subtitleFormats = listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt"),
     )
 }
+
+private fun MediaCodecInfo.isHardware(): Boolean =
+    if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated else !name.startsWith("OMX.google.") && !name.startsWith("c2.android.")

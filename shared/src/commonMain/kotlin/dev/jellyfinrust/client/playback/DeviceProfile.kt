@@ -76,6 +76,8 @@ data class VideoCodecCapability(
     val tenBit: Boolean = false,
     /** The best level each profile reaches, over every decoder that has the profile: one decoder's level is not another's profile. Empty when unknown. */
     val profileLevels: Map<String, Int> = emptyMap(),
+    /** A hardware decoder: only these set the size bound (a software one is slow at what it nominally handles, and its limits are huge). */
+    val hardware: Boolean = true,
 ) {
     val maxBitDepth: Int get() = if (tenBit || profiles.any { it in TEN_BIT_PROFILES }) 10 else 8
 }
@@ -197,7 +199,7 @@ private fun hlsProfile() =
  * A video decoder's capability from its mime type and (profile, level) pairs, which are
  * `MediaCodecInfo.CodecProfileLevel`'s constants; null for a mime type that isn't a video codec the server knows.
  */
-fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidth: Int, maxHeight: Int): VideoCodecCapability? {
+fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidth: Int, maxHeight: Int, hardware: Boolean = true): VideoCodecCapability? {
     val codec = when (mime.lowercase()) {
         "video/avc" -> "h264"
         "video/hevc" -> "hevc"
@@ -216,7 +218,7 @@ fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidt
         val number = levelNumber(codec, raw) ?: continue
         perProfile[name] = maxOf(perProfile[name] ?: 0, number)
     }
-    return VideoCodecCapability(codec, profiles, level, maxWidth, maxHeight, tenBit, perProfile)
+    return VideoCodecCapability(codec, profiles, level, maxWidth, maxHeight, tenBit, perProfile, hardware)
 }
 
 private fun profileName(codec: String, profile: Int): String? = when (codec) {
@@ -269,9 +271,11 @@ fun mergeVideoCapabilities(all: List<VideoCodecCapability>): List<VideoCodecCapa
             codec = codec,
             profiles = list.flatMapTo(LinkedHashSet()) { it.profiles },
             maxLevel = list.mapNotNull { it.maxLevel }.maxOrNull(),
-            maxWidth = list.maxOf { it.maxWidth },
-            maxHeight = list.maxOf { it.maxHeight },
+            // The size the hardware decodes; a codec with no hardware decoder has the software one's.
+            maxWidth = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.maxWidth },
+            maxHeight = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.maxHeight },
             tenBit = list.any { it.tenBit },
+            hardware = list.any { it.hardware },
             profileLevels = buildMap { for (c in list) for ((p, l) in c.profileLevels) put(p, maxOf(this[p] ?: 0, l)) },
         )
     }
