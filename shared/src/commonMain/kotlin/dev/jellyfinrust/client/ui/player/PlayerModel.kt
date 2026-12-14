@@ -295,7 +295,8 @@ class PlayerModel(
                 menu.firstOrNull { it.streamIndex == wanted.audio }?.takeIf { !it.selected }?.let { player.selectAudio(it.id) }
             }
         }
-        if (!wanted.subtitleDone && wanted.giveUp == null && (state.audioTracks.isNotEmpty() || state.subtitleTracks.isNotEmpty())) {
+        val tracksKnown = state.audioTracks.isNotEmpty() || state.subtitleTracks.isNotEmpty()
+        if (!wanted.subtitleDone && wanted.giveUp == null && tracksKnown) {
             // From when the tracks are known, not from the open: a slow file may take longer than that to load.
             wanted.giveUp = scope.launch {
                 delay(DEFAULTS_WAIT_MS)
@@ -311,8 +312,7 @@ class PlayerModel(
                     if (!entry.selected) player.selectSubtitle(entry.id)
                 }
                 // Every external file has loaded (the tracks are known) and it is not among them: it isn't coming.
-                (state.audioTracks.isNotEmpty() || state.subtitleTracks.isNotEmpty()) &&
-                    state.subtitleTracks.count { it.external } >= resolved.subtitles.size -> wanted.subtitleDone = true
+                tracksKnown && state.subtitleTracks.count { it.external } >= resolved.subtitles.size -> wanted.subtitleDone = true
             }
         }
     }

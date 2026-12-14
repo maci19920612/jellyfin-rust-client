@@ -630,6 +630,8 @@ class PlayerModelTest {
     fun aSlowFileStillGetsItsPreferredEmbeddedSubtitleWhenItsTracksComeLate() = runTest {
         val m = model(resolver = { resolved.copy(streams = trackStreams, subtitlePrefs = SubtitlePrefs("eng", "Default")) })
         runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Loading) // the file is loading: no tracks yet
+        runCurrent()
         testScheduler.advanceTimeBy(15_000) // the tracks are not known until the file has loaded
         runCurrent()
         fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false)))

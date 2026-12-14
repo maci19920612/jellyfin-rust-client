@@ -214,4 +214,78 @@ class PlayerWiringTest {
         assertTrue("stop" in player.calls)
         scope.cancel()
     }
+
+    @Test
+    fun theStoredSubtitlePreferencesDecideWhatPlaybackStartsOnAndAreRefreshedWhenAnItemOpens() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json(
+            "/Users/u1/Items/m1",
+            """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1","MediaStreams":[
+                {"Index":0,"Type":"Video","Codec":"h264"},
+                {"Index":1,"Type":"Audio","Codec":"aac","Language":"eng"},
+                {"Index":2,"Type":"Subtitle","Codec":"subrip","Language":"hun"},
+                {"Index":3,"Type":"Subtitle","Codec":"subrip","Language":"eng"}]}]}""",
+        )
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Progress") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        val language = java.util.concurrent.atomic.AtomicReference("hun")
+        server.on("/DisplayPreferences/usersettings") {
+            respond(
+                """{"CustomPrefs":{"subtitleLanguagePreference":"${language.get()}","subtitleMode":"Default"}}""",
+                HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        fun prefsRequests() = synchronized(server.requests) { server.requests.count { it.url.encodedPath == "/DisplayPreferences/usersettings" } }
+        suspend fun until(what: String, condition: suspend () -> Boolean) {
+            try {
+                withTimeout(3_000) { while (!condition()) delay(10) }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                throw AssertionError("timed out waiting for $what")
+            }
+        }
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        val owner = "srv1" to "u1"
+        until("the preferences stored in the background") { graph.subtitlePrefs.stored(owner).language == "hun" }
+
+        // The tracks as the player lists them: Hungarian is track 1, English track 2.
+        suspend fun openAndSubtitleChosen(): List<String> {
+            player.calls.clear()
+            player.state.value = PlayerState()
+            val model = withContext(Dispatchers.Main) {
+                graph.navigator.push(Route.Player("m1"))
+                graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+            }
+            withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+            player.state.value = PlayerState(
+                status = PlayerStatus.Playing, durationMs = 60_000,
+                audioTracks = listOf(dev.jellyfinrust.client.playback.Track(1, null, "eng", "aac", true, external = false)),
+                subtitleTracks = listOf(
+                    dev.jellyfinrust.client.playback.Track(1, null, "hun", "subrip", false, external = false),
+                    dev.jellyfinrust.client.playback.Track(2, null, "eng", "subrip", false, external = false),
+                ),
+            )
+            delay(300) // the model looks through the tracks on its own thread
+            val chosen = synchronized(player.calls) { player.calls.filter { it.startsWith("subtitle=") } }
+            withContext(Dispatchers.Main) { graph.navigator.pop() }
+            return chosen
+        }
+
+        val before = prefsRequests()
+        assertEquals(listOf("subtitle=1"), openAndSubtitleChosen(), "the stored Hungarian preference")
+        until("a request for fresh preferences when the item opened") { prefsRequests() > before }
+
+        language.set("eng") // changed in the web while the app stayed open
+        val beforeSecond = prefsRequests()
+        openAndSubtitleChosen() // reads the copy it has, and asks for a fresh one
+        until("another request when the item opened again") { prefsRequests() > beforeSecond }
+        until("the new preference stored") { graph.subtitlePrefs.stored(owner).language == "eng" }
+        assertEquals(listOf("subtitle=2"), openAndSubtitleChosen(), "the refreshed English preference")
+        scope.cancel()
+    }
 }
