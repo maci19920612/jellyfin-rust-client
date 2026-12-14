@@ -63,6 +63,8 @@ class AppUiTest {
     fun openMovieAndGoBack() = runComposeUiTest {
         server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
         server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
+        val imageRequests = java.util.concurrent.CopyOnWriteArrayList<io.ktor.http.Parameters>()
+        server.on("/Items/m1/Images/Primary") { imageRequests += it.url.parameters; respond("", HttpStatusCode.NotFound) }
         server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { App(graph) }
@@ -110,6 +112,28 @@ class AppUiTest {
             server.requests.map { it.url.encodedPath }.filter { it.startsWith("/Sessions/Playing") },
         )
         waitUntil { player.released }
+    }
+
+    @Test
+    fun aLibraryTileOnHomeIsCoveredByItsNewestItemsPoster() = runComposeUiTest {
+        // rust-impl lists no image for a library: the tile asks for the newest item's poster, 16:9.
+        server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
+        val imageRequests = java.util.concurrent.CopyOnWriteArrayList<io.ktor.http.Parameters>()
+        server.on("/Items/m1/Images/Primary") { imageRequests += it.url.parameters; respond("", HttpStatusCode.NotFound) }
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        // An earlier test's loader would fetch through its own server: this test's loads go through the graph's.
+        coil3.SingletonImageLoader.setUnsafe(dev.jellyfinrust.client.ui.images.buildImageLoader(coil3.PlatformContext.INSTANCE, graph.imageHttp, graph.platform.dirs))
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("home.library.Movies")).fetchSemanticsNodes().isNotEmpty() }
+        // Real time: the image loader runs off the test clock.
+        val deadline = System.nanoTime() + 10_000_000_000L
+        fun tileAsked() = imageRequests.any { q -> (q["fillHeight"]?.toInt() ?: Int.MAX_VALUE) < (q["fillWidth"]?.toInt() ?: 0) } // 16:9, not the 2:3 poster
+        while (!tileAsked() && System.nanoTime() < deadline) Thread.sleep(50)
+        assertTrue(tileAsked(), "the tile asked for the newest item's poster at 16:9: $imageRequests")
     }
 
     @Test
