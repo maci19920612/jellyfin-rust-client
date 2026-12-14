@@ -52,6 +52,33 @@ import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.ui.details.formatPosition
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import kotlin.math.roundToInt
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import dev.jellyfinrust.client.playback.Trickplay
+import dev.jellyfinrust.client.playback.TrickplayTile
+import dev.jellyfinrust.client.playback.pickTrickplayWidth
+import dev.jellyfinrust.client.playback.tileAt
 
 /**
  * The bottom bar, laid out as the web player's: the seek row (elapsed, seek bar, what is left),
@@ -87,7 +114,7 @@ fun PlayerControls(
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
             Row(Modifier.swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TimeText(formatPosition(player.positionMs), "player.time")
-                SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
+                SeekBar(player.positionMs, player.durationMs, onSeekTo, ui.trickplay, Modifier.weight(1f))
                 TimeText("-" + formatPosition(remainingMs), "player.remaining")
             }
             val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
@@ -196,27 +223,130 @@ private fun ControlButton(icon: ImageVector, description: String, tag: String, e
     }
 }
 
-/** Shows where a drag would seek to while dragging, and seeks once on release. */
+/**
+ * Shows where a drag would seek to while dragging, and seeks once on release. With [trickplay] a
+ * preview of the frame there floats above the thumb while dragging (touch, mouse or pen) and while
+ * a mouse hovers over the bar, as the web player's does.
+ */
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, trickplay: Trickplay?, modifier: Modifier = Modifier) {
     var dragged by remember { mutableStateOf<Float?>(null) }
+    var hovered by remember { mutableStateOf<Float?>(null) }
+    var left by remember { mutableStateOf(0f) }
+    var width by remember { mutableStateOf(0) }
     val duration = durationMs.coerceAtLeast(1).toFloat()
     val state = remember(duration) { SliderState(0f, 0, 0f..duration) }
     state.value = dragged ?: positionMs.toFloat().coerceIn(0f, duration)
-    Slider(
-        state = state,
-        onValueChange = { dragged = it },
-        onValueChangeFinished = {
-            dragged?.let { onSeek(it.toLong()) }
-            dragged = null
-        },
-        enabled = durationMs > 0,
-        colors = WebSliderColors,
-        thumb = { WebThumb() },
-        track = { WebTrack(it.value / duration) },
-        modifier = modifier.height(20.dp).testTag("player.seek"),
-    )
+    val thumbInset = with(LocalDensity.current) { THUMB_INSET.toPx() }
+    // The position the preview shows: under the thumb while dragging, else under a mouse over the bar.
+    val previewFraction = dragged?.let { it / duration } ?: hovered
+    Box(
+        modifier
+            .onGloballyPositioned {
+                left = it.positionInWindow().x
+                width = it.size.width
+            }
+            .pointerInput(thumbInset) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull() ?: continue
+                        if (change.type != PointerType.Mouse && change.type != PointerType.Stylus) continue
+                        hovered = if (event.type == PointerEventType.Exit) null else seekFraction(change.position.x, size.width.toFloat(), thumbInset)
+                    }
+                }
+            },
+    ) {
+        Slider(
+            state = state,
+            onValueChange = { dragged = it },
+            onValueChangeFinished = {
+                dragged?.let { onSeek(it.toLong()) }
+                dragged = null
+            },
+            enabled = durationMs > 0,
+            colors = WebSliderColors,
+            thumb = { WebThumb() },
+            track = { WebTrack(it.value / duration) },
+            modifier = Modifier.fillMaxWidth().height(20.dp).testTag("player.seek"),
+        )
+        if (trickplay != null && previewFraction != null && durationMs > 0) {
+            TrickplayPreview(
+                trickplay, (previewFraction.coerceIn(0f, 1f) * durationMs).toLong(), previewFraction,
+                barLeft = left, barWidth = width, thumbInset = thumbInset,
+            )
+        }
+    }
 }
+
+private val THUMB_INSET = 7.dp
+
+/** The position (0-1) a pointer [x] px into a bar [width] px wide points at: the thumb's centre runs from [inset] into the bar to [inset] before its end. */
+internal fun seekFraction(x: Float, width: Float, inset: Float): Float {
+    val track = width - 2 * inset
+    return if (track <= 0f) 0f else ((x - inset) / track).coerceIn(0f, 1f)
+}
+
+/**
+ * Where the preview's left edge goes, in px from the bar's left: its centre over position
+ * [fraction] of the bar, kept inside a window [windowWidth] px wide ([barLeft] is the bar's place in it).
+ */
+internal fun previewLeft(fraction: Float, barLeft: Float, barWidth: Float, inset: Float, previewWidth: Float, windowWidth: Float): Float {
+    val centre = inset + fraction.coerceIn(0f, 1f) * (barWidth - 2 * inset).coerceAtLeast(0f)
+    val inWindow = (barLeft + centre - previewWidth / 2).coerceAtMost(windowWidth - previewWidth).coerceAtLeast(0f)
+    return inWindow - barLeft
+}
+
+/** The frame at [positionMs] and its time, above the seek bar. Sheets load as the position needs them. */
+@Composable
+private fun TrickplayPreview(trickplay: Trickplay, positionMs: Long, fraction: Float, barLeft: Float, barWidth: Int, thumbInset: Float) {
+    val density = LocalDensity.current
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val windowDp = with(density) { windowWidth.toDp() }.value
+    val info = remember(trickplay, windowWidth) { pickTrickplayWidth(trickplay.sheets, windowWidth * 0.2) } ?: return
+    // As the web: the frame's own size, but no more than 45 % of the screen.
+    val frameW = minOf(info.width.toFloat(), maxOf(80f, windowDp * 0.45f)).dp
+    val frameH = frameW * info.height / info.width
+    val tile = info.tileAt(positionMs)
+    val sheetPx = with(density) { IntSize((frameW * info.tileWidth).roundToPx(), (frameH * info.tileHeight).roundToPx()) }
+    val painter = rememberAsyncImagePainter(
+        ImageRequest.Builder(LocalPlatformContext.current)
+            .data(trickplay.sheetUrl(info, tile.sheet))
+            // Decoded at the size it is shown: a sheet is up to 3200 px wide.
+            .size(sheetPx.width, sheetPx.height)
+            .build(),
+        contentScale = ContentScale.FillBounds,
+    )
+    Column(
+        Modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0, maxHeight = Constraints.Infinity))
+                layout(0, 0) {
+                    val x = previewLeft(fraction, barLeft, barWidth.toFloat(), thumbInset, placeable.width.toFloat(), windowWidth.toFloat())
+                    placeable.place(x.roundToInt(), -placeable.height - 8.dp.roundToPx())
+                }
+            }
+            .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+            .padding(4.dp)
+            .clearAndSetSemantics {
+                testTag = "player.preview"
+                previewTile = tile
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(frameW, frameH).clipToBounds().testTag("player.preview.frame")) {
+            val sheet = Size(size.width * info.tileWidth, size.height * info.tileHeight)
+            translate(-tile.column * size.width, -tile.row * size.height) {
+                with(painter) { draw(sheet) }
+            }
+        }
+        Text(formatPosition(positionMs), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 2.dp).testTag("player.preview.time"))
+    }
+}
+
+/** What the preview shows, for tests: the sheet, column and row of the frame. */
+internal val PreviewTileKey = SemanticsPropertyKey<TrickplayTile>("PreviewTile")
+private var SemanticsPropertyReceiver.previewTile by PreviewTileKey
 
 /** The volume follows the drag at once. */
 @Composable
