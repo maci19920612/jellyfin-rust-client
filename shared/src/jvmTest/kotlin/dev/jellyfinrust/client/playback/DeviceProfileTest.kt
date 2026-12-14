@@ -188,11 +188,27 @@ class DeviceProfileTest {
         assertEquals(setOf("profile 0", "profile 2"), merged.single { it.codec == "vp9" }.profiles)
 
         val profile = buildDeviceProfile(phone.copy(video = merged), "T", null)
-        val hevcProfiles = profile.codecProfiles.filter { it.codec == "hevc" }
+        val hevcProfiles = profile.codecProfiles.filter { it.codec == "hevc" && it.applyConditions.isNotEmpty() }
         fun levelOf(p: String) = hevcProfiles.single { it.applyConditions.single().value == p }.conditions.single { it.property == "VideoLevel" }.value
         assertEquals("123", levelOf("main")) // not the 10-bit profile's level, and not the best level of any
         assertEquals("93", levelOf("main 10"))
         assertEquals("10", hevcProfiles.single { it.applyConditions.single().value == "main 10" }.conditions.single { it.property == "VideoBitDepth" }.value)
         assertEquals("8", hevcProfiles.single { it.applyConditions.single().value == "main" }.conditions.single { it.property == "VideoBitDepth" }.value)
+    }
+
+    @Test
+    fun aCodecWithPerProfileLevelsStillWhitelistsItsProfilesForEveryFile() {
+        // Upstream only applies a CodecProfile whose ApplyConditions match: a profile the device lacks must meet an unconditional EqualsAny.
+        val hevc = videoCapabilityOf("video/hevc", listOf(1 to 4096), 1920, 1088)!!
+        val h264 = videoCapabilityOf("video/avc", listOf(8 to 4096), 1920, 1088)!!
+        val profile = buildDeviceProfile(phone.copy(video = listOf(hevc, h264)), "T", null)
+        for ((codec, names) in listOf("hevc" to "main", "h264" to "high")) {
+            val open = profile.codecProfiles.single { it.codec == codec && it.type == "Video" && it.applyConditions.isEmpty() }
+            assertEquals(names, open.conditions.single { it.property == "VideoProfile" }.value)
+            assertEquals("EqualsAny", open.conditions.single { it.property == "VideoProfile" }.condition)
+            assertEquals("1920", open.conditions.single { it.property == "Width" }.value)
+            assertEquals("1088", open.conditions.single { it.property == "Height" }.value)
+            assertEquals(1, profile.codecProfiles.count { it.codec == codec && it.applyConditions.isNotEmpty() })
+        }
     }
 }

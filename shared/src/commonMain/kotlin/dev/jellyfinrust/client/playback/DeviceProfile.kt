@@ -144,7 +144,17 @@ fun buildDeviceProfile(caps: DeviceCapabilities, name: String, maxStreamingBitra
     }
     val codecProfiles = caps.video.flatMap { v ->
         // Each profile with the level it was found with, so a software decoder's Main 10 does not lend its level to a hardware Main.
-        if (v.profileLevels.isNotEmpty()) return@flatMap v.profiles.sorted().map { profile ->
+        if (v.profileLevels.isNotEmpty()) return@flatMap listOf(
+            // For every file: a profile the device lacks meets this and fails it (the per-profile ones below only apply to the profiles it has).
+            CodecProfile(
+                "Video", v.codec,
+                buildList {
+                    if (v.profiles.isNotEmpty()) add(ProfileCondition("EqualsAny", "VideoProfile", v.profiles.sorted().joinToString("|")))
+                    add(ProfileCondition("LessThanEqual", "Width", v.maxWidth.toString()))
+                    add(ProfileCondition("LessThanEqual", "Height", v.maxHeight.toString()))
+                },
+            ),
+        ) + v.profiles.sorted().map { profile ->
             val depth = if (v.tenBit || profile in TEN_BIT_PROFILES) 10 else 8
             CodecProfile(
                 "Video", v.codec,
@@ -217,7 +227,7 @@ private fun profileName(codec: String, profile: Int): String? = when (codec) {
         0x8 -> "high"
         0x10 -> "high 10"
         0x20 -> "high 4:2:2"
-        0x40 -> "high 4:4:4"
+        0x40 -> "high 4:4:4 predictive"
         0x10000 -> "constrained baseline"
         0x80000 -> "constrained high"
         else -> null
