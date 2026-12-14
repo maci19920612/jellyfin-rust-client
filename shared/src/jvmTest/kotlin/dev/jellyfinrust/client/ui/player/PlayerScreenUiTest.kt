@@ -210,6 +210,22 @@ class PlayerScreenUiTest {
     }
 
     @Test
+    fun keysKeepWorkingWhenTheFocusedNextButtonIsDisabledBySwitching() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        var ui by mutableStateOf(playing.copy(isEpisode = true, previous = EpisodeLink("e1", "S1:E1"), next = EpisodeLink("e3", "S2:E1")))
+        setContent { JellyfinTheme { PlayerContent(ui, surface = {}, onAction = { actions += it }, onSeek = {}) } }
+        waitForIdle()
+        onNodeWithTag("player.next").requestFocus()
+        onNodeWithTag("player.next").assertIsFocused()
+        // The switch clears both neighbours until the new episode has found its own.
+        ui = ui.copy(previous = null, next = null)
+        waitForIdle()
+        onNodeWithTag("screen.player").assertIsFocused()
+        onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Spacebar) }
+        assertEquals(listOf<PlayerAction>(PlayerAction.TogglePause), actions)
+    }
+
+    @Test
     fun shiftNAndShiftPGoToTheNextAndPreviousEpisode() = runComposeUiTest {
         val actions = mutableListOf<PlayerAction>()
         setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { actions += it }, onSeek = {}) } }

@@ -100,6 +100,8 @@ fun PlayerContent(
     // with it, taking the keys along: give it back to the player. The controls are the only other
     // focusable things here, so nothing else loses focus.
     LaunchedEffect(ui.controlsVisible) { if (!ui.controlsVisible) focus.requestFocus() }
+    // Likewise a previous or next button that was focused and is disabled by a switch.
+    LaunchedEffect(ui.previous == null, ui.next == null) { focus.requestFocus() }
     Box(
         Modifier.fillMaxSize().background(Color.Black).testTag("screen.player")
             .pointerHoverIcon(playerPointerIcon(ui))
