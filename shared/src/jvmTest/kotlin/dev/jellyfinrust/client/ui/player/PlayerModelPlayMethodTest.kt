@@ -683,7 +683,7 @@ class PlayerModelPlayMethodTest {
     @Test
     fun aPendingSeekByIsKeptInsideTheFile() = runTest {
         val gate = CompletableDeferred<Unit>()
-        val short = withSub.copy(item = runtime) // 600 s
+        val short = withSub // 600 s
         val resolver = Recorder().also { it.first = short; it.onChoice = { gate.await(); short } }
         val m = model(resolver)
         runCurrent()
@@ -694,6 +694,24 @@ class PlayerModelPlayMethodTest {
         gate.complete(Unit)
         settle()
         assertEquals(600_000L, resolver.choices.single().startPositionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun aPendingSeekByIsKeptInsideTheFilesLengthNotTheStoppedPlayersTimeline() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { gate.await(); withSub } }
+        val m = model(resolver)
+        runCurrent()
+        subtitleOn() // 105 s of 600 s
+        runCurrent()
+        fake.stopState = PlayerState(status = PlayerStatus.Idle, positionMs = 5_000, durationMs = 90_000) // Media3: the 90 s sent so far
+        m.seekTo(300_000) // restart pending: the player is stopped and says so
+        runCurrent()
+        m.seekBy(10_000)
+        gate.complete(Unit)
+        settle()
+        assertEquals(310_000L, resolver.choices.last().startPositionMs, resolver.choices.toString())
         m.dispose()
     }
 }

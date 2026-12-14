@@ -413,6 +413,9 @@ class PlayerModel(
     /** Where in the file the restart on its way is going; further seeks count from it, not from the stopped player. */
     private var reopenTargetMs: Long? = null
 
+    /** The file's length, taken when the restart began: the stopped player then publishes its own timeline (the part sent so far), which is no length of the file. */
+    private var reopenLengthMs: Long? = null
+
     /**
      * Asks the resolver again with [base] and opens the answer at [atMs], ending the report of what played and starting one of what plays now.
      * While one is on its way a new call moves it (the earlier one is dropped before it opens anything) instead of starting another;
@@ -434,6 +437,7 @@ class PlayerModel(
         } else {
             val keep = current.value
             pendingNeighbours = keep
+            reopenLengthMs = latestPlayerState().durationMs.takeIf { it > 0 }
             // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
             val resolvedNow = playing
             val subtitle = if (resolvedNow != null) subtitleInUse(resolvedNow, keep.player) else null
@@ -591,8 +595,7 @@ class PlayerModel(
         val p = playing
         val target = reopenTargetMs
         if (reopenJob?.isActive == true && target != null) {
-            val length = current.value.player.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
-            seekInFile((target + ms).coerceIn(0, length))
+            seekInFile((target + ms).coerceIn(0, reopenLengthMs ?: Long.MAX_VALUE))
         } else if (p?.playMethod == PlayMethod.Transcode) {
             val now = latestPlayerState()
             seekInFile((now.positionMs + ms).coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))

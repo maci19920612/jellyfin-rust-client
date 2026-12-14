@@ -14,6 +14,9 @@ class FakeVideoPlayer(private val releaseDelayMs: Long = 0, override val losesSi
     @Volatile
     var released = false
 
+    /** What the player publishes when stopped (Media3 goes idle and keeps the timeline it had); null: nothing. */
+    var stopState: PlayerState? = null
+
     override fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long) {
         opened = Triple(source, subtitles, startPositionMs)
         calls += "open"
@@ -26,7 +29,7 @@ class FakeVideoPlayer(private val releaseDelayMs: Long = 0, override val losesSi
     override fun setMuted(muted: Boolean) { calls += "muted=$muted" }
     override fun selectAudio(id: Int) { calls += "audio=$id" }
     override fun selectSubtitle(id: Int?) { calls += "subtitle=$id" }
-    override fun stop() { calls += "stop" }
+    override fun stop() { calls += "stop"; stopState?.let { state.value = it } }
     override fun release() {
         if (releaseDelayMs > 0) Thread.sleep(releaseDelayMs)
         released = true
