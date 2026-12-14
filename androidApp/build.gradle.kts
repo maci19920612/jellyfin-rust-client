@@ -14,6 +14,8 @@ dependencies {
     implementation(projects.shared)
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.foundation)
+    // Installs the baseline profile (and those inside Compose) at first launch, so the code starts compiled.
+    implementation(libs.androidx.profileinstaller)
 }
 
 android {
@@ -38,7 +40,9 @@ android {
     }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {

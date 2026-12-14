@@ -1,0 +1,5 @@
+# Hand-written baseline profile: the app's own code is compiled ahead of time at install, which
+# shortens the first launch and the first scrolls on a slow CPU. Compose, Coil and Media3 ship
+# their own profiles. Regenerate with a Macrobenchmark run when a device is at hand.
+HSPLdev/jellyfinrust/client/**->**(**)**
+Ldev/jellyfinrust/client/**;
