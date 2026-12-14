@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.playback.PlaybackSource
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -44,6 +45,10 @@ class AppUiTest {
     private val graph = runBlocking {
         AppGraph.create(FakePlatformServices(), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
     }
+
+    /** The singleton loader outlives a test, and would fetch through its server in the next one. */
+    @AfterTest
+    fun resetLoader() = coil3.SingletonImageLoader.reset()
 
     @Test
     fun noSessionShowsLogin() = runComposeUiTest {
@@ -63,8 +68,6 @@ class AppUiTest {
     fun openMovieAndGoBack() = runComposeUiTest {
         server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
         server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
-        val imageRequests = java.util.concurrent.CopyOnWriteArrayList<io.ktor.http.Parameters>()
-        server.on("/Items/m1/Images/Primary") { imageRequests += it.url.parameters; respond("", HttpStatusCode.NotFound) }
         server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { App(graph) }
