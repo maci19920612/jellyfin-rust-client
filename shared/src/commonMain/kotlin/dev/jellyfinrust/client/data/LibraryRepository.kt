@@ -63,6 +63,8 @@ class LibraryRepository(
     private val api: JellyfinApi,
     private val connectivity: Connectivity,
     private val cache: LibraryCache? = null,
+    /** Tells sessions apart: an answer in flight is shared only by callers under the same key (the token). */
+    private val sessionKey: () -> String? = { null },
 ) : HomeSource, PageSource, ItemsByIdSource, SeriesSource {
     /**
      * The libraries this client can browse: movies and shows. The home, the sidebar and the background
@@ -70,13 +72,17 @@ class LibraryRepository(
      */
     suspend fun libraries(): List<BaseItemDto> {
         while (true) {
+            val key = sessionKey()
             val (call, leader) = librariesLock.withLock {
-                librariesCall?.let { it to false } ?: (CompletableDeferred<List<BaseItemDto>>().also { librariesCall = it } to true)
+                librariesCall?.takeIf { librariesKey == key }?.let { it to false }
+                    ?: (CompletableDeferred<List<BaseItemDto>>().also { librariesCall = it; librariesKey = key } to true)
             }
             if (!leader) {
                 try {
                     return call.await()
                 } catch (_: LeaderCancelled) {
+                    // Drop the dead call if it is still the current one, so it can't be found again.
+                    withContext(NonCancellable) { librariesLock.withLock { if (librariesCall === call) librariesCall = null } }
                     continue // the caller that was fetching went away: ask again (perhaps as the leader)
                 }
             }
@@ -96,6 +102,7 @@ class LibraryRepository(
 
     private val librariesLock = Mutex()
     private var librariesCall: CompletableDeferred<List<BaseItemDto>>? = null
+    private var librariesKey: String? = null
 
     private class LeaderCancelled : Exception()
 

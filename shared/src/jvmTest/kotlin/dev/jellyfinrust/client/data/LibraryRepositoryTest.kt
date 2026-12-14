@@ -33,7 +33,7 @@ class LibraryRepositoryTest {
     private val db = inMemoryDb()
     private var probes = 0
 
-    private suspend fun TestScope.repo(): Pair<LibraryRepository, SessionRepository> {
+    private suspend fun TestScope.repo(sessionKey: () -> String? = { null }): Pair<LibraryRepository, SessionRepository> {
         lateinit var sessions: SessionRepository
         val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d"), onUnauthorized = { sessions.onUnauthorized(it.token) }) {
             sessions.session.value?.credentials()
@@ -44,7 +44,7 @@ class LibraryRepositoryTest {
         val connectivity = Connectivity(backgroundScope, probe = { probes++; true })
         connectivity.start()
         runCurrent()
-        return LibraryRepository(api, connectivity) to sessions
+        return LibraryRepository(api, connectivity, sessionKey = sessionKey) to sessions
     }
 
     private fun items(list: List<BaseItemDto>) = ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(list, list.size))
@@ -77,6 +77,53 @@ class LibraryRepositoryTest {
         assertEquals(1, server.requests.count { it.url.encodedPath == "/UserViews" }, "the home, the sidebar and the sync share one request")
         repo.libraries()
         assertEquals(2, server.requests.count { it.url.encodedPath == "/UserViews" }, "a later call asks again")
+    }
+
+    @Test
+    fun aFailedSharedLibrariesCallFailsEveryoneWaitingAndTheNextCallAsksAgain() = runTest {
+        val (repo) = repo()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var failing = true
+        server.on("/UserViews") {
+            gate.await()
+            if (failing) respond("", HttpStatusCode.NotFound)
+            else respond(items(listOf(library("l1", "Movies", "movies"))), HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"))
+        }
+        val leader = this.async { runCatching { repo.libraries() } }
+        runCurrent()
+        val follower = this.async { runCatching { repo.libraries() } }
+        runCurrent()
+        gate.complete(Unit)
+        // The mock engine answers on a real thread: wait in real time, and fail rather than hang.
+        val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.withTimeoutOrNull(3_000) { leader.join(); follower.join() }
+        }
+        assertEquals(true, done != null, "neither hangs")
+        val errors = listOf(leader.await(), follower.await()).map { it.exceptionOrNull() }
+        assertEquals(true, errors.all { it is ApiException.NotFound }, "both fail with the server's error: $errors")
+        assertEquals(1, server.requests.count { it.url.encodedPath == "/UserViews" })
+        failing = false
+        assertEquals(listOf("Movies"), repo.libraries().map { it.name })
+        assertEquals(2, server.requests.count { it.url.encodedPath == "/UserViews" })
+    }
+
+    @Test
+    fun librariesAskedUnderAnotherSessionAreNotShared() = runTest {
+        var token = "a"
+        val (keyed) = repo { token }
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        server.on("/UserViews") {
+            gate.await()
+            respond(items(listOf(library("l1", "Movies", "movies"))), HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"))
+        }
+        val first = this.async { keyed.libraries() }
+        runCurrent()
+        token = "b"
+        val second = this.async { keyed.libraries() }
+        runCurrent()
+        gate.complete(Unit)
+        first.await(); second.await()
+        assertEquals(2, server.requests.count { it.url.encodedPath == "/UserViews" })
     }
 
     @Test
