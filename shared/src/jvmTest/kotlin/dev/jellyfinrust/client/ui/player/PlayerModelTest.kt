@@ -169,6 +169,14 @@ class PlayerModelTest {
         m.setSeekBarActive(true)
         advanceTimeBy(10_000)
         assertTrue(m.ui.value.controlsVisible)
+        // Every other thing that schedules a hide leaves them too: activity, and a state change back to playing.
+        m.onUserActivity()
+        play(PlayerStatus.Buffering)
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible)
         m.setSeekBarActive(false) // letting go counts as activity
         advanceTimeBy(2_999)
         assertTrue(m.ui.value.controlsVisible)

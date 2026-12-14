@@ -190,6 +190,30 @@ class PlayerTrickplayUiTest {
     }
 
     @Test
+    fun theBarReleasesItsHoldWhenItLeavesWhileHovered() = runComposeUiTest {
+        val active = mutableListOf<Boolean>()
+        var current by mutableStateOf(ui)
+        setContent { JellyfinTheme { Box(Modifier.width(800.dp)) { PlayerContent(current, surface = {}, onAction = {}, onSeek = {}, onSeekBarActive = { active += it }) } } }
+        onNodeWithTag("player.seek").performMouseInput { moveTo(center) }
+        waitForIdle()
+        assertEquals(true, active.last())
+        current = ui.copy(error = "x") // the bar goes with the controls
+        waitForIdle()
+        assertEquals(false, active.last())
+    }
+
+    @Test
+    fun aBarThatLeavesWithoutAHoverReportsNothing() = runComposeUiTest {
+        val active = mutableListOf<Boolean>()
+        var current by mutableStateOf(ui)
+        setContent { JellyfinTheme { Box(Modifier.width(800.dp)) { PlayerContent(current, surface = {}, onAction = {}, onSeek = {}, onSeekBarActive = { active += it }) } } }
+        waitForIdle()
+        current = ui.copy(controlsVisible = false) // the auto-hide: not activity
+        waitForIdle()
+        assertEquals(emptyList(), active)
+    }
+
+    @Test
     fun withoutTrickplayDraggingShowsNoPreview() = runComposeUiTest {
         show(ui.copy(trickplay = null))
         onNodeWithTag("player.seek").performTouchInput {

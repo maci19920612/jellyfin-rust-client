@@ -114,10 +114,10 @@ class ImageLoadingTest {
     private suspend fun fetchTogether(urls: List<String>, sizes: List<Int>): Pair<Int, List<Any>> = coroutineScope {
         val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
         val gate = CompletableDeferred<Unit>()
-        var engineRequests = 0
+        val engineRequests = java.util.concurrent.atomic.AtomicInteger()
         val http = createHttpClient(
             MockEngine {
-                engineRequests++
+                engineRequests.incrementAndGet()
                 gate.await()
                 respond(jpeg(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
             },
@@ -133,7 +133,7 @@ class ImageLoadingTest {
         gate.complete(Unit)
         val done = results.awaitAll()
         File(dirs.root.toString()).deleteRecursively()
-        engineRequests to done
+        engineRequests.get() to done
     }
 
     @Test
