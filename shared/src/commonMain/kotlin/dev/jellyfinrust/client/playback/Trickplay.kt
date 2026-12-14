@@ -4,6 +4,7 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.TrickplayInfoDto
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLPathPart
+import kotlin.math.roundToInt
 
 /**
  * An item's trickplay: sheets of video frames the seek bar shows while seeking, as the web player
@@ -45,4 +46,21 @@ fun TrickplayInfoDto.tileAt(positionMs: Long): TrickplayTile {
     val perSheet = (tileWidth * tileHeight).coerceAtLeast(1)
     val inSheet = frame % perSheet
     return TrickplayTile(frame / perSheet, inSheet % tileWidth.coerceAtLeast(1), inSheet / tileWidth.coerceAtLeast(1))
+}
+
+/** How the frame's sheet is drawn so that one tile fills the frame: the sheet's size, and where its top left goes (negative). */
+data class TileDraw(val sheetWidth: Float, val sheetHeight: Float, val offsetX: Float, val offsetY: Float)
+
+/** [tile] of a grid of frames shown [frameWidth] x [frameHeight] big. */
+fun tileDraw(info: TrickplayInfoDto, tile: TrickplayTile, frameWidth: Float, frameHeight: Float) = TileDraw(
+    frameWidth * info.tileWidth, frameHeight * info.tileHeight, -tile.column * frameWidth, -tile.row * frameHeight,
+)
+
+/**
+ * The pixels to decode a sheet at when its frames are shown [frameDp] wide on a screen of [density]:
+ * what is shown, but never more than the sheet has.
+ */
+fun sheetRequestSize(info: TrickplayInfoDto, frameDp: Float, density: Float): Pair<Int, Int> {
+    val scale = minOf(frameDp * density / info.width, 1f)
+    return (info.width * info.tileWidth * scale).roundToInt() to (info.height * info.tileHeight * scale).roundToInt()
 }

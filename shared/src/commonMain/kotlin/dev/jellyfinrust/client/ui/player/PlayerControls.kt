@@ -71,7 +71,8 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntSize
+import dev.jellyfinrust.client.playback.sheetRequestSize
+import dev.jellyfinrust.client.playback.tileDraw
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
@@ -314,12 +315,14 @@ private fun TrickplayPreview(trickplay: Trickplay, positionMs: Long, fraction: F
     val frameW = minOf(info.width.toFloat(), maxOf(80f, windowDp * 0.45f)).dp
     val frameH = frameW * info.height / info.width
     val tile = info.tileAt(positionMs)
-    val sheetPx = with(density) { IntSize((frameW * info.tileWidth).roundToPx(), (frameH * info.tileHeight).roundToPx()) }
+    val (sheetW, sheetH) = sheetRequestSize(info, frameW.value, density.density)
     val painter = rememberAsyncImagePainter(
         ImageRequest.Builder(LocalPlatformContext.current)
             .data(trickplay.sheetUrl(info, tile.sheet))
-            // Decoded at the size it is shown: a sheet is up to 3200 px wide.
-            .size(sheetPx.width, sheetPx.height)
+            // Decoded at the size its frames are shown at, never above the sheet's own pixels (a sheet is up to
+            // 3200 px wide, 23 MB at 4 bytes a pixel), and in 2 bytes a pixel where the platform allows.
+            .size(sheetW, sheetH)
+            .cheapColors()
             .build(),
         contentScale = ContentScale.FillBounds,
     )
@@ -341,8 +344,9 @@ private fun TrickplayPreview(trickplay: Trickplay, positionMs: Long, fraction: F
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Canvas(Modifier.size(frameW, frameH).clipToBounds().testTag("player.preview.frame")) {
-            val sheet = Size(size.width * info.tileWidth, size.height * info.tileHeight)
-            translate(-tile.column * size.width, -tile.row * size.height) {
+            val draw = tileDraw(info, tile, size.width, size.height)
+            val sheet = Size(draw.sheetWidth, draw.sheetHeight)
+            translate(draw.offsetX, draw.offsetY) {
                 with(painter) { draw(sheet) }
             }
         }
