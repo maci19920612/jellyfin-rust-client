@@ -251,19 +251,44 @@ class ImageLoadingTest {
         File(dirs.root.toString()).deleteRecursively()
     }
 
+    private fun notFoundRequest(i: Int) = request("http://h/Items/i$i/Images/Primary")
+
     @Test
-    fun theMemoryOfMissingImagesIsCapped() = runTest {
+    fun exactlyTheNewest512MissingImagesAreRemembered() = runTest {
         val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
         val answers = java.util.concurrent.atomic.AtomicInteger()
         val http = createHttpClient(MockEngine { answers.incrementAndGet(); respond("", HttpStatusCode.NotFound) })
         val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { 0L })
 
-        repeat(513) { loader.execute(request("http://h/Items/i$it/Images/Primary")) }
+        repeat(513) { loader.execute(notFoundRequest(it)) }
         assertEquals(513, answers.get())
-        loader.execute(request("http://h/Items/i512/Images/Primary")) // the newest is remembered
+        for (i in 1..512) loader.execute(notFoundRequest(i))
+        assertEquals(513, answers.get(), "i1..i512 are all still remembered")
+        loader.execute(notFoundRequest(0))
+        assertEquals(514, answers.get(), "i0, the oldest, was dropped")
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun aMissingImageAskedAgainAndNotFoundAgainMovesToTheBack() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        var now = 0L
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(MockEngine { answers.incrementAndGet(); respond("", HttpStatusCode.NotFound) })
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { now })
+
+        loader.execute(notFoundRequest(0))
+        now = 30_000
+        for (i in 1..511) loader.execute(notFoundRequest(i))
+        now = 61_000 // i0 has expired, the rest have not
+        loader.execute(notFoundRequest(0)) // asked again, 404 again: recorded last
         assertEquals(513, answers.get())
-        loader.execute(request("http://h/Items/i0/Images/Primary")) // the oldest was dropped to stay at 512
+        loader.execute(notFoundRequest(512)) // one over the cap: drops the oldest record, i1
         assertEquals(514, answers.get())
+        loader.execute(notFoundRequest(0))
+        assertEquals(514, answers.get(), "i0 was recorded last and is still remembered")
+        loader.execute(notFoundRequest(1))
+        assertEquals(515, answers.get(), "i1 was dropped")
         File(dirs.root.toString()).deleteRecursively()
     }
 

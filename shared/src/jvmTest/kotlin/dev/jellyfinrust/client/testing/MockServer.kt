@@ -18,7 +18,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 class MockServer(dispatcher: CoroutineDispatcher? = null) {
     /** Every request so far. Handlers run on several threads (image loads, for one), so appends must not be lost. */
     val requests = java.util.concurrent.CopyOnWriteArrayList<HttpRequestData>()
-    private val routes = mutableMapOf<String, suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData>()
+    private val routes = java.util.concurrent.ConcurrentHashMap<String, suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData>()
 
     fun on(path: String, handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) {
         routes[path] = handler

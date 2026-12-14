@@ -236,8 +236,8 @@ class PlayerWiringTest {
         withContext(Dispatchers.Main) { model.setSleepTimer(30) } // 30 ms
 
         assertTrue(withTimeout(5_000) { stoppedAtExit.await() }, "the stop report reached the server before the app exited")
-        withTimeout(2_000) { while (graph.navigator.canGoBack) delay(10) }
-        assertEquals(Route.Home, graph.navigator.current.route)
+        // Wait for the final state, not an intermediate one: the stack is read from this thread.
+        withTimeout(2_000) { while (graph.navigator.entries.singleOrNull()?.route != Route.Home) delay(10) }
         assertTrue("stop" in player.calls)
         scope.cancel()
     }
@@ -263,7 +263,7 @@ class PlayerWiringTest {
                 HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
             )
         }
-        fun prefsRequests() = synchronized(server.requests) { server.requests.count { it.url.encodedPath == "/DisplayPreferences/usersettings" } }
+        fun prefsRequests() = server.requests.count { it.url.encodedPath == "/DisplayPreferences/usersettings" }
         suspend fun until(what: String, condition: suspend () -> Boolean) {
             try {
                 withTimeout(3_000) { while (!condition()) delay(10) }

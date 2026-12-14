@@ -83,7 +83,7 @@ internal object SuccessOnlyCacheStrategy : CacheStrategy {
  * (on rust-impl every ask may re-run a frame grab). Only in memory: the next start asks anew.
  */
 internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: Long = NOT_FOUND_TTL_MS) : Interceptor {
-    /** Oldest first: a URL is added once, and the oldest goes when [MAX_REMEMBERED] are held. */
+    /** In order of each URL's last 404, oldest first: the oldest goes when more than [MAX_REMEMBERED] are held. */
     private val expiry = LinkedHashMap<String, Long>()
     private val lock = Mutex()
 
