@@ -23,7 +23,10 @@ import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okio.Path.Companion.toPath
-import kotlin.time.Clock
+import kotlin.time.TimeSource
+
+private val start = TimeSource.Monotonic.markNow()
+private val monotonicMs: () -> Long = { start.elapsedNow().inWholeMilliseconds }
 
 private const val MEMORY_CACHE_BYTES = 64L * 1024 * 1024
 private const val DISK_CACHE_BYTES = 200L * 1024 * 1024
@@ -80,7 +83,8 @@ internal object SuccessOnlyCacheStrategy : CacheStrategy {
  * (on rust-impl every ask may re-run a frame grab). Only in memory: the next start asks anew.
  */
 internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: Long = NOT_FOUND_TTL_MS) : Interceptor {
-    private val expiry = mutableMapOf<String, Long>()
+    /** Oldest first: a URL is added once, and the oldest goes when [MAX_REMEMBERED] are held. */
+    private val expiry = LinkedHashMap<String, Long>()
     private val lock = Mutex()
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
@@ -90,9 +94,9 @@ internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: 
         val result = chain.proceed()
         if (result is ErrorResult && (result.throwable as? HttpException)?.response?.code == 404) {
             lock.withLock {
-                val now = nowMs()
-                if (expiry.size >= MAX_REMEMBERED) expiry.entries.removeAll { it.value <= now }
-                expiry[key] = now + ttlMs
+                expiry.remove(key) // re-added last, so an asked-again URL is not the next dropped
+                expiry[key] = nowMs() + ttlMs
+                if (expiry.size > MAX_REMEMBERED) expiry.remove(expiry.keys.first())
             }
         }
         return result
@@ -106,7 +110,7 @@ internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: 
 
 /** Coil with bounded caches: images are requested at display size, so these hold many posters. */
 @OptIn(ExperimentalCoilApi::class)
-fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs, nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }): ImageLoader =
+fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs, nowMs: () -> Long = monotonicMs): ImageLoader =
     ImageLoader.Builder(context)
         .components {
             add(NotFoundMemory(nowMs))

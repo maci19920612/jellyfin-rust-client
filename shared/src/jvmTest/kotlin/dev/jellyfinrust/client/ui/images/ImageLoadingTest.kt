@@ -239,6 +239,35 @@ class ImageLoadingTest {
     }
 
     @Test
+    fun onlyANotFoundIsRememberedNotAServerError() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(MockEngine { answers.incrementAndGet(); respond("", HttpStatusCode.InternalServerError) })
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { 0L })
+
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        assertEquals(2, answers.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun theMemoryOfMissingImagesIsCapped() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(MockEngine { answers.incrementAndGet(); respond("", HttpStatusCode.NotFound) })
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, nowMs = { 0L })
+
+        repeat(513) { loader.execute(request("http://h/Items/i$it/Images/Primary")) }
+        assertEquals(513, answers.get())
+        loader.execute(request("http://h/Items/i512/Images/Primary")) // the newest is remembered
+        assertEquals(513, answers.get())
+        loader.execute(request("http://h/Items/i0/Images/Primary")) // the oldest was dropped to stay at 512
+        assertEquals(514, answers.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
     fun aMissingImageIsNotAskedForAgainWithinAMinute() = runTest {
         // Scrolling back and forth must not repeat a 404: on rust-impl each one can re-run a frame grab.
         val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
