@@ -56,7 +56,7 @@ class LibrarySyncTest {
 
     private val server = FakeServer()
     private val libraries = listOf(library("l1", "Movies", "movies"), library("l2", "Shows", "tvshows"))
-    private fun sync() = LibrarySync(libraries = { libraries }, pages = server, series = server)
+    private fun sync(pauseMs: Long = 0) = LibrarySync(libraries = { libraries }, pages = server, series = server, pauseMs = pauseMs)
 
     @Test
     fun savesEveryPageOfEveryLibraryAsTheLibraryScreenAsksForThem() = runTest {
@@ -82,7 +82,7 @@ class LibrarySyncTest {
         val state = MutableStateFlow(ConnectionState.Unknown)
         val owner = MutableStateFlow<Pair<String, String>?>("srv" to "u1")
         var now = 0L
-        sync().start(backgroundScope, owner, state, lastRuns, clock = { now })
+        sync().start(backgroundScope, owner, state, lastRuns, clock = { now }, startDelayMs = 0)
         runCurrent()
         assertEquals(0, server.calls.size, "nothing while the server isn't known to be reachable")
 
@@ -102,11 +102,30 @@ class LibrarySyncTest {
     }
 
     @Test
+    fun theFirstRunWaitsSoStartUpAndTheFirstScreenGoFirst() = runTest {
+        val state = MutableStateFlow(ConnectionState.Online)
+        sync().start(backgroundScope, MutableStateFlow("srv" to "u1"), state, MemoryKeyValues(), clock = { 0L }, startDelayMs = 10_000)
+        runCurrent()
+        advanceTimeBy(9_999)
+        assertEquals(0, server.calls.size, "nothing yet")
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(true, server.calls.isNotEmpty())
+    }
+
+    @Test
+    fun pausesBetweenPagesSoItNeverHogsAWeakProcessor() = runTest {
+        sync(pauseMs = 100).saveAll()
+        val fetches = server.calls.count { !it.startsWith("seasons") }
+        assertEquals(fetches * 100L, testScheduler.currentTime)
+    }
+
+    @Test
     fun aFailedRunIsTriedAgainOnTheNextComeBack() = runTest {
         val lastRuns = MemoryKeyValues()
         val state = MutableStateFlow(ConnectionState.Online)
         server.down = true
-        sync().start(backgroundScope, MutableStateFlow("srv" to "u1"), state, lastRuns, clock = { 0L })
+        sync().start(backgroundScope, MutableStateFlow("srv" to "u1"), state, lastRuns, clock = { 0L }, startDelayMs = 0)
         runCurrent()
         server.down = false
         state.value = ConnectionState.Offline; runCurrent()

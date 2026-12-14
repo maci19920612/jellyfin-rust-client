@@ -5,6 +5,7 @@ import dev.jellyfinrust.client.data.db.KeyValueDao
 import dev.jellyfinrust.client.data.db.KeyValueEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -21,6 +22,8 @@ class LibrarySync(
     private val libraries: suspend () -> List<BaseItemDto>,
     private val pages: PageSource,
     private val series: SeriesSource,
+    /** A rest before each page, so a weak processor keeps up with the screen it is also drawing. */
+    private val pauseMs: Long = PAUSE_MS,
 ) {
     suspend fun saveAll() {
         for (library in libraries()) {
@@ -43,7 +46,7 @@ class LibrarySync(
 
     private suspend fun allPages(limit: Int, fetch: suspend (Int) -> dev.jellyfinrust.client.api.ItemsResult): List<BaseItemDto> {
         var paged = Paged(emptyList(), 0, endReached = false)
-        while (!paged.endReached) paged = fetchUntilNew(paged.items, paged.nextStart, limit, fetch)
+        while (!paged.endReached) paged = fetchUntilNew(paged.items, paged.nextStart, limit) { start -> delay(pauseMs); fetch(start) }
         return paged.items
     }
 
@@ -58,6 +61,8 @@ class LibrarySync(
         connection: StateFlow<ConnectionState>,
         lastRuns: KeyValueDao,
         clock: () -> Long,
+        /** How long after the server is reachable the first run waits: the start-up and the first screen come first. */
+        startDelayMs: Long = START_DELAY_MS,
     ) {
         scope.launch {
             combine(owner, connection) { who, state -> who.takeIf { state == ConnectionState.Online } }
@@ -68,6 +73,7 @@ class LibrarySync(
                     val last = lastRuns.get(key)?.toLongOrNull()
                     if (last != null && clock() - last < INTERVAL_MS) return@collectLatest
                     try {
+                        delay(startDelayMs)
                         saveAll()
                         lastRuns.put(KeyValueEntity(key, clock().toString()))
                     } catch (e: CancellationException) {
@@ -81,5 +87,7 @@ class LibrarySync(
 
     companion object {
         const val INTERVAL_MS = 6 * 60 * 60 * 1000L
+        const val START_DELAY_MS = 20_000L
+        const val PAUSE_MS = 50L
     }
 }
