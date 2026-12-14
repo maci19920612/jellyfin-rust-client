@@ -39,6 +39,8 @@ data class ResolvedPlayback(
      * counts from 0 there. Always 0 for a direct play.
      */
     val streamOffsetMs: Long = 0,
+    /** A transcode side-loads only the subtitle in use (and the sidecar files); the file's other text subtitles, which a pick would load by restarting the stream. */
+    val unloadedSubtitles: List<MediaStream> = emptyList(),
 )
 
 /** How an item reaches the player, in the words of Jellyfin's playback reports. */
@@ -60,6 +62,9 @@ data class PlaybackChoice(
     val afterDecodeFailure: Boolean = false,
     /** Start here (in the file) instead of at the item's resume point; 0 starts over. A transcode is started there by the server. */
     val startPositionMs: Long? = null,
+    /** The embedded subtitle a transcode loads as a file, when [keepSubtitle] (the user's choice, off included when null); otherwise the web's preferences pick it. */
+    val subtitleStreamIndex: Int? = null,
+    val keepSubtitle: Boolean = false,
 )
 
 fun interface PlaybackResolver {
@@ -120,23 +125,32 @@ class PlaybackSourceResolver(
                 ?.let { ApiUrls.withApiKey(it, s.serverUrl, s.token) }
             return ExternalSubtitle(file?.let { if (shift != null) it + (if ('?' in it) "&" else "?") + shift else it } ?: return null, stream.title ?: stream.displayTitle, stream.language, stream.index)
         }
-        // A transcode carries no subtitle tracks of the file: its text ones come as files too, and the others can't be shown.
-        val offered = if (transcoding) streams.filter { it.type != "Subtitle" || it.isExternal || it.codec?.lowercase() in TEXT_SUBTITLES } else streams
-        val shown = if (transcoding) offered.map { if (it.type == "Subtitle") it.copy(isExternal = true) else it } else streams
-        val subtitles = offered.filter { it.type == "Subtitle" && (it.isExternal || transcoding) }.mapNotNull(::externalOf)
+        // A transcode carries no subtitle tracks of the file. Its sidecar files load as ever; of the embedded text subtitles only the one
+        // in use does (each is an extraction of the whole file on the server), and a pick of another restarts the stream with it.
+        val prefs = prefs()
+        val textual = streams.filter { it.type == "Subtitle" && (it.isExternal || it.codec?.lowercase() in TEXT_SUBTITLES) }
+        val active = if (choice.keepSubtitle) choice.subtitleStreamIndex else defaultSubtitleIndex(streams, prefs)
+        val loaded = if (transcoding) textual.filter { it.isExternal || it.index == active } else streams.filter { it.type == "Subtitle" && it.isExternal }
+        val unloaded = if (transcoding) textual.filter { it !in loaded } else emptyList()
+        val shown = if (transcoding) {
+            streams.filter { it.type != "Subtitle" || it in textual }.map { if (it in loaded) it.copy(isExternal = true) else it }
+        } else streams
+        val subtitles = loaded.mapNotNull(::externalOf)
         return ResolvedPlayback(
             item = item,
             source = PlaybackSource.Remote(url),
             subtitles = subtitles,
-            startPositionMs = startMs,
+            // Where the item was left, whatever the stream starts at: a restart or a seek only moves the stream.
+            startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
             streams = shown,
-            subtitlePrefs = prefs(),
+            subtitlePrefs = prefs,
             trickplay = trickplayOf(item, s.serverUrl, mediaSource?.id),
             playMethod = method,
             playSessionId = plan?.playSessionId,
             audioStreamIndex = if (transcoding) plan?.audioStreamIndex else null,
             streamOffsetMs = offsetMs,
+            unloadedSubtitles = unloaded,
         )
     }
 
@@ -204,7 +218,7 @@ class PlaybackSourceResolver(
     private fun withToken(url: String?, s: Session): String? {
         url ?: return null
         val lower = url.lowercase()
-        return if ("stream_token=" in lower || "api_key=" in lower) url else ApiUrls.withApiKey(url, s.serverUrl, s.token)
+        return if ("stream_token=" in lower || "api_key=" in lower || "apikey=" in lower) url else ApiUrls.withApiKey(url, s.serverUrl, s.token)
     }
 
     /**

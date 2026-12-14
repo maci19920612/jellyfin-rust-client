@@ -154,7 +154,7 @@ fun PlayerControls(
                 }
             }
             val secondary: @Composable () -> Unit = {
-                val subtitles = remember(ui.streams, player.subtitleTracks) { subtitleMenu(ui.streams, player.subtitleTracks) }
+                val subtitles = remember(ui.streams, player.subtitleTracks, ui.unloadedSubtitles) { subtitleMenu(ui.streams, player.subtitleTracks) + ui.unloadedSubtitles }
                 val audioTracks = remember(ui.streams, player.audioTracks, ui.audioChoices) { ui.audioChoices ?: audioMenu(ui.streams, player.audioTracks) }
                 if (subtitles.isNotEmpty()) {
                     TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->

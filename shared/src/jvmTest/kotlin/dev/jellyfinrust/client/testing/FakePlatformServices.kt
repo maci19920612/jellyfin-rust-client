@@ -20,7 +20,9 @@ class FakePlatformServices(
     private val database: () -> RoomDatabase.Builder<AppDatabase> = { Room.inMemoryDatabaseBuilder<AppDatabase>() },
     override val sleepMinuteMs: Long = 60_000L,
     private val onExit: () -> Boolean = { true },
+    private val capabilities: dev.jellyfinrust.client.playback.DeviceCapabilities = dev.jellyfinrust.client.playback.DeviceCapabilities.Baseline,
 ) : PlatformServices {
+    override fun deviceCapabilities() = capabilities
     override fun exitApp(): Boolean = onExit()
     override val deviceName = "Test"
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine

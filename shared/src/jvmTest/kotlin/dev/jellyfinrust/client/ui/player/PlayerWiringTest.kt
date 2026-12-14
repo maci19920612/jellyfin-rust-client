@@ -70,6 +70,103 @@ class PlayerWiringTest {
         scope.cancel()
     }
 
+    /** A graph signed in to a server that offers only a transcode of `m1`, resumed at 5 minutes. */
+    private suspend fun transcodingGraph(server: MockServer, player: FakeVideoPlayer, platform: FakePlatformServices = FakePlatformServices(player = player)): Pair<AppGraph, CoroutineScope> {
+        server.json(
+            "/Users/u1/Items/m1",
+            """{"Id":"m1","Name":"Test Movie","Type":"Movie","RunTimeTicks":6000000000,"MediaSources":[{"Id":"ms1","MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc"}]}],"UserData":{"PlaybackPositionTicks":3000000000,"Played":false}}""",
+        )
+        server.on("/Playback/BitrateTest") { respond(ByteArray(1_000_000), HttpStatusCode.OK) }
+        server.json(
+            "/Items/m1/PlaybackInfo",
+            """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,
+               "TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps9&stream_token=t"}],"PlaySessionId":"ps9"}""",
+        )
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(platform, scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        return graph to scope
+    }
+
+    private suspend fun open(graph: AppGraph, restart: Boolean = false): PlayerModel = withContext(Dispatchers.Main) {
+        graph.navigator.push(Route.Player("m1"))
+        graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", restart) }
+    }
+
+    @Test
+    fun restartingAResumedTranscodeOpensAtZeroAndStillReportsTheResumePoint() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val player = FakeVideoPlayer()
+        val (graph, scope) = transcodingGraph(server, player)
+        open(graph, restart = true)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        val url = (player.opened!!.first as dev.jellyfinrust.client.playback.PlaybackSource.Remote).url
+        assertTrue("StartTimeTicks" !in url, url) // the server starts it at 0
+        assertEquals(0L, player.opened!!.third)
+        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing" }) delay(10) }
+        val start = ApiJson.decodeFromString(PlaybackReport.serializer(), (server.requests.first { it.url.encodedPath == "/Sessions/Playing" }.body as TextContent).text)
+        assertEquals(3_000_000_000, start.positionTicks) // a restart that never plays must not move the resume point
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
+
+    @Test
+    fun theAppRemembersWhichItemsFailedToDecodeAndAsksForATranscodeNextTime() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val player = FakeVideoPlayer()
+        val (graph, scope) = transcodingGraph(server, player)
+        // A server that offers direct play until it is asked not to.
+        server.on("/Items/m1/PlaybackInfo") { request ->
+            val body = (request.body as TextContent).text
+            val transcode = "\"EnableDirectPlay\":false" in body
+            respond(
+                """{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":${!transcode},"SupportsDirectStream":${!transcode},
+                   "TranscodingUrl":"/Videos/m1/master.m3u8?MediaSourceId=ms1&PlaySessionId=ps9&stream_token=t"}],"PlaySessionId":"ps9"}""",
+                HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        open(graph)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        player.state.value = PlayerState(status = PlayerStatus.Error, error = "x", decodeFailure = true)
+        withTimeout(5_000) { while (graph.decodeFailures.isEmpty()) delay(10) }
+        assertEquals(setOf("m1"), graph.decodeFailures)
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        // The next play of the item asks for a transcode at once.
+        player.opened = null
+        player.state.value = PlayerState()
+        open(graph)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        val asked = server.requests.filter { it.url.encodedPath == "/Items/m1/PlaybackInfo" }.map { ApiJson.parseToJsonElement((it.body as TextContent).text) as kotlinx.serialization.json.JsonObject }
+        assertTrue(asked.first()["EnableDirectPlay"] == null)
+        assertEquals(listOf("false", "false"), asked.drop(1).map { it["EnableDirectPlay"].toString() })
+        assertTrue((player.opened!!.first as dev.jellyfinrust.client.playback.PlaybackSource.Remote).url.contains("master.m3u8"))
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
+
+    @Test
+    fun theProfileSentIsTheOneOfTheDevicesCapabilities() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        val player = FakeVideoPlayer()
+        val caps = dev.jellyfinrust.client.playback.DeviceCapabilities(
+            video = listOf(dev.jellyfinrust.client.playback.VideoCodecCapability("av1", setOf("main"), null, 3840, 2160)),
+            audio = listOf(dev.jellyfinrust.client.playback.AudioCodecCapability("opus", 2)),
+            containers = listOf("mkv"), subtitleFormats = listOf("srt"),
+        )
+        val (graph, scope) = transcodingGraph(server, player, FakePlatformServices(player = player, capabilities = caps))
+        open(graph)
+        withTimeout(5_000) { while (player.opened == null) delay(10) }
+        val body = ApiJson.parseToJsonElement((server.requests.first { it.url.encodedPath == "/Items/m1/PlaybackInfo" }.body as TextContent).text) as kotlinx.serialization.json.JsonObject
+        val profile = (body["DeviceProfile"] as kotlinx.serialization.json.JsonObject)
+        assertEquals("\"Test\"", profile["Name"].toString()) // the platform's device name
+        assertTrue("\"VideoCodec\":\"av1\"" in profile["DirectPlayProfiles"].toString(), profile.toString())
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
+
     @Test
     fun theAppAsksTheServerWithItsProfileAndPlaysTheTranscodeItOffersReportingIt() = runBlocking {
         val server = MockServer().apply { publicInfo(); auth() }

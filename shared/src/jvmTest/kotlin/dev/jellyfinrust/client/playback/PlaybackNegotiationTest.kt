@@ -45,9 +45,13 @@ class PlaybackNegotiationTest {
 
     private val asked = mutableListOf<PlaybackInfoRequest>()
 
-    private fun resolver(reply: suspend (PlaybackInfoRequest) -> PlaybackInfoResponse, session: dev.jellyfinrust.client.data.Session = testSession) =
+    private fun resolver(
+        reply: suspend (PlaybackInfoRequest) -> PlaybackInfoResponse,
+        session: dev.jellyfinrust.client.data.Session = testSession,
+        prefs: SubtitlePrefs = SubtitlePrefs(),
+    ) =
         PlaybackSourceResolver(
-            itemSource, { session },
+            itemSource, { session }, subtitlePrefs = { prefs },
             negotiation = PlaybackNegotiation(
                 playbackInfo = { _, request -> asked += request; reply(request) },
                 bitrateLimit = { 20_000_000 },
@@ -90,8 +94,18 @@ class PlaybackNegotiationTest {
     }
 
     @Test
-    fun aTranscodeGetsItsEmbeddedTextSubtitlesAsFilesAndNoPictureSubtitles() = runTest {
+    fun aTranscodeLoadsOnlyTheSidecarFilesAndTheOtherTextSubtitlesWaitToBePicked() = runTest {
         val r = resolver({ transcodeOnly }).resolve("m1")
+        // Each embedded subtitle taken from the server is an extraction of the whole file: only the one in use is loaded.
+        assertEquals(listOf(ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/5/Stream.srt?ApiKey=tok", "ENG (srt)", "eng", index = 5)), r.subtitles)
+        assertEquals(listOf(3), r.unloadedSubtitles.map { it.index }) // the picture subtitle can't be shown, so it is not offered at all
+        assertEquals(listOf(0, 1, 2, 3, 5), r.streams.map { it.index })
+        assertTrue(!r.streams.single { it.index == 3 }.isExternal)
+    }
+
+    @Test
+    fun theSubtitleThePreferencesAskForIsLoadedAsAFile() = runTest {
+        val r = resolver({ transcodeOnly }, prefs = SubtitlePrefs("eng", "Always")).resolve("m1")
         assertEquals(
             listOf(
                 ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/3/Stream.vtt?ApiKey=tok", "English (embedded)", "eng", index = 3),
@@ -99,9 +113,25 @@ class PlaybackNegotiationTest {
             ),
             r.subtitles,
         )
-        // The menu pairs files with streams that are external; the picture subtitle can't be shown, so it is not offered.
-        assertEquals(listOf(0, 1, 2, 3, 5), r.streams.map { it.index })
-        assertTrue(r.streams.single { it.index == 3 }.isExternal)
+        assertTrue(r.streams.single { it.index == 3 }.isExternal) // so the menu pairs the file with its stream
+        assertTrue(r.unloadedSubtitles.isEmpty())
+    }
+
+    @Test
+    fun aChosenSubtitleBeatsThePreferencesAndOffIsAChoice() = runTest {
+        val always = SubtitlePrefs("eng", "Always")
+        val picked = resolver({ transcodeOnly }).resolveWith("m1", PlaybackChoice(subtitleStreamIndex = 3, keepSubtitle = true))
+        assertEquals(listOf(3, 5), picked.subtitles.map { it.index })
+        val off = resolver({ transcodeOnly }, prefs = always).resolveWith("m1", PlaybackChoice(subtitleStreamIndex = null, keepSubtitle = true))
+        assertEquals(listOf(5), off.subtitles.map { it.index })
+        assertEquals(listOf(3), off.unloadedSubtitles.map { it.index })
+    }
+
+    @Test
+    fun aDirectPlayLeavesEverySubtitleToThePlayer() = runTest {
+        val r = resolver({ directPlay }, prefs = SubtitlePrefs("eng", "Always")).resolve("m1")
+        assertEquals(listOf(5), r.subtitles.map { it.index })
+        assertTrue(r.unloadedSubtitles.isEmpty())
     }
 
     @Test
@@ -127,6 +157,14 @@ class PlaybackNegotiationTest {
         val session = testSession.copy(serverUrl = "https://host/jellyfin")
         val r = resolver({ transcodeOnly }, session).resolve("m1")
         assertTrue((r.source as PlaybackSource.Remote).url.startsWith("https://host/jellyfin/Videos/m1/master.m3u8?"))
+    }
+
+    @Test
+    fun aLinkThatCarriesAnApiKeyInAnyCaseGetsNoSecondOne() = runTest {
+        for (key in listOf("ApiKey=abc", "apikey=abc", "api_key=abc", "API_KEY=abc")) {
+            val keyed = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?$key"}],"PlaySessionId":"p"}""")
+            assertEquals(PlaybackSource.Remote("http://h/Videos/m1/master.m3u8?$key"), resolver({ keyed }).resolve("m1").source, key)
+        }
     }
 
     @Test
@@ -229,7 +267,7 @@ class PlaybackNegotiationTest {
                "TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t",
                "MediaStreams":[{"Index":3,"Type":"Subtitle","Codec":"subrip","DeliveryMethod":"External","DeliveryUrl":"/Videos/m1/ms1/Subtitles/3/0/Stream.vtt"}]}],"PlaySessionId":"p"}""",
         )
-        val r = resolver({ delivered }).resolve("m1")
+        val r = resolver({ delivered }).resolveWith("m1", PlaybackChoice(subtitleStreamIndex = 3, keepSubtitle = true))
         assertEquals("http://h/Videos/m1/ms1/Subtitles/3/0/Stream.vtt?ApiKey=tok", r.subtitles.first { it.index == 3 }.uri)
     }
 
@@ -263,8 +301,10 @@ class PlaybackNegotiationTest {
         val r = resumedResolver(transcodeOnly).resolveWith("m1", PlaybackChoice(startPositionMs = 90_000))
         assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&StartTimeTicks=900000000"))
         assertEquals(90_000L, r.streamOffsetMs)
+        assertEquals(751_000L, r.startPositionMs) // the item's resume point stays what the start report carries
         val fromStart = resumedResolver(transcodeOnly).resolveWith("m1", PlaybackChoice(startPositionMs = 0))
         assertEquals(0L, fromStart.streamOffsetMs)
+        assertEquals(751_000L, fromStart.startPositionMs) // a restart keeps the resume point until it plays
         assertTrue(!(fromStart.source as PlaybackSource.Remote).url.contains("StartTimeTicks"))
     }
 }

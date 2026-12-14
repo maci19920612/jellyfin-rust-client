@@ -255,7 +255,7 @@ class PlayerModelPlayMethodTest {
         runCurrent()
         m.seekTo(300_000)
         runCurrent()
-        assertEquals(listOf(PlaybackChoice(startPositionMs = 300_000)), resolver.choices)
+        assertEquals(listOf(PlaybackChoice(startPositionMs = 300_000, audioStreamIndex = 2)), resolver.choices) // the audio in use stays
         assertEquals(0L, fake.opened?.third)
         assertEquals(listOf("begin Transcode ps-hls at=100000", "end 105000", "begin Transcode ps-later at=300000"), events)
         // Before where this transcode starts is beyond it as well.
@@ -264,7 +264,7 @@ class PlayerModelPlayMethodTest {
         runCurrent()
         m.seekTo(50_000)
         runCurrent()
-        assertEquals(listOf(PlaybackChoice(startPositionMs = 50_000)), resolver.choices)
+        assertEquals(listOf(PlaybackChoice(startPositionMs = 50_000, audioStreamIndex = 2)), resolver.choices)
         m.dispose()
     }
 
@@ -316,6 +316,179 @@ class PlayerModelPlayMethodTest {
         )
         runCurrent()
         assertTrue("subtitle=1" in fake.calls, fake.calls.toString())
+        m.dispose()
+    }
+
+    private val player2 = dev.jellyfinrust.client.playback.Track(2, null, "hun", "aac", selected = true, external = false)
+
+    @Test
+    fun theSeekEdgeIsThreeSecondsBeforeTheEndOfWhatWasSent() = runTest {
+        val resolver = Recorder().also { it.first = resumedTranscode; it.onChoice = { resumedTranscode } }
+        val m = model(resolver)
+        runCurrent()
+        rawState(positionMs = 5_000, durationMs = 40_000) // 40 s sent, from 100 s
+        runCurrent()
+        m.seekTo(136_000) // 36 s in: 4 s before the edge
+        assertTrue("seekTo=36000" in fake.calls)
+        assertTrue(resolver.choices.isEmpty())
+        m.seekTo(137_000) // 37 s: within 3 s of the edge
+        runCurrent()
+        assertEquals(1, resolver.choices.size)
+        m.dispose()
+    }
+
+    @Test
+    fun aTranscodeNeverTellsThePlayerToSwitchItsOneAudioTrack() = runTest {
+        val resolver = Recorder().also { it.starts(transcoded, transcoded) }
+        val m = model(resolver)
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 1_000, durationMs = 60_000, audioTracks = listOf(player2.copy(id = 1, selected = false), player2))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("audio=") }, fake.calls.toString())
+        m.dispose()
+    }
+
+    @Test
+    fun theAudioAlreadyPlayingIsNotAskedForAgain() = runTest {
+        val resolver = Recorder().also { it.starts(transcoded, transcoded) }
+        val m = model(resolver)
+        runCurrent()
+        m.selectAudio(2)
+        runCurrent()
+        assertTrue(resolver.choices.isEmpty())
+        assertTrue(fake.calls.none { it.startsWith("audio=") })
+        m.dispose()
+    }
+
+    @Test
+    fun aFileFromTheDeviceItselfIsNeverSwitchedToTheServer() = runTest {
+        val local = direct.copy(source = PlaybackSource.Local("/data/m1.mkv"))
+        val resolver = Recorder().also { it.starts(local, transcoded) }
+        val m = model(resolver)
+        runCurrent()
+        state(PlayerStatus.Error, decodeFailure = true)
+        runCurrent()
+        assertTrue(resolver.choices.isEmpty())
+        assertEquals("Playback failed: DECODING_FAILED", m.ui.value.error)
+        m.dispose()
+    }
+
+    @Test
+    fun aSleepingPlayerIsNotSwitchedEither() = runTest {
+        val resolver = Recorder().also { it.starts(direct, transcoded) }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val m = PlayerModel(
+            "m1", resolver, { fake }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
+            sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000,
+        )
+        runCurrent()
+        m.setSleepTimer(1)
+        testScheduler.advanceTimeBy(1_500)
+        runCurrent()
+        state(PlayerStatus.Error, decodeFailure = true)
+        runCurrent()
+        assertTrue(resolver.choices.isEmpty())
+        m.dispose()
+    }
+
+    @Test
+    fun theFallbackIsTriedOnceEvenWhenTheServerStillOffersTheOriginal() = runTest {
+        // A server that answers the retry with direct play again would loop forever without the guard.
+        val resolver = Recorder().also { it.starts(direct, direct) }
+        val m = model(resolver)
+        runCurrent()
+        state(PlayerStatus.Error, positionMs = 2_000, decodeFailure = true)
+        runCurrent()
+        assertEquals(1, resolver.choices.size)
+        state(PlayerStatus.Loading)
+        runCurrent()
+        state(PlayerStatus.Error, positionMs = 2_000, decodeFailure = true)
+        runCurrent()
+        assertEquals(1, resolver.choices.size)
+        assertEquals("Playback failed: DECODING_FAILED", m.ui.value.error)
+        m.dispose()
+    }
+
+    @Test
+    fun replayingAResumedTranscodeAtItsEndStartsTheFileOver() = runTest {
+        val resolver = Recorder().also { it.first = resumedTranscode; it.onChoice = { resumedTranscode.copy(streamOffsetMs = 0, startPositionMs = 0) } }
+        val m = model(resolver)
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 500_000, durationMs = 500_000)
+        runCurrent()
+        m.togglePause()
+        runCurrent()
+        assertEquals(listOf(PlaybackChoice(startPositionMs = 0, audioStreamIndex = 2)), resolver.choices.takeLast(1))
+        m.dispose()
+    }
+
+    @Test
+    fun theSubtitleInUseSurvivesTheFallbackWhenTheTracksAreKnown() = runTest {
+        val withSub = direct.copy(streams = streams + MediaStream(3, "Subtitle", "subrip", "eng"))
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { transcoded } }
+        val m = model(resolver)
+        runCurrent()
+        fake.state.value = PlayerState(
+            status = PlayerStatus.Playing, positionMs = 9_000, durationMs = 60_000,
+            subtitleTracks = listOf(dev.jellyfinrust.client.playback.Track(1, null, "eng", "subrip", selected = true, external = false)),
+        )
+        runCurrent()
+        state(PlayerStatus.Error, positionMs = 9_500, decodeFailure = true)
+        runCurrent()
+        assertEquals(
+            listOf(PlaybackChoice(afterDecodeFailure = true, startPositionMs = 9_000, keepSubtitle = true, subtitleStreamIndex = 3)),
+            resolver.choices,
+        )
+        m.dispose()
+    }
+
+    @Test
+    fun withTheTracksUnknownTheFallbackLeavesTheSubtitleToThePreferences() = runTest {
+        val resolver = Recorder().also { it.starts(direct, transcoded) }
+        val m = model(resolver)
+        runCurrent()
+        state(PlayerStatus.Error, decodeFailure = true) // failed before the player listed any track
+        runCurrent()
+        assertEquals(false, resolver.choices.single().keepSubtitle)
+        m.dispose()
+    }
+
+    @Test
+    fun anUnloadedEmbeddedSubtitleIsOfferedAndPickingItRestartsTheStreamWithIt() = runTest {
+        val embedded = MediaStream(3, "Subtitle", "subrip", "eng", "English")
+        val picks = transcoded.copy(unloadedSubtitles = listOf(embedded))
+        val resolver = Recorder().also { it.first = picks; it.onChoice = { picks.copy(unloadedSubtitles = emptyList()) } }
+        val m = model(resolver)
+        runCurrent()
+        assertEquals(listOf(-4), m.ui.value.unloadedSubtitles.map { it.id })
+        rawState(positionMs = 30_000, durationMs = 90_000)
+        runCurrent()
+        m.selectSubtitle(-4)
+        runCurrent()
+        assertEquals(
+            listOf(PlaybackChoice(audioStreamIndex = 2, subtitleStreamIndex = 3, keepSubtitle = true, startPositionMs = 30_000)),
+            resolver.choices,
+        )
+        assertTrue(m.ui.value.unloadedSubtitles.isEmpty())
+        m.dispose()
+    }
+
+    @Test
+    fun goingToAnotherEpisodeOfATranscodeStartsItAtTheStartNotAtItsResumePoint() = runTest {
+        val e1 = dev.jellyfinrust.client.testing.episode("e1", number = 1)
+        val e2 = dev.jellyfinrust.client.testing.episode("e2", number = 2)
+        val first = transcoded.copy(item = e1)
+        val resolver = Recorder().also { it.first = first; it.onChoice = { first.copy(item = e2, startPositionMs = 0) } }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val m = PlayerModel(
+            "e1", resolver, { fake }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
+            episodes = { _, _ -> listOf(e1, e2) },
+        )
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertEquals(listOf(PlaybackChoice(startPositionMs = 0)), resolver.choices)
+        assertEquals(0L, fake.opened?.third)
         m.dispose()
     }
 }

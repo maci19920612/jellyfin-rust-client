@@ -68,6 +68,8 @@ data class PlayerUi(
      * index (the menu entry's id), asking the server for another when chosen. Null when the player has the tracks itself.
      */
     val audioChoices: List<MenuTrack>? = null,
+    /** A transcode's embedded subtitles that aren't loaded: the id is `-(stream index + 1)`, and choosing one restarts the stream with it loaded. */
+    val unloadedSubtitles: List<MenuTrack> = emptyList(),
 )
 
 /**
@@ -198,7 +200,8 @@ class PlayerModel(
         val audioChoices = if (transcoding) resolved.streams.filter { it.type == "Audio" }.takeIf { it.size > 1 }?.map {
             MenuTrack(it.index, streamLabel(it), selected = it.index == resolved.audioStreamIndex, streamIndex = it.index)
         } else null
-        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices) }
+        val unloaded = resolved.unloadedSubtitles.map { MenuTrack(-(it.index + 1), streamLabel(it), selected = false, streamIndex = it.index) }
+        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices, unloadedSubtitles = unloaded) }
         // A transcode counts from where the server started it.
         player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
         playing = resolved
@@ -250,7 +253,7 @@ class PlayerModel(
         current.update { it.copy(previous = null, next = null, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
-                resolver.resolve(link.id)
+                resolver.resolveWith(link.id, PlaybackChoice(startPositionMs = 0)) // a transcode starts at 0 too, not at the episode's resume point
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -374,16 +377,36 @@ class PlayerModel(
         return true
     }
 
+    private class Chosen(val index: Int?)
+
+    /** The audio stream playing: a transcode's, else the file's stream behind the player's selected track. */
+    private fun audioInUse(p: ResolvedPlayback, state: PlayerState): Int? =
+        if (p.playMethod == PlayMethod.Transcode) p.audioStreamIndex else audioMenu(p.streams, state.audioTracks).firstOrNull { it.selected }?.streamIndex
+
+    /** The subtitle stream in use (null index: off), or null when the player's tracks aren't known yet and nothing can be said. */
+    private fun subtitleInUse(p: ResolvedPlayback, state: PlayerState): Chosen? {
+        if (state.audioTracks.isEmpty() && state.subtitleTracks.isEmpty()) return null
+        return Chosen(subtitleMenu(p.streams, state.subtitleTracks).firstOrNull { it.selected }?.streamIndex)
+    }
+
     private var carryingSubtitle = false
     private var carriedSubtitle: Int? = null
 
     /** Asks the resolver again with [choice] and opens the answer at [atMs], ending the report of what played and starting one of what plays now. */
-    private fun reopen(choice: PlaybackChoice, atMs: Long) {
+    private fun reopen(base: PlaybackChoice, atMs: Long) {
         val player = created.value ?: return
         if (switchJob?.isActive == true) return
         val keepNeighbours = current.value
-        carriedSubtitle = keepNeighbours.player.subtitleTracks.firstOrNull { it.selected }?.streamIndex
-        carryingSubtitle = true
+        // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
+        val resolvedNow = playing
+        val subtitle = if (resolvedNow != null) subtitleInUse(resolvedNow, keepNeighbours.player) else null
+        val choice = base.copy(
+            audioStreamIndex = base.audioStreamIndex ?: resolvedNow?.let { audioInUse(it, keepNeighbours.player) },
+            keepSubtitle = base.keepSubtitle || subtitle != null,
+            subtitleStreamIndex = if (base.keepSubtitle) base.subtitleStreamIndex else subtitle?.index,
+        )
+        carryingSubtitle = choice.keepSubtitle
+        carriedSubtitle = choice.subtitleStreamIndex
         endReport(latestPlayerState(), ended = false)
         defaults?.giveUp?.cancel()
         defaults = null
@@ -553,6 +576,12 @@ class PlayerModel(
     }
 
     fun selectSubtitle(id: Int?) {
+        if (id != null && id < 0) {
+            // A transcode's embedded subtitle that isn't loaded: the stream restarts with it.
+            val at = lastLoadedPositionMs ?: latestPlayerState().positionMs
+            reopen(PlaybackChoice(subtitleStreamIndex = -id - 1, keepSubtitle = true, startPositionMs = at), at)
+            return
+        }
         defaults?.subtitleDone = true
         created.value?.selectSubtitle(id)
     }

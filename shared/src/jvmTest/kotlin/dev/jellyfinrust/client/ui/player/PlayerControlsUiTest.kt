@@ -275,6 +275,18 @@ class PlayerControlsUiTest {
     }
 
     @Test
+    fun aTranscodesUnloadedSubtitlesAreListedAfterTheLoadedOnesAndPickedByTheirOwnId() = runComposeUiTest {
+        val transcode = multiUi.copy(
+            unloadedSubtitles = listOf(dev.jellyfinrust.client.playback.MenuTrack(-4, "Hungarian - SUBRIP", selected = false, streamIndex = 3)),
+        )
+        show(transcode)
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.-4").assertTrackItem("Hungarian - SUBRIP", selected = false)
+        onNodeWithTag("player.subtitle.-4").performClick()
+        assertEquals(listOf<Int?>(-4), subtitles)
+    }
+
+    @Test
     fun offIsNotCheckedWhileATrackIs() = runComposeUiTest {
         show(multiUi.copy(player = multiUi.player.copy(subtitleTracks = multiUi.player.subtitleTracks.map { it.copy(selected = it.id == 3) })))
         onNodeWithTag("player.subtitleMenu").performClick()
