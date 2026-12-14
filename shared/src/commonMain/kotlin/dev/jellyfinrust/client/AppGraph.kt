@@ -22,6 +22,7 @@ import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.ReportQueue
+import dev.jellyfinrust.client.playback.SubtitlePrefsStore
 import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.storage.freeBytes
 import dev.jellyfinrust.client.ui.images.imageHttpClient
@@ -67,6 +68,9 @@ class AppGraph private constructor(
     val sidebarLibraries: SidebarLibraries
     val downloadManager: DownloadManager
 
+    /** The web's subtitle preferences, stored for playback to read without the network. */
+    val subtitlePrefs: SubtitlePrefsStore
+
     /** For images: adds the auth header to requests for the session's server, and only those. */
     val imageHttp: HttpClient = imageHttpClient(http) { url ->
         sessionRepository.session.value
@@ -98,6 +102,7 @@ class AppGraph private constructor(
             token = sessions.session.map { it?.token },
             connection = connectivity.state,
         )
+        subtitlePrefs = SubtitlePrefsStore(database.keyValueDao()) { api.subtitlePrefs() }
         downloadManager = DownloadManager(
             scope = scope,
             dao = database.downloadDao(),
@@ -178,6 +183,11 @@ class AppGraph private constructor(
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
         sidebarLibraries.start(scope)
+        subtitlePrefs.start(
+            scope,
+            owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null),
+            connection = connectivity.state,
+        )
         // The whole library, saved in the background while the server is reachable, for offline browsing.
         LibrarySync({ libraryRepository.libraries() }, libraryRepository, libraryRepository).start(
             scope,

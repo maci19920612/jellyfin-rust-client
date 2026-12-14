@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.playback
 
 import dev.jellyfinrust.client.api.MediaStream
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
  * The web client's subtitle preferences: a language (empty for none) and a mode ("Default",
  * "Always", "OnlyForced" or "None"). Without any, subtitles start off.
  */
+@Serializable
 data class SubtitlePrefs(val language: String = "", val mode: String = "Default")
 
 /** The web starts on the audio stream the file flags as default, else the first. */

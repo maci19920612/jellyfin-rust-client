@@ -43,7 +43,7 @@ class PlaybackSourceResolver(
     private val local: suspend (itemId: String) -> LocalMedia? = { null },
     /** Where the item was left on this device, kept while offline. */
     private val localPosition: suspend (itemId: String) -> PlaybackPositionEntity? = { null },
-    /** The user's subtitle preferences from the server; they are optional, so a failure means the defaults. */
+    /** The user's stored subtitle preferences (see [SubtitlePrefsStore]): a read on this device, never the network. A failure means the defaults. */
     private val subtitlePrefs: suspend () -> SubtitlePrefs = { SubtitlePrefs() },
 ) : PlaybackResolver {
     override suspend fun resolve(itemId: String): ResolvedPlayback {
@@ -97,12 +97,12 @@ class PlaybackSourceResolver(
             mediaSourceId = item.mediaSources?.firstOrNull()?.id,
             // The ones saved with the download; an older download has none, so the server's will do.
             streams = media.streams.ifEmpty { fresh?.mediaSources?.firstOrNull()?.mediaStreams.orEmpty() },
-            subtitlePrefs = if (fresh != null) prefs() else SubtitlePrefs(), // the server is out of reach when the item didn't come
+            subtitlePrefs = prefs(),
         )
     }
 
     private suspend fun prefs(): SubtitlePrefs = try {
-        withTimeoutOrNull(ONLINE_WAIT_MS) { subtitlePrefs() } ?: SubtitlePrefs()
+        subtitlePrefs()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

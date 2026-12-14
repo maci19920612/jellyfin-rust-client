@@ -137,13 +137,32 @@ class PlaybackSourceResolverTest {
     }
 
     @Test
-    fun withoutPreferencesTheDefaultsApplyAndAFailureDoesNotStopPlayback() = runTest {
+    fun withoutPreferencesTheDefaultsApplyAndAFailureToReadThemDoesNotStopPlayback() = runTest {
         assertEquals(SubtitlePrefs(), resolver.resolve("m1").subtitlePrefs)
-        val failing = PlaybackSourceResolver(ItemSource { item }, { testSession }, subtitlePrefs = { throw ApiException.Network(java.io.IOException("offline")) })
+        val failing = PlaybackSourceResolver(ItemSource { item }, { testSession }, subtitlePrefs = { throw java.io.IOException("unreadable") })
         assertEquals(SubtitlePrefs(), failing.resolve("m1").subtitlePrefs)
+    }
+
+    @Test
+    fun aDownloadPlaysOfflineWithTheStoredPreferencesAndTheirSubtitleIsTheDefault() = runTest {
         val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
-        val local = PlaybackSourceResolver(offline, { testSession }, local = { downloaded }, subtitlePrefs = { error("not asked while offline") })
-        assertEquals(SubtitlePrefs(), local.resolve("m1").subtitlePrefs)
+        val saved = downloaded.copy(streams = listOf(MediaStream(1, "Audio", "aac", "eng"), MediaStream(2, "Subtitle", "subrip", "eng"), MediaStream(3, "Subtitle", "subrip", "hun")))
+        val resolved = PlaybackSourceResolver(offline, { testSession }, local = { saved }, subtitlePrefs = { SubtitlePrefs("hun", "Default") }).resolve("m1")
+        assertEquals(SubtitlePrefs("hun", "Default"), resolved.subtitlePrefs)
+        assertEquals(3, defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
+    }
+
+    @Test
+    fun resolvingNeverWaitsForTheServersPreferences() = runTest {
+        // The store is filled in the background; a fetch that never finishes only leaves the copy it had.
+        val dao = dev.jellyfinrust.client.testing.FakeKeyValueDao()
+        val store = SubtitlePrefsStore(dao) { kotlinx.coroutines.awaitCancellation() }
+        val online = kotlinx.coroutines.flow.MutableStateFlow(dev.jellyfinrust.client.data.ConnectionState.Online)
+        store.start(backgroundScope, kotlinx.coroutines.flow.MutableStateFlow("srv" to "u1"), online)
+        testScheduler.runCurrent()
+        val resolver = PlaybackSourceResolver(ItemSource { item }, { testSession }, subtitlePrefs = { store.stored("srv" to "u1") })
+        assertEquals(SubtitlePrefs(), resolver.resolve("m1").subtitlePrefs)
+        assertEquals(0L, testScheduler.currentTime)
     }
 
     @Test
