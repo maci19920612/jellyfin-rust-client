@@ -491,4 +491,26 @@ class PlayerModelPlayMethodTest {
         assertEquals(0L, fake.opened?.third)
         m.dispose()
     }
+
+    @Test
+    fun aSeekWithASubtitleOnRestartsTheStreamBecauseThePlayerLosesTheCueAfterASeek() = runTest {
+        // Media3 drops a side-loaded subtitle's cue after a seek inside the stream (seen on the tablet): a fresh stream shows it.
+        val withSub = resumedTranscode.copy(
+            streams = streams + MediaStream(3, "Subtitle", "subrip", "eng", isExternal = true),
+            subtitles = listOf(dev.jellyfinrust.client.playback.ExternalSubtitle("http://h/s3.vtt", null, "eng", 3)),
+        )
+        val resolver = Recorder().also { it.first = withSub; it.onChoice = { withSub } }
+        val m = model(resolver)
+        runCurrent()
+        fake.state.value = PlayerState(
+            status = PlayerStatus.Playing, positionMs = 5_000, durationMs = 90_000,
+            subtitleTracks = listOf(dev.jellyfinrust.client.playback.Track(1, null, "eng", "subrip", selected = true, external = true, streamIndex = 3)),
+        )
+        runCurrent()
+        m.seekTo(130_000) // well inside the 90 s sent
+        runCurrent()
+        assertEquals(listOf(PlaybackChoice(startPositionMs = 130_000, audioStreamIndex = 2, keepSubtitle = true, subtitleStreamIndex = 3)), resolver.choices)
+        assertTrue(fake.calls.none { it.startsWith("seekTo") })
+        m.dispose()
+    }
 }

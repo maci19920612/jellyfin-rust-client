@@ -306,7 +306,9 @@ class PlayerModel(
         if (p == null || p.playMethod != PlayMethod.Transcode) return player.seekTo(ms)
         val rel = ms - p.streamOffsetMs
         val sent = player.state.value.durationMs
-        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS) player.seekTo(rel) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0))
+        // Media3 drops a side-loaded subtitle's cue once it has seeked inside the stream: with one on, the stream is started afresh.
+        val subtitleOn = subtitleInUse(p, current.value.player)?.index != null
+        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS && !subtitleOn) player.seekTo(rel) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0))
     }
 
     private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
