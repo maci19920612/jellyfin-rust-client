@@ -49,7 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.playback.PlayerStatus
-import dev.jellyfinrust.client.playback.Track
+import dev.jellyfinrust.client.playback.MenuTrack
+import dev.jellyfinrust.client.playback.audioMenu
+import dev.jellyfinrust.client.playback.subtitleMenu
 import dev.jellyfinrust.client.ui.details.formatPosition
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import kotlin.math.roundToInt
@@ -152,24 +154,26 @@ fun PlayerControls(
                 }
             }
             val secondary: @Composable () -> Unit = {
-                if (player.subtitleTracks.isNotEmpty()) {
+                val subtitles = remember(ui.streams, player.subtitleTracks) { subtitleMenu(ui.streams, player.subtitleTracks) }
+                val audioTracks = remember(ui.streams, player.audioTracks) { audioMenu(ui.streams, player.audioTracks) }
+                if (subtitles.isNotEmpty()) {
                     TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
-                        TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
+                        TrackItem("Off", subtitles.none(MenuTrack::selected), "player.subtitle.off") {
                             dismiss()
                             onSelectSubtitle(null)
                         }
-                        for (track in player.subtitleTracks) {
-                            TrackItem(track.label(), track.selected, "player.subtitle.${track.id}") {
+                        for (track in subtitles) {
+                            TrackItem(track.label, track.selected, "player.subtitle.${track.id}") {
                                 dismiss()
                                 onSelectSubtitle(track.id)
                             }
                         }
                     }
                 }
-                if (player.audioTracks.isNotEmpty()) {
+                if (audioTracks.isNotEmpty()) {
                     TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
-                        for (track in player.audioTracks) {
-                            TrackItem(track.label(), track.selected, "player.audio.${track.id}") {
+                        for (track in audioTracks) {
+                            TrackItem(track.label, track.selected, "player.audio.${track.id}") {
                                 dismiss()
                                 onSelectAudio(track.id)
                             }

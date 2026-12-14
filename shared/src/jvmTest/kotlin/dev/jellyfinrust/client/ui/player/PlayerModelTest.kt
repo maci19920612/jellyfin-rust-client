@@ -531,6 +531,19 @@ class PlayerModelTest {
     }
 
     @Test
+    fun theResolvedStreamsShowInTheUiAndAreDroppedWhileSwitching() = runTest {
+        fun streams(id: String) = listOf(dev.jellyfinrust.client.api.MediaStream(1, "Audio", "aac", "eng", title = id))
+        val m = model(resolver = { id -> episodeResolver.resolve(id).copy(streams = streams(id)) }, startId = "e1", episodes = { _, _ -> series })
+        runCurrent()
+        assertEquals(streams("e1"), m.ui.value.streams)
+        m.onAction(PlayerAction.NextEpisode)
+        assertEquals(emptyList(), m.ui.value.streams)
+        runCurrent()
+        assertEquals(streams("e2"), m.ui.value.streams)
+        m.dispose()
+    }
+
+    @Test
     fun nextStopsTheEpisodeAndPlaysTheNextFromTheStartEvenWithASavedPosition() = runTest {
         val m = episodeModel("e1")
         runCurrent()

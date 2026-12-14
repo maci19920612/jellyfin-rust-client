@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.playback
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
@@ -17,6 +18,8 @@ data class ResolvedPlayback(
     val subtitles: List<ExternalSubtitle>,
     val startPositionMs: Long,
     val mediaSourceId: String?,
+    /** The server's streams of the file, which name the player's audio and subtitle tracks. */
+    val streams: List<MediaStream> = emptyList(),
     /** The seek bar's preview sheets; none for a download (they are not saved with it) or an item without any. */
     val trickplay: Trickplay? = null,
 )
@@ -62,6 +65,7 @@ class PlaybackSourceResolver(
             subtitles = subtitles,
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
+            streams = mediaSource?.mediaStreams.orEmpty(),
             trickplay = trickplayOf(item, s.serverUrl, mediaSource?.id),
         )
     }
@@ -85,6 +89,8 @@ class PlaybackSourceResolver(
             subtitles = media.subtitles.map { ExternalSubtitle(it.path, it.title, it.language) },
             startPositionMs = chooseStartPositionMs(local = localPosition(itemId), server = item.userData),
             mediaSourceId = item.mediaSources?.firstOrNull()?.id,
+            // The ones saved with the download; an older download has none, so the server's will do.
+            streams = media.streams.ifEmpty { fresh?.mediaSources?.firstOrNull()?.mediaStreams.orEmpty() },
         )
     }
 

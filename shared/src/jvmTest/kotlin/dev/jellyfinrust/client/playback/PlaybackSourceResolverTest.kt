@@ -109,6 +109,26 @@ class PlaybackSourceResolverTest {
     }
 
     @Test
+    fun aStreamedItemCarriesItsStreamsForTheMenus() = runTest {
+        assertEquals(item.mediaSources!!.single().mediaStreams, resolver.resolve("m1").streams)
+    }
+
+    @Test
+    fun aDownloadedItemUsesTheStreamsSavedWithIt() = runTest {
+        val saved = listOf(MediaStream(1, "Audio", "ac3", "eng", channels = 6), MediaStream(2, "Subtitle", "subrip", "hun"))
+        val resolved = PlaybackSourceResolver(ItemSource { item }, { testSession }, local = { downloaded.copy(streams = saved) }).resolve("m1")
+        assertEquals(saved, resolved.streams)
+    }
+
+    @Test
+    fun anOldDownloadWithoutSavedStreamsTakesTheServersWhenItAnswers() = runTest {
+        val resolved = PlaybackSourceResolver(ItemSource { item }, { testSession }, local = { downloaded }).resolve("m1")
+        assertEquals(item.mediaSources!!.single().mediaStreams, resolved.streams)
+        val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
+        assertEquals(emptyList(), PlaybackSourceResolver(offline, { testSession }, local = { downloaded }).resolve("m1").streams)
+    }
+
+    @Test
     fun aDownloadedItemPlaysWithoutTheServer() = runTest {
         val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
         val local = PlaybackPositionEntity("s1", "u1", "m1", positionTicks = 1_000_000_000, played = false, updatedAt = 5, synced = false)

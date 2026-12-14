@@ -280,6 +280,29 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun storedMetadataKeepsTheAudioAndSubtitleStreamsForTheMenus() = runTest {
+        val h = Harness(this)
+        val video = MediaStream(index = 0, type = "Video", codec = "h264")
+        val audio = MediaStream(index = 1, type = "Audio", codec = "ac3", language = "eng", title = "Surround", channels = 6, isDefault = true)
+        h.server.on("/Videos/m1/m1/Subtitles/2/Stream.srt") {
+            respond("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/vtt; charset=utf-8"))
+        }
+        h.serve(movie("m1", "Test Movie"), movieBytes, listOf(video, audio, embeddedSub, externalSub))
+        h.manager.requestItem("m1")
+        val row = h.await("m1", DownloadState.Done)
+
+        val streams = listOf(audio, embeddedSub, externalSub)
+        assertEquals(streams, ApiJson.decodeFromString(StoredItem.serializer(), row.metadataJson).streams)
+        assertEquals(streams, assertNotNull(h.manager.localMedia("m1")).streams)
+    }
+
+    @Test
+    fun aDownloadSavedBeforeStreamsWereKeptStillLoads() {
+        val old = ApiJson.decodeFromString(StoredItem.serializer(), """{"item":{"Id":"m1","Name":"Old"},"mediaSourceId":"m1","subtitles":[]}""")
+        assertEquals(emptyList(), old.streams)
+    }
+
+    @Test
     fun seriesQueuesAllEpisodesOnceInOrder() = runTest {
         val h = Harness(this)
         h.serveSeries()

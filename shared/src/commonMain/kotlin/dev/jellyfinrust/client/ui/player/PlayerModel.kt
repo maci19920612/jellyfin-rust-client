@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.platform.NoWindowController
 import dev.jellyfinrust.client.platform.WindowController
 import dev.jellyfinrust.client.playback.PlaybackReporting
@@ -45,6 +46,8 @@ data class PlayerUi(
     val next: EpisodeLink? = null,
     /** The sheets of frames the seek bar previews a position with; null when there are none (also for a download). */
     val trickplay: Trickplay? = null,
+    /** The server's audio and subtitle streams of the file, which name the menu's tracks as the web does. */
+    val streams: List<MediaStream> = emptyList(),
     /** When the sleep timer ends playback, in epoch ms; null when none is set. */
     val sleepDeadlineMs: Long? = null,
     /** The duration chosen in the sleep menu, in minutes, while a timer runs. */
@@ -169,7 +172,7 @@ class PlayerModel(
 
     /** Opens what was resolved, reports its start and looks up the episodes around it. */
     private fun present(player: VideoPlayer, resolved: ResolvedPlayback) {
-        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay) }
+        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
         playing = resolved
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
@@ -210,7 +213,7 @@ class PlayerModel(
         lastLoadedPositionMs = null
         currentId = link.id
         player.stop()
-        current.update { it.copy(previous = null, next = null, trickplay = null, error = null, controlsVisible = true) }
+        current.update { it.copy(previous = null, next = null, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
                 resolver.resolve(link.id)

@@ -50,15 +50,28 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * What a download row stores as metadata: the item without its media sources (they are large and
- * go stale), the source that was downloaded, and its external subtitles.
+ * go stale), the source that was downloaded, its external subtitles (to fetch), and all its audio
+ * and subtitle streams (to name the player's tracks as the server does, offline too; rows saved
+ * before this have none).
  */
 @Serializable
-data class StoredItem(val item: BaseItemDto, val mediaSourceId: String?, val subtitles: List<MediaStream>)
+data class StoredItem(
+    val item: BaseItemDto,
+    val mediaSourceId: String?,
+    val subtitles: List<MediaStream>,
+    val streams: List<MediaStream> = emptyList(),
+)
 
 data class ExternalSubtitle(val index: Int, val path: String, val language: String?, val title: String?)
 
 /** A finished download on disk, ready to play without the server. */
-data class LocalMedia(val path: String, val item: BaseItemDto, val subtitles: List<ExternalSubtitle>)
+data class LocalMedia(
+    val path: String,
+    val item: BaseItemDto,
+    val subtitles: List<ExternalSubtitle>,
+    /** The audio and subtitle streams saved with the download; empty for one saved before they were. */
+    val streams: List<MediaStream> = emptyList(),
+)
 
 /** The current user's downloads, for the Downloads screen. */
 interface DownloadsSource {
@@ -361,7 +374,11 @@ class DownloadManager(
     }
 
     private fun stored(item: BaseItemDto, mediaSourceId: String?, streams: List<MediaStream>) =
-        StoredItem(item.copy(mediaSources = null), mediaSourceId, streams.filter { it.isExternal && it.type == "Subtitle" })
+        StoredItem(
+            item.copy(mediaSources = null), mediaSourceId,
+            subtitles = streams.filter { it.isExternal && it.type == "Subtitle" },
+            streams = streams.filter { it.type == "Audio" || it.type == "Subtitle" },
+        )
 
     private fun storedJson(stored: StoredItem): String = ApiJson.encodeToString(StoredItem.serializer(), stored)
 
@@ -559,7 +576,7 @@ class DownloadManager(
             candidates.map { dirs.subtitleFile(o, itemId, sub.index, it) }.firstOrNull(::onDisk)
                 ?.let { ExternalSubtitle(sub.index, it.toString(), sub.language, sub.title) }
         }
-        LocalMedia(media.toString(), stored.item, subtitles)
+        LocalMedia(media.toString(), stored.item, subtitles, stored.streams)
     }
 
     // --- Worker ---------------------------------------------------------------------------------

@@ -209,6 +209,54 @@ class PlayerControlsUiTest {
         onNodeWithTag("player.audio.2").assertTrackItem("Commentary", selected = false)
     }
 
+    /** The server's streams of a multi-track file, with the player's tracks as mpv or Media3 number them. */
+    private val multiTrack = listOf(
+        dev.jellyfinrust.client.api.MediaStream(1, "Audio", "ac3", "eng", "Surround", channels = 6),
+        dev.jellyfinrust.client.api.MediaStream(2, "Audio", "aac", "hun", channels = 2, isDefault = true),
+        dev.jellyfinrust.client.api.MediaStream(3, "Subtitle", "subrip", "eng", "English"),
+        dev.jellyfinrust.client.api.MediaStream(4, "Subtitle", "subrip", "hun", "Forced", isForced = true),
+        dev.jellyfinrust.client.api.MediaStream(5, "Subtitle", "srt", "hun", "HUN (srt)", isExternal = true),
+    )
+    private val multiUi = ui.copy(
+        streams = multiTrack,
+        player = ui.player.copy(
+            audioTracks = listOf(
+                Track(1, null, null, null, selected = false, external = false),
+                Track(2, null, null, null, selected = true, external = false),
+            ),
+            subtitleTracks = listOf(
+                Track(1, null, null, null, selected = false, external = false),
+                Track(2, null, null, null, selected = false, external = false),
+                Track(3, "HUN (srt)", "hun", null, selected = false, external = true),
+            ),
+        ),
+    )
+
+    @Test
+    fun theMenusShowTheServersLabelsInItsOrder() = runComposeUiTest {
+        show(multiUi)
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.off").assertTrackItem("Off", selected = true)
+        onNodeWithTag("player.subtitle.1").assertTrackItem("English - SUBRIP", selected = false)
+        onNodeWithTag("player.subtitle.2").assertTrackItem("Forced - Hungarian - SUBRIP", selected = false)
+        onNodeWithTag("player.subtitle.3").assertTrackItem("Hungarian - HUN (srt) - SUBRIP", selected = false)
+        onNodeWithTag("player.subtitle.1").performClick()
+        onNodeWithTag("player.audioMenu").performClick()
+        onNodeWithTag("player.audio.1").assertTrackItem("English - Surround - Dolby Digital - 5.1", selected = false)
+        onNodeWithTag("player.audio.2").assertTrackItem("Hungarian - AAC - Stereo - Default", selected = true)
+        onNodeWithTag("player.audio.1").performClick()
+        assertEquals(listOf<Int?>(1), subtitles)
+        assertEquals(listOf(1), audio)
+    }
+
+    @Test
+    fun offIsNotCheckedWhileATrackIs() = runComposeUiTest {
+        show(multiUi.copy(player = multiUi.player.copy(subtitleTracks = multiUi.player.subtitleTracks.map { it.copy(selected = it.id == 3) })))
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.off").assertTrackItem("Off", selected = false)
+        onNodeWithTag("player.subtitle.3").assertTrackItem("Hungarian - HUN (srt) - SUBRIP", selected = true)
+    }
+
     private fun SemanticsNodeInteraction.assertTrackItem(label: String, selected: Boolean) {
         assert(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(label))))
         assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
