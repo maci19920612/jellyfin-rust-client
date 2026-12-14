@@ -226,6 +226,28 @@ class PlayerScreenUiTest {
     }
 
     @Test
+    fun aFocusedControlKeepsItsFocusWhenTheNeighboursLoad() = runComposeUiTest {
+        var ui by mutableStateOf(playing.copy(isEpisode = true))
+        setContent { JellyfinTheme { PlayerContent(ui, surface = {}, onAction = {}, onSeek = {}) } }
+        waitForIdle()
+        onNodeWithTag("player.playPause").requestFocus()
+        ui = ui.copy(previous = EpisodeLink("e1", "S1:E1"), next = EpisodeLink("e3", "S2:E1"))
+        waitForIdle()
+        onNodeWithTag("player.playPause").assertIsFocused()
+    }
+
+    @Test
+    fun aFocusedControlKeepsItsFocusWhenNextGoesAway() = runComposeUiTest {
+        var ui by mutableStateOf(playing.copy(isEpisode = true, previous = EpisodeLink("e1", "S1:E1"), next = EpisodeLink("e3", "S2:E1")))
+        setContent { JellyfinTheme { PlayerContent(ui, surface = {}, onAction = {}, onSeek = {}) } }
+        waitForIdle()
+        onNodeWithTag("player.fullscreen").requestFocus()
+        ui = ui.copy(next = null) // for example the connection dropped and the next episode isn't downloaded
+        waitForIdle()
+        onNodeWithTag("player.fullscreen").assertIsFocused()
+    }
+
+    @Test
     fun shiftNAndShiftPGoToTheNextAndPreviousEpisode() = runComposeUiTest {
         val actions = mutableListOf<PlayerAction>()
         setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { actions += it }, onSeek = {}) } }

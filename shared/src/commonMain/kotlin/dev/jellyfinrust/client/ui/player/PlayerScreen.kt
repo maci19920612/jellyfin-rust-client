@@ -24,12 +24,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -100,11 +103,15 @@ fun PlayerContent(
     // with it, taking the keys along: give it back to the player. The controls are the only other
     // focusable things here, so nothing else loses focus.
     LaunchedEffect(ui.controlsVisible) { if (!ui.controlsVisible) focus.requestFocus() }
-    // Likewise a previous or next button that was focused and is disabled by a switch.
-    LaunchedEffect(ui.previous == null, ui.next == null) { focus.requestFocus() }
+    // Likewise a previous or next button that was focused and is disabled by a switch. A control
+    // the user focused stays focused, and an open audio or subtitle menu holds the focus itself.
+    var focusInside by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.previous == null, ui.next == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
     Box(
         Modifier.fillMaxSize().background(Color.Black).testTag("screen.player")
             .pointerHoverIcon(playerPointerIcon(ui))
+            .onFocusChanged { focusInside = it.hasFocus }
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -167,7 +174,10 @@ fun PlayerContent(
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
                 Modifier.align(Alignment.BottomStart).background(BOTTOM_SCRIM),
-                onMenuOpenChanged,
+                { open ->
+                    menuOpen = open
+                    onMenuOpenChanged(open)
+                },
             )
         }
     }

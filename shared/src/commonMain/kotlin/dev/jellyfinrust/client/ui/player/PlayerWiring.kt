@@ -1,7 +1,6 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.AppGraph
-import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
 import kotlinx.coroutines.withTimeoutOrNull

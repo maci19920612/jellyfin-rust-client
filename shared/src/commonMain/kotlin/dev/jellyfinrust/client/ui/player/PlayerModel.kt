@@ -22,7 +22,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
@@ -152,12 +151,12 @@ class PlayerModel(
         loadNeighbours(resolved.item)
     }
 
-    /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped); when the series can't be listed, both buttons stay disabled. */
+    /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped; [offline] already reports changes only); when the series can't be listed, both buttons stay disabled. */
     private fun loadNeighbours(item: BaseItemDto) {
         neighboursJob?.cancel()
         if (item.type != "Episode") return
         neighboursJob = scope.launch {
-            offline.distinctUntilChanged().collectLatest { off ->
+            offline.collectLatest { off ->
                 val found = try {
                     episodeNeighbours(episodes(item, off), item)
                 } catch (e: CancellationException) {

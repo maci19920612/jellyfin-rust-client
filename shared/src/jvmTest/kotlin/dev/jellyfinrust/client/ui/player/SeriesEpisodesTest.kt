@@ -15,34 +15,34 @@ class SeriesEpisodesTest {
     private val downloaded = listOf(all[0], all[2])
     private val asked = mutableListOf<String>()
 
-    private fun source(offline: Boolean, serverDown: Boolean = false) = SeriesEpisodes(
+    private fun source(serverDown: Boolean = false) = SeriesEpisodes(
         fromServer = { id -> asked += "server $id"; if (serverDown) throw ApiException.Network(RuntimeException("down")) else all },
         downloaded = { id -> asked += "device $id"; downloaded },
     )
 
     @Test
     fun onlineTheServersListIsUsed() = runTest {
-        assertEquals(all, source(offline = false)(all[0], false))
+        assertEquals(all, source()(all[0], false))
         assertEquals(listOf("server s1"), asked)
     }
 
     @Test
     fun offlineOnlyWhatIsDownloadedIsOfferedWithoutAskingTheServer() = runTest {
-        assertEquals(downloaded, source(offline = true)(all[0], true))
+        assertEquals(downloaded, source()(all[0], true))
         assertEquals(listOf("device s1"), asked)
         // so next from e1 skips e2, which can't be played
-        assertEquals("e3", episodeNeighbours(source(offline = true)(all[0], true), all[0]).next?.id)
+        assertEquals("e3", episodeNeighbours(source()(all[0], true), all[0]).next?.id)
     }
 
     @Test
     fun aServerThatFailsFallsBackToTheDownloads() = runTest {
-        assertEquals(downloaded, source(offline = false, serverDown = true)(all[0], false))
+        assertEquals(downloaded, source(serverDown = true)(all[0], false))
         assertEquals(listOf("server s1", "device s1"), asked)
     }
 
     @Test
     fun aMovieHasNoSeries() = runTest {
-        assertEquals(emptyList(), source(offline = false)(dev.jellyfinrust.client.testing.movie("m", "M"), false))
+        assertEquals(emptyList(), source()(dev.jellyfinrust.client.testing.movie("m", "M"), false))
     }
 
     @Test
