@@ -104,7 +104,7 @@ class PlayerWiringTest {
         withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing" }) delay(10) }
         val start = ApiJson.decodeFromString(PlaybackReport.serializer(), (server.requests.first { it.url.encodedPath == "/Sessions/Playing" }.body as TextContent).text)
         assertEquals("Transcode", start.playMethod)
-        assertEquals("ps9", start.playSessionId)
+        assertEquals(null, start.playSessionId) // naming it would stop the transcode: only the stop report does
         withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
         scope.cancel()
     }

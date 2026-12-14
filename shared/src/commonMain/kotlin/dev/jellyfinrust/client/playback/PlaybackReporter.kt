@@ -72,14 +72,14 @@ class PlaybackReporter(
         changes.record(listOfNotNull(item.id, item.seriesId)) // a series poster shows its unplayed count
         // The resume point, not where playback opens (a restart opens at 0): if nothing follows (the app
         // dies), a server's idle-session cleanup may store this position.
-        queue.enqueue(playback) { send { api.reportStart(playback.report(startPositionMs, paused = false), playback.credentials) } }
+        queue.enqueue(playback) { send { api.reportStart(playback.report(startPositionMs, paused = false, stopping = false), playback.credentials) } }
     }
 
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
         val playback = current ?: return
         // A newer progress report replaces one still waiting for a stalled server.
         queue.enqueue(playback, replaceable = true) {
-            val synced = send { api.reportProgress(playback.report(positionMs, paused), playback.credentials) }
+            val synced = send { api.reportProgress(playback.report(positionMs, paused, stopping = false), playback.credentials) }
             store(playback, positionMs, durationMs, ended = false, synced = synced)
         }
     }
@@ -89,7 +89,7 @@ class PlaybackReporter(
         current = null
         // Takes the place of a progress report still waiting; it carries the newer position.
         queue.enqueue(playback) {
-            val synced = send { api.reportStopped(playback.report(positionMs, paused = false), playback.credentials) }
+            val synced = send { api.reportStopped(playback.report(positionMs, paused = false, stopping = true), playback.credentials) }
             store(playback, positionMs, durationMs, ended = ended, synced = synced)
         }
     }
@@ -141,12 +141,16 @@ class PlaybackReporter(
         }
     }
 
-    private fun Playback.report(positionMs: Long, paused: Boolean) = PlaybackReport(
+    /**
+     * rust-impl ends the transcode of the play session a Start or Progress report names, so only the Stopped report
+     * carries it (as jf-web does): the transcode lives while playback does and ends with it.
+     */
+    private fun Playback.report(positionMs: Long, paused: Boolean, stopping: Boolean) = PlaybackReport(
         itemId = itemId,
         mediaSourceId = mediaSourceId,
         positionTicks = positionMs * TICKS_PER_MS,
         isPaused = paused,
-        playSessionId = playSessionId,
+        playSessionId = if (stopping) playSessionId else null,
         playMethod = playMethod.wire,
     )
 

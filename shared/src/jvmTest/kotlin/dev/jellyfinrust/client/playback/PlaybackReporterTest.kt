@@ -121,9 +121,9 @@ class PlaybackReporterTest {
         assertEquals(300_000_000, stop.positionTicks)
         assertEquals(listOf(100_000_000L, 200_000_000L), progress.map { it.positionTicks })
         assertEquals(listOf(false, true), progress.map { it.isPaused })
-        val sessionIds = (listOf(start, stop) + progress).map { it.playSessionId }.toSet()
-        assertEquals(1, sessionIds.size)
-        assertTrue(!sessionIds.single().isNullOrEmpty())
+        // rust-impl stops the HLS session named in a Start or Progress report (as jf-web only names it when it stops).
+        assertTrue((listOf(start) + progress).all { it.playSessionId == null })
+        assertTrue(!stop.playSessionId.isNullOrEmpty())
     }
 
     @Test
@@ -137,7 +137,8 @@ class PlaybackReporterTest {
         val all = reports("/Sessions/Playing") + reports("/Sessions/Playing/Progress") + reports("/Sessions/Playing/Stopped")
         assertEquals(3, all.size)
         assertEquals(setOf("Transcode"), all.map { it.playMethod }.toSet())
-        assertEquals(setOf("server-session"), all.map { it.playSessionId }.toSet())
+        // Only the stop names the play session: the server ends a transcode on it, and a progress report must not.
+        assertEquals(listOf(null, null, "server-session"), all.map { it.playSessionId })
     }
 
     @Test
@@ -147,7 +148,7 @@ class PlaybackReporterTest {
         r.flush()
         val start = reports("/Sessions/Playing").single()
         assertEquals("DirectPlay", start.playMethod)
-        assertTrue(!start.playSessionId.isNullOrEmpty())
+        assertNull(start.playSessionId)
     }
 
     @Test
@@ -220,7 +221,9 @@ class PlaybackReporterTest {
         r.end(1_000, 600_000, ended = false)
         r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.flush()
-        val (first, second) = reports("/Sessions/Playing")
+        r.end(1_000, 600_000, ended = false)
+        r.flush()
+        val (first, second) = reports("/Sessions/Playing/Stopped")
         assertNotEquals(first.playSessionId, second.playSessionId)
     }
 
