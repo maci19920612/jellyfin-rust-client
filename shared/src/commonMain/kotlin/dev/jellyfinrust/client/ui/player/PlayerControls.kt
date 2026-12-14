@@ -35,6 +35,7 @@ import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,9 +111,11 @@ fun PlayerControls(
     onSeekBarActive: (Boolean) -> Unit = {},
     onSleepTimer: (Int?) -> Unit = {},
     now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** The playing position. Read lazily, deep in the bar and the time texts, so a tick redraws just those. */
+    positionMs: () -> Long = { ui.player.positionMs },
 ) {
+    SideEffect { composedProbe?.invoke() }
     val player = ui.player
-    val remainingMs = (player.durationMs - player.positionMs).coerceAtLeast(0)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The web's rules for narrow bars (styles.css): up to 820 px the end time goes and the volume
         // slider shrinks to 68, up to 720 the slider goes too. Without them the fullscreen button fits.
@@ -126,9 +129,9 @@ fun PlayerControls(
         }
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
             Row(Modifier.swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TimeText(formatPosition(player.positionMs), "player.time")
-                SeekBar(player.positionMs, player.durationMs, onSeekTo, ui.trickplay, onSeekBarActive, Modifier.weight(1f))
-                TimeText("-" + formatPosition(remainingMs), "player.remaining")
+                TimeText({ formatPosition(positionMs()) }, "player.time")
+                SeekBar(positionMs, player.durationMs, onSeekTo, ui.trickplay, onSeekBarActive, Modifier.weight(1f))
+                TimeText({ "-" + formatPosition((player.durationMs - positionMs()).coerceAtLeast(0)) }, "player.remaining")
             }
             val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
             val primary: @Composable () -> Unit = {
@@ -198,13 +201,7 @@ fun PlayerControls(
             } else {
                 Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
                     primary()
-                if (showEndsAt && player.durationMs > 0) {
-                    Text(
-                        endsAtLabel(now(), remainingMs),
-                        color = Color.White, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
-                    )
-                }
+                if (showEndsAt && player.durationMs > 0) EndsAt(positionMs, player.durationMs, now)
                     Spacer(Modifier.weight(1f))
                     secondary()
                 }
@@ -213,9 +210,22 @@ fun PlayerControls(
     }
 }
 
+/** Called after every composition of [PlayerControls] itself; tests count it to see that position ticks don't reach it. */
+internal var composedProbe: (() -> Unit)? = null
+
+/** The text is read here, so a tick redraws this text and not the bar around it. */
 @Composable
-private fun TimeText(text: String, tag: String) {
-    Text(text, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(tag))
+private fun TimeText(text: () -> String, tag: String) {
+    Text(text(), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(tag))
+}
+
+@Composable
+private fun EndsAt(positionMs: () -> Long, durationMs: Long, now: () -> Long) {
+    Text(
+        endsAtLabel(now(), (durationMs - positionMs()).coerceAtLeast(0)),
+        color = Color.White, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
+    )
 }
 
 /** "Ends at 11:22 PM": when playing on from now would reach the end, to the minute. */
@@ -245,7 +255,7 @@ private fun ControlButton(icon: ImageVector, description: String, tag: String, e
  * a mouse hovers over the bar, as the web player's does.
  */
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, trickplay: Trickplay?, onActive: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun SeekBar(positionMs: () -> Long, durationMs: Long, onSeek: (Long) -> Unit, trickplay: Trickplay?, onActive: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     var dragged by remember { mutableStateOf<Float?>(null) }
     // Per sheets: a hover seen before they went away (an episode switch) mustn't come back with the next ones.
     var hovered by remember(trickplay) { mutableStateOf<Float?>(null) }
@@ -253,7 +263,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
     var width by remember { mutableStateOf(0) }
     val duration = durationMs.coerceAtLeast(1).toFloat()
     val state = remember(duration) { SliderState(0f, 0, 0f..duration) }
-    state.value = dragged ?: positionMs.toFloat().coerceIn(0f, duration)
+    state.value = dragged ?: positionMs().toFloat().coerceIn(0f, duration)
     val thumbInset = with(LocalDensity.current) { THUMB_INSET.toPx() }
     // The position the preview shows: under the thumb while dragging, else under a mouse over the bar.
     val previewFraction = dragged?.let { it / duration } ?: hovered
@@ -350,14 +360,14 @@ internal fun previewLeft(fraction: Float, barLeft: Float, barWidth: Float, inset
  */
 @OptIn(ExperimentalCoilApi::class)
 @Composable
-internal fun PreloadSheets(trickplay: Trickplay, positionMs: Long) {
+internal fun PreloadSheets(trickplay: Trickplay, positionMs: () -> Long) {
     val windowWidth = LocalWindowInfo.current.containerSize.width
     val info = remember(trickplay, windowWidth) { pickTrickplayWidth(trickplay.sheets, windowWidth * 0.2) } ?: return
-    val playing = info.tileAt(positionMs).sheet
+    val playing = info.tileAt(positionMs()).sheet
     val context = LocalPlatformContext.current
     LaunchedEffect(trickplay, info, playing) {
         val loader = SingletonImageLoader.get(context)
-        for (sheet in info.sheetsToPreload(positionMs)) {
+        for (sheet in info.sheetsToPreload(positionMs())) {
             loader.enqueue(
                 ImageRequest.Builder(context)
                     .data(trickplay.sheetUrl(info, sheet))

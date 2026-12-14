@@ -46,6 +46,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
 
@@ -55,7 +57,10 @@ fun PlayerScreen(
     surface: @Composable (VideoPlayer, Modifier) -> Unit,
     onClose: () -> Unit,
 ) {
-    val ui by model.ui.collectAsState()
+    // The position ticks twice a second; everything else in the state changes rarely. Split, so a tick
+    // reaches only the seek bar and the time texts (which read it lazily), not the whole screen.
+    val ui by remember(model) { model.ui.map { it.withoutPosition() }.distinctUntilChanged() }.collectAsState(model.ui.value.withoutPosition())
+    val position by remember(model) { model.ui.map { it.player.positionMs }.distinctUntilChanged() }.collectAsState(model.ui.value.player.positionMs)
     val player by model.videoPlayer.collectAsState()
     val currentOnClose by rememberUpdatedState(onClose)
     // The sleep timer ended playback and the app didn't exit: leave the player.
@@ -79,8 +84,11 @@ fun PlayerScreen(
         onMenuOpenChanged = model::setMenuOpen,
         onSeekBarActive = model::setSeekBarActive,
         onSleepTimer = model::setSleepTimer,
+        positionMs = { position },
     )
 }
+
+private fun PlayerUi.withoutPosition() = if (player.positionMs == 0L) this else copy(player = player.copy(positionMs = 0))
 
 /**
  * The picture with an overlay: a title bar on top and [PlayerControls] at the bottom. Keys work
@@ -99,6 +107,8 @@ fun PlayerContent(
     onMenuOpenChanged: (Boolean) -> Unit = {},
     onSeekBarActive: (Boolean) -> Unit = {},
     onSleepTimer: (Int?) -> Unit = {},
+    /** The playing position, read lazily; [ui]'s own is used when none is given. */
+    positionMs: () -> Long = { ui.player.positionMs },
 ) {
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
@@ -177,7 +187,7 @@ fun PlayerContent(
             CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("player.loading"), color = Color.White)
         }
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.
-        ui.trickplay?.let { PreloadSheets(it, ui.player.positionMs) }
+        ui.trickplay?.let { PreloadSheets(it, positionMs) }
         if (ui.controlsVisible) {
             TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
             PlayerControls(
@@ -189,6 +199,7 @@ fun PlayerContent(
                 },
                 onSeekBarActive = onSeekBarActive,
                 onSleepTimer = onSleepTimer,
+                positionMs = positionMs,
             )
         }
     }
