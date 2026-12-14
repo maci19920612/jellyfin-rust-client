@@ -13,6 +13,7 @@ import dev.jellyfinrust.client.playback.subtitleMenu
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.Trickplay
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
@@ -182,7 +183,13 @@ class PlayerModel(
         current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
         playing = resolved
-        defaults = DefaultTracks(defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
+        val wanted = DefaultTracks(defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
+        defaults = wanted
+        // An external file that never loads must not keep the model looking for it for the whole film.
+        scope.launch {
+            delay(DEFAULTS_WAIT_MS)
+            wanted.subtitleDone = true
+        }
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         loadNeighbours(resolved.item)
@@ -266,6 +273,9 @@ class PlayerModel(
     private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
         var audioDone = audio == null
         var subtitleDone = subtitle == null
+
+        /** The subtitle tracks last looked through, so an unchanged list isn't looked through again. */
+        var lastSubtitles: List<Track>? = null
     }
 
     /**
@@ -276,7 +286,8 @@ class PlayerModel(
      */
     private fun applyDefaults(state: PlayerState) {
         val wanted = defaults ?: return
-        val streams = playing?.streams ?: return
+        val resolved = playing ?: return
+        val streams = resolved.streams
         val player = created.value ?: return
         if (!wanted.audioDone) {
             val menu = audioMenu(streams, state.audioTracks)
@@ -285,10 +296,17 @@ class PlayerModel(
                 menu.firstOrNull { it.streamIndex == wanted.audio }?.takeIf { !it.selected }?.let { player.selectAudio(it.id) }
             }
         }
-        if (!wanted.subtitleDone) {
-            subtitleMenu(streams, state.subtitleTracks).firstOrNull { it.streamIndex == wanted.subtitle }?.let {
-                wanted.subtitleDone = true
-                if (!it.selected) player.selectSubtitle(it.id)
+        if (!wanted.subtitleDone && state.subtitleTracks != wanted.lastSubtitles) {
+            wanted.lastSubtitles = state.subtitleTracks
+            val entry = subtitleMenu(streams, state.subtitleTracks).firstOrNull { it.streamIndex == wanted.subtitle }
+            when {
+                entry != null -> {
+                    wanted.subtitleDone = true
+                    if (!entry.selected) player.selectSubtitle(entry.id)
+                }
+                // Every external file has loaded (the tracks are known) and it is not among them: it isn't coming.
+                (state.audioTracks.isNotEmpty() || state.subtitleTracks.isNotEmpty()) &&
+                    state.subtitleTracks.count { it.external } >= resolved.subtitles.size -> wanted.subtitleDone = true
             }
         }
     }
@@ -479,5 +497,8 @@ class PlayerModel(
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
+
+        /** How long the model waits for the preferred subtitle's external file to load before it stops looking. */
+        private const val DEFAULTS_WAIT_MS = 10_000L
     }
 }

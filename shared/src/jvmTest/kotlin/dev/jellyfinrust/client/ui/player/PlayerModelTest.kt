@@ -596,7 +596,7 @@ class PlayerModelTest {
 
     @Test
     fun thePreferredSubtitleIsSelectedWhenItsTrackAppearsEvenLate() = runTest {
-        val m = model(resolver = { resolved.copy(streams = trackStreams, subtitlePrefs = SubtitlePrefs("hun", "Default")) })
+        val m = model(resolver = { resolved.copy(streams = trackStreams, subtitles = listOf(hungarianFile), subtitlePrefs = SubtitlePrefs("hun", "Default")) })
         runCurrent()
         // Only the embedded English one has loaded: the external Hungarian file is still downloading.
         fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false)))
@@ -608,6 +608,35 @@ class PlayerModelTest {
         fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian.copy(selected = true)))
         runCurrent()
         assertEquals(1, fake.calls.count { it.startsWith("subtitle=") })
+        m.dispose()
+    }
+
+    private val hungarianFile = dev.jellyfinrust.client.playback.ExternalSubtitle("http://h/s/4.srt", "HUN (srt)", "hun", index = 4)
+
+    @Test
+    fun theHuntForThePreferredSubtitleEndsOnceEveryExternalFileHasLoaded() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams, subtitles = listOf(hungarianFile), subtitlePrefs = SubtitlePrefs("hun", "Default")) })
+        runCurrent()
+        // The one external file has loaded, yet it is not the stream wanted (it says English): it isn't coming.
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian.copy(language = "eng")))
+        runCurrent()
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("subtitle=") })
+        m.dispose()
+    }
+
+    @Test
+    fun theHuntForThePreferredSubtitleEndsAfterABoundedTime() = runTest {
+        val m = model(resolver = { resolved.copy(streams = trackStreams, subtitles = listOf(hungarianFile), subtitlePrefs = SubtitlePrefs("hun", "Default")) })
+        runCurrent()
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false)))
+        runCurrent()
+        testScheduler.advanceTimeBy(60_000) // the file never loads
+        runCurrent()
+        fake.state.value = tracks(subtitles = listOf(Track(1, null, "eng", "subrip", false, external = false), externalHungarian))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("subtitle=") })
         m.dispose()
     }
 
