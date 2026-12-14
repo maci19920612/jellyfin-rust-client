@@ -14,6 +14,9 @@ import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -47,14 +50,14 @@ class PlayerModelTest {
         resolver: PlaybackResolver = PlaybackResolver { resolved },
         createPlayer: () -> VideoPlayer? = { fake },
         beforeResolve: suspend () -> Unit = {},
-        episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { emptyList() },
+        episodes: suspend (BaseItemDto, Boolean) -> List<BaseItemDto> = { _, _ -> emptyList() },
         startId: String = "m1",
-        neighbourRefresh: Flow<Unit> = emptyFlow(),
+        offline: Flow<Boolean> = flowOf(false),
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
-        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, neighbourRefresh = neighbourRefresh)
+        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, offline = offline)
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -434,7 +437,7 @@ class PlayerModelTest {
     private val byId = series.associateBy { it.id }
     private val episodeResolver = PlaybackResolver { id -> resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id", startPositionMs = if (id == "e1") 0 else 7_000) }
 
-    private fun TestScope.episodeModel(startId: String, episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { series }) =
+    private fun TestScope.episodeModel(startId: String, episodes: suspend (BaseItemDto, Boolean) -> List<BaseItemDto> = { _, _ -> series }) =
         model(resolver = episodeResolver, episodes = episodes, startId = startId)
 
     @Test
@@ -465,7 +468,7 @@ class PlayerModelTest {
     @Test
     fun aMovieHasNoEpisodeControlsAndAsksForNoEpisodes() = runTest {
         var asked = false
-        val m = model(episodes = { asked = true; series })
+        val m = model(episodes = { _, _ -> asked = true; series })
         runCurrent()
         assertFalse(m.ui.value.isEpisode)
         assertNull(m.ui.value.next)
@@ -475,7 +478,7 @@ class PlayerModelTest {
 
     @Test
     fun episodesThatCantBeListedLeaveBothButtonsDisabled() = runTest {
-        val m = episodeModel("e2", episodes = { throw IOException("offline") })
+        val m = episodeModel("e2", episodes = { _, _ -> throw IOException("offline") })
         runCurrent()
         assertTrue(m.ui.value.isEpisode)
         assertNull(m.ui.value.previous)
@@ -528,14 +531,13 @@ class PlayerModelTest {
     }
 
     @Test
-    fun theNextEpisodeIsResolvedOnlyAfterTheStopReportIsSent() = runTest {
-        val stopSent = CompletableDeferred<Unit>()
+    fun theNextEpisodeDoesNotWaitForTheStopReportToReachTheServer() = runTest {
         var gated = false
         val resolves = mutableListOf<String>()
         val m = model(
             resolver = { id -> resolves += id; resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },
-            beforeResolve = { if (gated) stopSent.await() },
-            episodes = { series }, startId = "e1",
+            beforeResolve = { if (gated) awaitCancellation() }, // a stalled server: the reports never finish
+            episodes = { _, _ -> series }, startId = "e1",
         )
         runCurrent()
         gated = true
@@ -543,13 +545,44 @@ class PlayerModelTest {
         runCurrent()
         m.onAction(PlayerAction.NextEpisode)
         runCurrent()
-        assertEquals("end 30000/60000 ended=false", reporter.events.last()) // queued before anything waits
-        assertEquals(listOf("e1"), resolves) // the next one waits for the report to reach the server
-        assertEquals(1, fake.calls.count { it == "open" })
-        stopSent.complete(Unit)
-        runCurrent()
+        // It starts over at 0, so nothing it needs is in the stop report; the reporter keeps the reports in order.
         assertEquals(listOf("e1", "e2"), resolves)
         assertEquals(2, fake.calls.count { it == "open" })
+        assertEquals(
+            listOf("begin e1 ms-e1 local=false at=5000", "end 30000/60000 ended=false", "begin e2 ms-e2 local=false at=0"),
+            reporter.events,
+        )
+        m.dispose()
+    }
+
+    @Test
+    fun aLateStateOfTheOldFileDoesNotBecomeTheNewEpisodesPosition() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 30_000)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 30_250) // the old file's last state, not yet seen by the model
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        play(PlayerStatus.Loading, positionMs = 0)
+        runCurrent()
+        m.close() // closed before the new file loaded
+        assertEquals("end 0/60000 ended=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aNewEpisodeThatFailsBeforeLoadingIsNotReportedAtTheOldPosition() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 30_000)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 30_250)
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "bad file")
+        runCurrent()
+        assertEquals("end 0/0 ended=false", run { m.close(); reporter.events.last() })
         m.dispose()
     }
 
@@ -567,19 +600,15 @@ class PlayerModelTest {
         m.dispose()
     }
 
+    private fun listFor(offline: Boolean) = if (offline) listOf(series[0], series[2]) else series
+
     @Test
     fun neighboursFollowTheConnectionMidEpisode() = runTest {
-        var offline = false
-        val downloaded = listOf(series[0], series[2])
-        val refresh = MutableSharedFlow<Unit>()
-        val m = model(
-            resolver = episodeResolver, startId = "e1", neighbourRefresh = refresh,
-            episodes = { if (offline) downloaded else series },
-        )
+        val offline = MutableStateFlow(false)
+        val m = model(resolver = episodeResolver, startId = "e1", offline = offline, episodes = { _, off -> listFor(off) })
         runCurrent()
         assertEquals("e2", m.ui.value.next?.id)
-        offline = true
-        refresh.emit(Unit)
+        offline.value = true
         runCurrent()
         assertEquals("e3", m.ui.value.next?.id) // e2 isn't on the device
         play(PlayerStatus.Ended, positionMs = 60_000)
@@ -590,18 +619,28 @@ class PlayerModelTest {
 
     @Test
     fun neighboursComeBackWhenTheConnectionDoes() = runTest {
-        var offline = true
-        val refresh = MutableSharedFlow<Unit>()
-        val m = model(
-            resolver = episodeResolver, startId = "e1", neighbourRefresh = refresh,
-            episodes = { if (offline) listOf(series[0], series[2]) else series },
-        )
+        val offline = MutableStateFlow(true)
+        val m = model(resolver = episodeResolver, startId = "e1", offline = offline, episodes = { _, off -> listFor(off) })
         runCurrent()
         assertEquals("e3", m.ui.value.next?.id)
-        offline = false
-        refresh.emit(Unit)
+        offline.value = false
         runCurrent()
         assertEquals("e2", m.ui.value.next?.id)
+        m.dispose()
+    }
+
+    @Test
+    fun aChangeDuringTheFirstLookupIsNotMissed() = runTest {
+        val offline = MutableStateFlow(false)
+        val m = model(
+            resolver = episodeResolver, startId = "e1", offline = offline,
+            episodes = { _, off -> if (!off) delay(5_000); listFor(off) }, // the online lookup is slow
+        )
+        runCurrent()
+        offline.value = true // the connection drops while it runs
+        runCurrent()
+        advanceTimeBy(6_000)
+        assertEquals("e3", m.ui.value.next?.id) // the slow, now stale, online answer is dropped
         m.dispose()
     }
 
@@ -634,7 +673,7 @@ class PlayerModelTest {
     fun aSwitchThatFailsShowsTheError() = runTest {
         val m = model(
             resolver = { id -> if (id == "e2") throw IOException("gone") else resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },
-            episodes = { series }, startId = "e1",
+            episodes = { _, _ -> series }, startId = "e1",
         )
         runCurrent()
         m.onAction(PlayerAction.NextEpisode)

@@ -22,7 +22,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -59,10 +61,10 @@ class PlayerModel(
     private val cleanup: CoroutineScope = CoroutineScope(io),
     /** Runs before the item is fetched: waits for an earlier playback's stop report, so it resumes where that one ended. */
     private val beforeResolve: suspend () -> Unit = {},
-    /** The episodes of the playing episode's series, to find its neighbours. */
-    private val episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { emptyList() },
-    /** Emits when what [episodes] answers may have changed (the connection came or went): the neighbours are looked up again. */
-    private val neighbourRefresh: Flow<Unit> = emptyFlow(),
+    /** The episodes of the playing episode's series, to find its neighbours; the flag is whether the server can't be reached. */
+    private val episodes: suspend (BaseItemDto, offline: Boolean) -> List<BaseItemDto> = { _, _ -> emptyList() },
+    /** Whether the server can't be reached; the neighbours are looked up again when it changes, also during a lookup. */
+    private val offline: Flow<Boolean> = flowOf(false),
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -145,34 +147,34 @@ class PlayerModel(
         current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
         playing = resolved
+        lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         loadNeighbours(resolved.item)
     }
 
-    /** Looked up per episode and again whenever [neighbourRefresh] fires; when the series can't be listed, both buttons stay disabled. */
+    /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped); when the series can't be listed, both buttons stay disabled. */
     private fun loadNeighbours(item: BaseItemDto) {
         neighboursJob?.cancel()
         if (item.type != "Episode") return
-        suspend fun lookUp() {
-            val found = try {
-                episodeNeighbours(episodes(item), item)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                EpisodeNeighbours.None
-            }
-            current.update { it.copy(previous = found.previous, next = found.next) }
-        }
         neighboursJob = scope.launch {
-            lookUp()
-            neighbourRefresh.collect { lookUp() }
+            offline.distinctUntilChanged().collectLatest { off ->
+                val found = try {
+                    episodeNeighbours(episodes(item, off), item)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    EpisodeNeighbours.None
+                }
+                current.update { it.copy(previous = found.previous, next = found.next) }
+            }
         }
     }
 
     /**
-     * Goes to another episode in the same player: reports the end of this one (where it stopped),
-     * waits for that report to reach the server so a later return resumes from it, then opens the
-     * other from the start. Both buttons are disabled meanwhile.
+     * Goes to another episode in the same player: reports the end of this one (where it stopped)
+     * and opens the other from the start, without waiting for the report to reach the server: the
+     * reporter sends its reports in order, and nothing the new episode needs is in this one. Both
+     * buttons are disabled meanwhile.
      */
     private fun switchTo(link: EpisodeLink?) {
         val player = created.value ?: return
@@ -186,7 +188,6 @@ class PlayerModel(
         current.update { it.copy(previous = null, next = null, error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
-                beforeResolve()
                 resolver.resolve(link.id)
             } catch (e: CancellationException) {
                 throw e
@@ -226,7 +227,8 @@ class PlayerModel(
     private fun latestPlayerState(): PlayerState = created.value?.state?.value ?: current.value.player
 
     private fun onPlayerState(state: PlayerState) {
-        if (state.status.isLoaded()) lastLoadedPositionMs = state.positionMs
+        // While switching ([playing] is null) a loaded state is the old file's: it is no position of the next.
+        if (state.status.isLoaded() && playing != null) lastLoadedPositionMs = state.positionMs
         val previous = current.value.player.status
         current.update {
             it.copy(player = state, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)

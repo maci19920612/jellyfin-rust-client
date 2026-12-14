@@ -2,7 +2,11 @@ package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.details.episodeLabel
+import dev.jellyfinrust.client.data.ConnectionState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** An episode the player can jump to, with the label its button's description shows. */
 data class EpisodeLink(val id: String, val label: String)
@@ -36,13 +40,12 @@ fun episodeNeighbours(episodes: List<BaseItemDto>, current: BaseItemDto): Episod
  * can be played then.
  */
 class SeriesEpisodes(
-    private val offline: () -> Boolean,
     private val fromServer: suspend (seriesId: String) -> List<BaseItemDto>,
     private val downloaded: suspend (seriesId: String) -> List<BaseItemDto>,
 ) {
-    suspend operator fun invoke(item: BaseItemDto): List<BaseItemDto> {
+    suspend operator fun invoke(item: BaseItemDto, offline: Boolean): List<BaseItemDto> {
         val seriesId = item.seriesId ?: return emptyList()
-        if (offline()) return downloaded(seriesId)
+        if (offline) return downloaded(seriesId)
         return try {
             fromServer(seriesId)
         } catch (e: CancellationException) {
@@ -52,3 +55,6 @@ class SeriesEpisodes(
         }
     }
 }
+
+/** Whether the server can't be reached, changing only when that does (Unknown to Online is no change). */
+fun offlineFlag(state: Flow<ConnectionState>): Flow<Boolean> = state.map { it == ConnectionState.Offline }.distinctUntilChanged()
