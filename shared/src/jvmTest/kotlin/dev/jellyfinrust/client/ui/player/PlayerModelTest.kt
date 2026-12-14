@@ -17,7 +17,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -46,11 +49,12 @@ class PlayerModelTest {
         beforeResolve: suspend () -> Unit = {},
         episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { emptyList() },
         startId: String = "m1",
+        neighbourRefresh: Flow<Unit> = emptyFlow(),
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
-        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes)
+        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, neighbourRefresh = neighbourRefresh)
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -428,7 +432,7 @@ class PlayerModelTest {
         episode("e1", season = 1, number = 1), episode("e2", season = 1, number = 2), episode("e3", season = 2, number = 1),
     )
     private val byId = series.associateBy { it.id }
-    private val episodeResolver = PlaybackResolver { id -> resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id", startPositionMs = 0) }
+    private val episodeResolver = PlaybackResolver { id -> resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id", startPositionMs = if (id == "e1") 0 else 7_000) }
 
     private fun TestScope.episodeModel(startId: String, episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { series }) =
         model(resolver = episodeResolver, episodes = episodes, startId = startId)
@@ -480,7 +484,7 @@ class PlayerModelTest {
     }
 
     @Test
-    fun nextStopsTheEpisodeAndPlaysTheNextFromItsOwnResumePoint() = runTest {
+    fun nextStopsTheEpisodeAndPlaysTheNextFromTheStartEvenWithASavedPosition() = runTest {
         val m = episodeModel("e1")
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 30_000)
@@ -495,6 +499,7 @@ class PlayerModelTest {
         assertEquals("e1", m.ui.value.previous?.id)
         assertEquals("e3", m.ui.value.next?.id)
         assertEquals(2, fake.calls.count { it == "open" })
+        assertEquals(0L, fake.opened?.third) // as the web: a switched-to episode starts over, though 7 s are saved
         m.dispose()
     }
 
@@ -525,20 +530,78 @@ class PlayerModelTest {
     @Test
     fun theNextEpisodeIsResolvedOnlyAfterTheStopReportIsSent() = runTest {
         val stopSent = CompletableDeferred<Unit>()
-        var gate = false
+        var gated = false
+        val resolves = mutableListOf<String>()
         val m = model(
-            resolver = { id -> if (gate) stopSent.await(); resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },
-            beforeResolve = {},
+            resolver = { id -> resolves += id; resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },
+            beforeResolve = { if (gated) stopSent.await() },
             episodes = { series }, startId = "e1",
         )
         runCurrent()
-        gate = true
+        gated = true
+        play(PlayerStatus.Playing, positionMs = 30_000)
+        runCurrent()
         m.onAction(PlayerAction.NextEpisode)
         runCurrent()
-        assertEquals(1, fake.calls.count { it == "open" }) // still waiting
+        assertEquals("end 30000/60000 ended=false", reporter.events.last()) // queued before anything waits
+        assertEquals(listOf("e1"), resolves) // the next one waits for the report to reach the server
+        assertEquals(1, fake.calls.count { it == "open" })
         stopSent.complete(Unit)
         runCurrent()
+        assertEquals(listOf("e1", "e2"), resolves)
         assertEquals(2, fake.calls.count { it == "open" })
+        m.dispose()
+    }
+
+    @Test
+    fun switchingWhilePausedPlaysTheNewEpisode() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Paused, positionMs = 5_000)
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        // mpv keeps its pause across loadfile, so the switch unpauses first.
+        val unpause = fake.calls.lastIndexOf("pause=false")
+        assertTrue(unpause >= 0 && unpause < fake.calls.lastIndexOf("open"), fake.calls.toString())
+        m.dispose()
+    }
+
+    @Test
+    fun neighboursFollowTheConnectionMidEpisode() = runTest {
+        var offline = false
+        val downloaded = listOf(series[0], series[2])
+        val refresh = MutableSharedFlow<Unit>()
+        val m = model(
+            resolver = episodeResolver, startId = "e1", neighbourRefresh = refresh,
+            episodes = { if (offline) downloaded else series },
+        )
+        runCurrent()
+        assertEquals("e2", m.ui.value.next?.id)
+        offline = true
+        refresh.emit(Unit)
+        runCurrent()
+        assertEquals("e3", m.ui.value.next?.id) // e2 isn't on the device
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals("Series s1 - S2:E1 - Episode e3", m.ui.value.title)
+        m.dispose()
+    }
+
+    @Test
+    fun neighboursComeBackWhenTheConnectionDoes() = runTest {
+        var offline = true
+        val refresh = MutableSharedFlow<Unit>()
+        val m = model(
+            resolver = episodeResolver, startId = "e1", neighbourRefresh = refresh,
+            episodes = { if (offline) listOf(series[0], series[2]) else series },
+        )
+        runCurrent()
+        assertEquals("e3", m.ui.value.next?.id)
+        offline = false
+        refresh.emit(Unit)
+        runCurrent()
+        assertEquals("e2", m.ui.value.next?.id)
         m.dispose()
     }
 

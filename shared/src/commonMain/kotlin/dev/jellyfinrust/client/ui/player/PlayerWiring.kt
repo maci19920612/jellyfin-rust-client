@@ -4,6 +4,9 @@ import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
@@ -32,6 +35,8 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
             fromServer = { seriesId -> graph.connectivity.guard { graph.api.episodes(seriesId, fields = emptyList()) } },
             downloaded = graph.downloadManager::downloadedEpisodes,
         )::invoke,
+        // Which episodes can be played changes with the connection, also while one plays.
+        neighbourRefresh = graph.connectivity.state.map { it == ConnectionState.Offline }.distinctUntilChanged().drop(1).map { },
     )
 }
 

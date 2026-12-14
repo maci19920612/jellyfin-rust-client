@@ -20,7 +20,9 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -59,6 +61,8 @@ class PlayerModel(
     private val beforeResolve: suspend () -> Unit = {},
     /** The episodes of the playing episode's series, to find its neighbours. */
     private val episodes: suspend (BaseItemDto) -> List<BaseItemDto> = { emptyList() },
+    /** Emits when what [episodes] answers may have changed (the connection came or went): the neighbours are looked up again. */
+    private val neighbourRefresh: Flow<Unit> = emptyFlow(),
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -145,11 +149,11 @@ class PlayerModel(
         loadNeighbours(resolved.item)
     }
 
-    /** Fetched once per episode; when the series can't be listed, both buttons stay disabled. */
+    /** Looked up per episode and again whenever [neighbourRefresh] fires; when the series can't be listed, both buttons stay disabled. */
     private fun loadNeighbours(item: BaseItemDto) {
         neighboursJob?.cancel()
         if (item.type != "Episode") return
-        neighboursJob = scope.launch {
+        suspend fun lookUp() {
             val found = try {
                 episodeNeighbours(episodes(item), item)
             } catch (e: CancellationException) {
@@ -159,12 +163,16 @@ class PlayerModel(
             }
             current.update { it.copy(previous = found.previous, next = found.next) }
         }
+        neighboursJob = scope.launch {
+            lookUp()
+            neighbourRefresh.collect { lookUp() }
+        }
     }
 
     /**
      * Goes to another episode in the same player: reports the end of this one (where it stopped),
      * waits for that report to reach the server so a later return resumes from it, then opens the
-     * other from its own resume point. Both buttons are disabled meanwhile.
+     * other from the start. Both buttons are disabled meanwhile.
      */
     private fun switchTo(link: EpisodeLink?) {
         val player = created.value ?: return
@@ -185,7 +193,9 @@ class PlayerModel(
             } catch (e: Exception) {
                 return@launch fail(e.message ?: "Couldn't load this item.")
             }
-            present(player, resolved)
+            // As the web: a switched-to episode starts over. mpv keeps its pause across loadfile, so unpause first.
+            player.setPaused(false)
+            present(player, resolved.copy(startPositionMs = 0))
         }
     }
 
