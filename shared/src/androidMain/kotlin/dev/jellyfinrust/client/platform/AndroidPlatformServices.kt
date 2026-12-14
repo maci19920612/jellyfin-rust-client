@@ -1,6 +1,10 @@
 package dev.jellyfinrust.client.platform
 
+import android.app.Activity
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.view.WindowManager
+import java.io.File
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -30,6 +34,34 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
 
     /** MainActivity hides the system bars while it says so ([BindSystemBars]). */
     override val windowController: WindowController = FullscreenState()
+
+    /** The running activity, set by MainActivity while it exists: the sleep timer finishes it. */
+    @Volatile
+    var activity: Activity? = null
+
+    /**
+     * Clears keep-screen-on (the player's view sets it; leaving the player has already removed it) and
+     * removes the task, so the app is gone from the recents too.
+     */
+    override fun exitApp(): Boolean {
+        val a = activity ?: return false
+        a.runOnUiThread {
+            a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            a.finishAndRemoveTask()
+        }
+        return true
+    }
+
+    /**
+     * In a debuggable build, a file `debug-sleep-minute-ms` in the app's private files sets the length of a
+     * sleep-timer "minute" in ms, to test the timer in seconds. Release builds always use 60 s.
+     */
+    override val sleepMinuteMs: Long
+        get() {
+            val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+            if (!debuggable) return 60_000L
+            return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrDefault(60_000L)
+        }
 
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)
 

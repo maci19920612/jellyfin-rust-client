@@ -57,6 +57,9 @@ fun PlayerScreen(
 ) {
     val ui by model.ui.collectAsState()
     val player by model.videoPlayer.collectAsState()
+    val currentOnClose by rememberUpdatedState(onClose)
+    // The sleep timer ended playback and the app didn't exit: leave the player.
+    LaunchedEffect(ui.sleepExpired) { if (ui.sleepExpired) currentOnClose() }
     PlayerContent(
         ui = ui,
         surface = { modifier -> player?.let { surface(it, modifier) } },
@@ -75,6 +78,7 @@ fun PlayerScreen(
         onActivity = model::onUserActivity,
         onMenuOpenChanged = model::setMenuOpen,
         onSeekBarActive = model::setSeekBarActive,
+        onSleepTimer = model::setSleepTimer,
     )
 }
 
@@ -94,6 +98,7 @@ fun PlayerContent(
     onActivity: () -> Unit = {},
     onMenuOpenChanged: (Boolean) -> Unit = {},
     onSeekBarActive: (Boolean) -> Unit = {},
+    onSleepTimer: (Int?) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
@@ -183,6 +188,7 @@ fun PlayerContent(
                     onMenuOpenChanged(open)
                 },
                 onSeekBarActive = onSeekBarActive,
+                onSleepTimer = onSleepTimer,
             )
         }
     }

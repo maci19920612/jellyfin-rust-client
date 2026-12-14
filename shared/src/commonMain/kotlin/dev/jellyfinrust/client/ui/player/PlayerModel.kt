@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Clock
 
 data class PlayerUi(
     val title: String = "",
@@ -44,6 +45,10 @@ data class PlayerUi(
     val next: EpisodeLink? = null,
     /** The sheets of frames the seek bar previews a position with; null when there are none (also for a download). */
     val trickplay: Trickplay? = null,
+    /** When the sleep timer ends playback, in epoch ms; null when none is set. */
+    val sleepDeadlineMs: Long? = null,
+    /** The sleep timer ended playback and the app could not exit: the screen leaves the player. */
+    val sleepExpired: Boolean = false,
 )
 
 /**
@@ -67,6 +72,14 @@ class PlayerModel(
     private val episodes: suspend (BaseItemDto, offline: Boolean) -> List<BaseItemDto> = { _, _ -> emptyList() },
     /** Whether the server can't be reached; the neighbours are looked up again when it changes, also during a lookup. */
     private val offline: Flow<Boolean> = flowOf(false),
+    /** The wall clock the sleep timer counts on. */
+    sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** How long a "minute" of the sleep menu is; the platform shortens it in debug builds to test the timer. */
+    private val sleepMinuteMs: Long = 60_000L,
+    /** Runs after the player stopped when the sleep timer ends: waits (bounded) for the stop report to reach the server. */
+    private val afterStop: suspend () -> Unit = {},
+    /** Quits the app when the sleep timer ends; false where the platform can't (the player is left instead). */
+    private val exitApp: () -> Boolean = { false },
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -101,7 +114,12 @@ class PlayerModel(
     private var neighboursJob: Job? = null
     private var switchJob: Job? = null
 
+    /** The sleep timer ended playback: nothing may start it again (the next episode, a replay). */
+    private var asleep = false
+    private val sleepTimer = SleepTimer(scope, sleepClock, ::fallAsleep)
+
     init {
+        scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d) } } }
         scope.launch { start() }
         scope.launch {
             window.isFullscreen.collect { fs ->
@@ -183,7 +201,7 @@ class PlayerModel(
      */
     private fun switchTo(link: EpisodeLink?) {
         val player = created.value ?: return
-        if (link == null || switchJob?.isActive == true) return
+        if (asleep || link == null || switchJob?.isActive == true) return
         endReport(latestPlayerState(), ended = false)
         neighboursJob?.cancel()
         playing = null
@@ -245,7 +263,7 @@ class PlayerModel(
                 switchTo(current.value.next) // plays on, as the web player does
             }
             PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
-            PlayerStatus.Playing -> if (!reporting) beginReport(state.positionMs) // played again after the end
+            PlayerStatus.Playing -> if (!reporting && !asleep) beginReport(state.positionMs) // played again after the end
             else -> Unit
         }
         if (state.status == PlayerStatus.Playing) {
@@ -254,6 +272,23 @@ class PlayerModel(
             hideJob?.cancel()
             current.update { it.copy(controlsVisible = true) }
         }
+    }
+
+    /** Sets the sleep timer to [minutes] from now, replacing a running one; null cancels it. */
+    fun setSleepTimer(minutes: Int?) {
+        if (minutes == null) sleepTimer.cancel() else sleepTimer.start(minutes * sleepMinuteMs)
+    }
+
+    /** The timer ran out: stop playback and send its stop report (waiting for it), then exit the app, or leave the player where it can't. */
+    private suspend fun fallAsleep() {
+        asleep = true
+        switchJob?.cancel()
+        neighboursJob?.cancel()
+        close()
+        afterStop()
+        // The screen leaves the player (and with it Android's keep-screen-on) before the app quits.
+        current.update { it.copy(sleepExpired = true) }
+        exitApp()
     }
 
     /** A key or button; [PlayerAction.Close] is the screen's to handle (it leaves the player). */

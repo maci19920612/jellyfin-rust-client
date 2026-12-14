@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ class PlayerControlsUiTest {
     private val subtitles = mutableListOf<Int?>()
     private val volumes = mutableListOf<Int>()
     private val menus = mutableListOf<Boolean>()
+    private val sleeps = mutableListOf<Int?>()
 
     private fun androidx.compose.ui.test.ComposeUiTest.show(state: PlayerUi = ui) = setContent {
         JellyfinTheme {
@@ -63,6 +65,8 @@ class PlayerControlsUiTest {
                 onSelectSubtitle = { subtitles += it },
                 onVolume = { volumes += it },
                 onMenuOpenChanged = { menus += it },
+                onSleepTimer = { sleeps += it },
+                now = { 1_000_000L },
             )
         }
     }
@@ -268,5 +272,42 @@ class PlayerControlsUiTest {
         // 30 s left at 23:59:45 UTC ends at 00:00:15: the next minute shown is 12:00 AM.
         assertEquals("Ends at 12:00 AM", endsAtLabel(nowMs = 86_385_000, remainingMs = 30_000, zone = kotlinx.datetime.TimeZone.UTC))
         assertEquals("Ends at 1:39 PM", endsAtLabel(nowMs = 12 * 3_600_000L, remainingMs = 5_969_000, zone = kotlinx.datetime.TimeZone.UTC))
+    }
+
+    @Test
+    fun theSleepMenuListsTheDurationsAndSelectingOneSetsTheTimer() = runComposeUiTest {
+        show()
+        onNodeWithContentDescription("Sleep timer").assertIsDisplayed().performClick()
+        for (label in listOf("Off", "30 minutes", "1 hour", "2 hours", "3 hours", "4 hours")) onNodeWithText(label).assertIsDisplayed()
+        onNodeWithTag("player.sleep.off").assertIsSelected()
+        onNodeWithText("2 hours").performClick()
+        assertEquals(listOf<Int?>(120), sleeps)
+        assertEquals(listOf(true, false), menus)
+    }
+
+    @Test
+    fun anActiveSleepTimerShowsItsRemainingTimeOnTheButtonAndInTheMenuAndCanBeCancelled() = runComposeUiTest {
+        show(ui.copy(sleepDeadlineMs = 1_000_000L + 29 * 60_000 + 30_000))
+        onNodeWithTag("player.sleep.badge").assertIsDisplayed().assert(hasText("30m"))
+        onNodeWithTag("player.sleepMenu").performClick()
+        onNodeWithTag("player.sleep.remaining").assert(hasText("Stops in 30m"))
+        onNodeWithTag("player.sleep.off").assertIsNotSelected()
+        onNodeWithTag("player.sleep.off").performClick()
+        assertEquals(listOf<Int?>(null), sleeps)
+    }
+
+    @Test
+    fun withoutASleepTimerThereIsNoBadge() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.sleep.badge").assertDoesNotExist()
+    }
+
+    @Test
+    fun theRemainingTimeIsFormatted() {
+        assertEquals("1h 29m", formatSleepRemaining(89 * 60_000L - 1))
+        assertEquals("1h", formatSleepRemaining(60 * 60_000L))
+        assertEquals("30m", formatSleepRemaining(29 * 60_000L + 1))
+        assertEquals("45s", formatSleepRemaining(45_000))
+        assertEquals("0s", formatSleepRemaining(0))
     }
 }

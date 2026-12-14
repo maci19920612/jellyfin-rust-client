@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.desktop
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,12 @@ fun main() {
             application {
                 val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
                 var windowOpen by remember { mutableStateOf(true) }
+                // The player's sleep timer quits the app as closing the window does.
+                DisposableEffect(Unit) {
+                    val desktop = startup.graph.platform as? DesktopPlatformServices
+                    desktop?.exitHandler = { windowOpen = false }
+                    onDispose { desktop?.exitHandler = null }
+                }
                 if (windowOpen) {
                     Window(onCloseRequest = { windowOpen = false }, title = AppInfo.NAME, state = windowState) {
                         BindFullscreen(windowState, startup.graph.platform.windowController)

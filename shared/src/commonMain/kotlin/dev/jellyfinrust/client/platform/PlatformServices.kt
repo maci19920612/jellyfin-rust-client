@@ -19,6 +19,12 @@ interface PlatformServices {
     /** Makes the window fullscreen for the player; a no-op where there's no such window. */
     val windowController: WindowController get() = NoWindowController
 
+    /** Quits the app (the player's sleep timer); false where the platform has no way to, so the player is left instead. */
+    fun exitApp(): Boolean = false
+
+    /** The length of a minute for the sleep timer's menu; only debug builds change it, to test the timer in seconds. */
+    val sleepMinuteMs: Long get() = 60_000L
+
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?
 

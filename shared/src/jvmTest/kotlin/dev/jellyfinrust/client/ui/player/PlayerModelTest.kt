@@ -53,11 +53,15 @@ class PlayerModelTest {
         episodes: suspend (BaseItemDto, Boolean) -> List<BaseItemDto> = { _, _ -> emptyList() },
         startId: String = "m1",
         offline: Flow<Boolean> = flowOf(false),
+        afterStop: suspend () -> Unit = { reporter.events += "flushed" },
+        exitApp: () -> Boolean = { reporter.events += "exit"; true },
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
-        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, offline = offline)
+        return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, offline = offline,
+            sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, afterStop = afterStop, exitApp = exitApp,
+        )
     }
 
     private fun play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000, volume: Int = 100) {
@@ -720,6 +724,110 @@ class PlayerModelTest {
         runCurrent()
         assertEquals("gone", m.ui.value.error)
         m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerStopsReportsAndExitsInThatOrder() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 12_000)
+        runCurrent()
+        m.setSleepTimer(30)
+        runCurrent()
+        assertEquals(testScheduler.currentTime + 30_000, m.ui.value.sleepDeadlineMs)
+        advanceTimeBy(29_999)
+        runCurrent()
+        assertEquals(false, m.ui.value.sleepExpired)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("stop"), fake.calls.filter { it == "stop" })
+        assertEquals(listOf("end 12000/60000 ended=false", "flushed", "exit"), reporter.events.drop(1).filter { !it.startsWith("progress") })
+        assertTrue(m.ui.value.sleepExpired)
+        assertNull(m.ui.value.sleepDeadlineMs)
+        m.dispose()
+    }
+
+    @Test
+    fun whenTheAppCantExitThePlayerIsLeft() = runTest {
+        val m = model(exitApp = { false })
+        runCurrent()
+        m.setSleepTimer(30)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue(m.ui.value.sleepExpired)
+        m.dispose()
+    }
+
+    @Test
+    fun cancellingTheSleepTimerKeepsPlaying() = runTest {
+        val m = model()
+        runCurrent()
+        m.setSleepTimer(30)
+        m.setSleepTimer(null)
+        runCurrent()
+        assertNull(m.ui.value.sleepDeadlineMs)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertFalse("stop" in fake.calls)
+        assertFalse("exit" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun settingTheSleepTimerAgainRestartsIt() = runTest {
+        val m = model()
+        runCurrent()
+        m.setSleepTimer(30)
+        advanceTimeBy(20_000)
+        m.setSleepTimer(60)
+        advanceTimeBy(40_000) // 30 s after the first would have fired
+        runCurrent()
+        assertFalse("exit" in reporter.events)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue("exit" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerKeepsRunningWhilePausedAndAcrossAnEpisodeSwitch() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Paused, positionMs = 5_000)
+        runCurrent()
+        m.setSleepTimer(30)
+        advanceTimeBy(10_000)
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertEquals(testScheduler.currentTime + 20_000, m.ui.value.sleepDeadlineMs)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue("exit" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun anExpiredSleepTimerDoesNotAdvanceToTheNextEpisode() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        m.setSleepTimer(30)
+        advanceTimeBy(30_000)
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" })
+        m.dispose()
+    }
+
+    @Test
+    fun closingThePlayerClearsTheSleepTimer() = runTest {
+        val m = model()
+        runCurrent()
+        m.setSleepTimer(30)
+        m.dispose()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertFalse("exit" in reporter.events)
     }
 }
 

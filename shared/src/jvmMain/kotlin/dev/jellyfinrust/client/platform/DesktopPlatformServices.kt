@@ -45,6 +45,16 @@ class DesktopPlatformServices(
     /** Main.kt binds the window to it with [BindFullscreen]. */
     override val windowController: WindowController = FullscreenState()
 
+    /** Main.kt sets what closes the window and so quits the app; the sleep timer calls it. */
+    @Volatile
+    var exitHandler: (() -> Unit)? = null
+
+    override fun exitApp(): Boolean {
+        val handler = exitHandler ?: return false
+        handler()
+        return true
+    }
+
     /** The bundled libmpv; throws [MpvUnavailableException] with a message for the user when it can't load. */
     override fun createVideoPlayer(): VideoPlayer = MpvPlayer(MpvLibraryLoader.load())
 

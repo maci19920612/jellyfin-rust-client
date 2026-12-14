@@ -32,6 +32,9 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
         )::invoke,
         // Which episodes can be played changes with the connection, also while one plays.
         offline = offlineFlag(graph.connectivity.state),
+        sleepMinuteMs = graph.platform.sleepMinuteMs,
+        afterStop = graph::awaitPlaybackReports, // bounded: the stop report is on its way before the app quits
+        exitApp = graph.platform::exitApp,
     )
 }
 

@@ -104,6 +104,7 @@ fun PlayerControls(
     modifier: Modifier = Modifier,
     onMenuOpenChanged: (Boolean) -> Unit = {},
     onSeekBarActive: (Boolean) -> Unit = {},
+    onSleepTimer: (Int?) -> Unit = {},
     now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     val player = ui.player
@@ -173,6 +174,7 @@ fun PlayerControls(
                         }
                     }
                 }
+                SleepMenu(ui.sleepDeadlineMs, now, onSleepTimer, onMenuOpenChanged)
                 ControlButton(
                     if (player.muted) AppIcons.VolumeOff else AppIcons.VolumeUp, if (player.muted) "Unmute" else "Mute", "player.mute",
                 ) { onAction(PlayerAction.ToggleMute) }
@@ -439,6 +441,7 @@ private fun TrackMenu(
     description: String,
     tag: String,
     onOpenChanged: (Boolean) -> Unit,
+    badge: @Composable () -> Unit = {},
     items: @Composable (dismiss: () -> Unit) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -452,7 +455,10 @@ private fun TrackMenu(
         onDispose { if (open) currentOnOpenChanged(false) }
     }
     Box {
-        ControlButton(icon, description, tag) { setOpen(true) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ControlButton(icon, description, tag) { setOpen(true) }
+            badge()
+        }
         DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
             items { setOpen(false) }
         }
@@ -494,4 +500,46 @@ private fun WebTrack(value: Float) {
     Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(2.dp))) {
         Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(JfColors.Accent, RoundedCornerShape(2.dp)))
     }
+}
+
+/**
+ * The sleep timer's menu: Off and the durations, the running one checked, and what is left. While a
+ * timer runs, the button carries the time left as a badge. Only [SleepRemaining] reads the clock, so
+ * the bar is not recomposed as the time passes.
+ */
+@Composable
+private fun SleepMenu(deadlineMs: Long?, now: () -> Long, onSet: (Int?) -> Unit, onOpenChanged: (Boolean) -> Unit) {
+    TrackMenu(AppIcons.Bedtime, "Sleep timer", "player.sleepMenu", onOpenChanged, badge = {
+        if (deadlineMs != null) {
+            SleepRemaining(deadlineMs, now, "", Modifier.padding(end = 4.dp).testTag("player.sleep.badge"), MaterialTheme.typography.labelSmall)
+        }
+    }) { dismiss ->
+        if (deadlineMs != null) {
+            SleepRemaining(deadlineMs, now, "Stops in ", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("player.sleep.remaining"), MaterialTheme.typography.bodySmall)
+        }
+        TrackItem("Off", deadlineMs == null, "player.sleep.off") {
+            dismiss()
+            onSet(null)
+        }
+        for (minutes in SLEEP_TIMER_MINUTES) {
+            TrackItem(sleepOptionLabel(minutes), false, "player.sleep.$minutes") {
+                dismiss()
+                onSet(minutes)
+            }
+        }
+    }
+}
+
+/** The time left to [deadlineMs], redrawn only when its text changes (every second in the last minute, else every 15 s). */
+@Composable
+private fun SleepRemaining(deadlineMs: Long, now: () -> Long, prefix: String, modifier: Modifier, style: androidx.compose.ui.text.TextStyle) {
+    var left by remember(deadlineMs) { mutableStateOf((deadlineMs - now()).coerceAtLeast(0)) }
+    val currentNow by rememberUpdatedState(now)
+    LaunchedEffect(deadlineMs) {
+        while (true) {
+            left = (deadlineMs - currentNow()).coerceAtLeast(0)
+            kotlinx.coroutines.delay(if (left < 60_000) 1_000L else 15_000L)
+        }
+    }
+    Text(prefix + formatSleepRemaining(left), color = if (prefix.isEmpty()) Color.White else Color.Unspecified, style = style, modifier = modifier)
 }
