@@ -6,6 +6,7 @@ import dev.jellyfinrust.client.data.db.KeyValueDao
 import dev.jellyfinrust.client.data.db.KeyValueEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -32,10 +33,19 @@ class SubtitlePrefsStore(
         }
     }
 
+    private val refreshes = Channel<Unit>(Channel.CONFLATED)
+
+    /** Asks for a fresh copy (a setting changed in the web while the app stayed open); returns at once. Asks made while a fetch runs count as one. */
+    fun refresh() {
+        refreshes.trySend(Unit)
+    }
+
     /**
      * Fetches the preferences each time the server is reachable for a signed-in [owner]: at the
-     * start, at sign-in and when it comes back. Nothing is asked while offline, and a failed
-     * fetch leaves the stored copy as it was.
+     * start, at sign-in and when it comes back, and again on every [refresh]. Nothing is asked
+     * while offline, and a failed fetch leaves the stored copy as it was. A change of user or
+     * of connection drops the fetch in flight, and an answer is only filed under the user who is
+     * still signed in.
      */
     fun start(scope: CoroutineScope, owner: StateFlow<Pair<String, String>?>, connection: StateFlow<ConnectionState>) {
         scope.launch {
@@ -43,12 +53,17 @@ class SubtitlePrefsStore(
                 .distinctUntilChanged()
                 .collectLatest { who ->
                     if (who == null) return@collectLatest
-                    try {
-                        dao.put(KeyValueEntity(key(who), ApiJson.encodeToString(SubtitlePrefs.serializer(), fetch())))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // The copy already stored stays in use.
+                    refreshes.tryReceive() // asks made before this user or connection are answered by the fetch below
+                    while (true) {
+                        try {
+                            val prefs = fetch()
+                            if (owner.value == who) dao.put(KeyValueEntity(key(who), ApiJson.encodeToString(SubtitlePrefs.serializer(), prefs)))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // The copy already stored stays in use.
+                        }
+                        refreshes.receive()
                     }
                 }
         }
