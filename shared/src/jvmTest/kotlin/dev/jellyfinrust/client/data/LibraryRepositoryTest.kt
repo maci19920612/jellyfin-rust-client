@@ -77,6 +77,7 @@ class LibraryRepositoryTest {
             val body = if (request.url.parameters["ParentId"] == "l1") array(listOf(movie("m2"))) else array(emptyList())
             respond(body, HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
         }
+        server.json("/Users/u1/Items", items(emptyList())) // the shows library has no series
         val home = repo.home()
         assertEquals(listOf("m1"), home.resume.map { it.id })
         assertEquals(listOf("Movies"), home.latest.map { it.library.name })
@@ -118,13 +119,8 @@ class LibraryRepositoryTest {
         val (repo) = repo()
         server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l3", "Shows", "tvshows"))))
         server.json("/Users/u1/Items/Resume", items(listOf(movie("m1"))))
-        server.on("/Users/u1/Items/Latest") { request ->
-            if (request.url.parameters["ParentId"] == "l1") {
-                respond(array(listOf(movie("m2"))), HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
-            } else {
-                respond("", HttpStatusCode.InternalServerError)
-            }
-        }
+        server.json("/Users/u1/Items/Latest", array(listOf(movie("m2"))))
+        server.on("/Users/u1/Items") { respond("", HttpStatusCode.InternalServerError) } // the shows library is broken
         val home = repo.home()
         assertEquals(listOf("m1"), home.resume.map { it.id })
         assertEquals(listOf("Movies"), home.latest.map { it.library.name })
@@ -201,6 +197,7 @@ class LibraryRepositoryTest {
             val body = if (request.url.parameters["ParentId"] == "l1") array(listOf(boxSet, movie("m2"))) else array(listOf(boxSet))
             respond(body, HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
         }
+        server.json("/Users/u1/Items", items(listOf(boxSet))) // the shows library lists only something unopenable
         val home = repo.home()
         assertEquals(listOf("m1"), home.resume.map { it.id })
         assertEquals(listOf("Movies"), home.latest.map { it.library.name })
