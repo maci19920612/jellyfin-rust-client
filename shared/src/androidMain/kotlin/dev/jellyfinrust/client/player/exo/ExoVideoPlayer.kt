@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
@@ -24,6 +25,7 @@ import dev.jellyfinrust.client.playback.externalTrackId
 import dev.jellyfinrust.client.playback.externalTrackIndex
 import dev.jellyfinrust.client.playback.isExternalTrack
 import dev.jellyfinrust.client.playback.subtitleMimeType
+import dev.jellyfinrust.client.playback.videoBufferBytes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +80,14 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
 
     init {
         main.post {
-            exo = ExoPlayer.Builder(context.applicationContext).build().apply {
+            val app = context.applicationContext
+            val memoryClass = (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
+            // The buffer's size, not just its length in seconds, is capped: a high bitrate would otherwise fill a small heap.
+            val loadControl = DefaultLoadControl.Builder()
+                .setTargetBufferBytes(videoBufferBytes(memoryClass))
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
+            exo = ExoPlayer.Builder(app).setLoadControl(loadControl).build().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                     true, // pause for calls and other apps, as a video player should
