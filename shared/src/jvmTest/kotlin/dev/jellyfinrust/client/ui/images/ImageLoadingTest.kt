@@ -13,6 +13,13 @@ import io.ktor.client.request.get
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
@@ -96,5 +103,50 @@ class ImageLoadingTest {
         assertIs<SuccessResult>(result)
         assertEquals(30, result.image.width)
         File(dirs.root.toString()).deleteRecursively()
+    }
+
+    private fun jpeg(): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        ImageIO.write(BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "jpg", out)
+        return out.toByteArray()
+    }
+
+    private suspend fun fetchTogether(urls: List<String>, sizes: List<Int>): Pair<Int, List<Any>> = coroutineScope {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val gate = CompletableDeferred<Unit>()
+        var engineRequests = 0
+        val http = createHttpClient(
+            MockEngine {
+                engineRequests++
+                gate.await()
+                respond(jpeg(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            },
+        )
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs)
+        val results = urls.zip(sizes).map { (url, size) ->
+            async(Dispatchers.Default) {
+                loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(url).size(size, size).build())
+            }
+        }
+        // Let every request reach the fetcher before the engine answers.
+        withContext(Dispatchers.Default) { delay(500) }
+        gate.complete(Unit)
+        val done = results.awaitAll()
+        File(dirs.root.toString()).deleteRecursively()
+        engineRequests to done
+    }
+
+    @Test
+    fun concurrentRequestsForTheSameUrlAtDifferentSizesShareOneFetch() = runTest {
+        val (fetches, results) = fetchTogether(List(2) { "http://h/sheet.jpg" }, listOf(100, 200))
+        assertEquals(1, fetches)
+        assertEquals(2, results.count { it is SuccessResult })
+    }
+
+    @Test
+    fun differentUrlsAreFetchedSeparately() = runTest {
+        val (fetches, results) = fetchTogether(listOf("http://h/a.jpg", "http://h/b.jpg"), listOf(100, 100))
+        assertEquals(2, fetches)
+        assertEquals(2, results.count { it is SuccessResult })
     }
 }
