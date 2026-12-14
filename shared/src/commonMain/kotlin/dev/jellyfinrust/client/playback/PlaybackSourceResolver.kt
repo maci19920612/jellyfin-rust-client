@@ -227,7 +227,10 @@ class PlaybackSourceResolver(
     /** Whether the video is known to be larger than [size] (width, height); a picture of unknown size is not. */
     private fun exceeds(streams: List<MediaStream>, size: Pair<Int, Int>): Boolean {
         val video = streams.firstOrNull { it.type == "Video" } ?: return false
-        return (video.width ?: 0) > size.first || (video.height ?: 0) > size.second
+        val w = video.width ?: 0
+        val h = video.height ?: 0
+        // A picture that fits either way round fits (a portrait one turned over).
+        return !((w <= size.first && h <= size.second) || (w <= size.second && h <= size.first))
     }
 
     /** The server's own URL for [url] (they are usually a path), or null for one that points anywhere else. */

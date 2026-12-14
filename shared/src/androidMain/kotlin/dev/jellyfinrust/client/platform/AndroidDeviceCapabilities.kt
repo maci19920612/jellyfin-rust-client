@@ -7,6 +7,7 @@ import dev.jellyfinrust.client.playback.AudioCodecCapability
 import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoCodecCapability
 import dev.jellyfinrust.client.playback.audioCodecName
+import dev.jellyfinrust.client.playback.isHardwareDecoder
 import dev.jellyfinrust.client.playback.mergeVideoCapabilities
 import dev.jellyfinrust.client.playback.videoCapabilityOf
 
@@ -35,7 +36,7 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
                 } catch (_: IllegalArgumentException) {
                     video.supportedHeights.upper
                 }
-                val found = videoCapabilityOf(type, levels, width, minOf(height, width), info.isHardware()) ?: continue
+                val found = videoCapabilityOf(type, levels, width, video.supportedHeights.upper, info.isHardware(), landscapeHeight = height) ?: continue
                 decoderCaps += found
             } else {
                 val codec = audioCodecName(type) ?: continue
@@ -58,5 +59,4 @@ fun androidDeviceCapabilities(): DeviceCapabilities {
     )
 }
 
-private fun MediaCodecInfo.isHardware(): Boolean =
-    if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated else !name.startsWith("OMX.google.") && !name.startsWith("c2.android.")
+private fun MediaCodecInfo.isHardware(): Boolean = isHardwareDecoder(name, if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated else null)

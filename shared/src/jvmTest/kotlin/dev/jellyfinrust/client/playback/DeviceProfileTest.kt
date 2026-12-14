@@ -224,4 +224,31 @@ class DeviceProfileTest {
         val only = mergeVideoCapabilities(listOf(videoCapabilityOf("video/hevc", listOf(1 to 4096), 4080, 4080, hardware = false)!!)).single()
         assertEquals(4080, only.maxWidth)
     }
+
+    @Test
+    fun directPlayKeepsTheOrientationFreeBoundWhileATranscodeUsesTheLandscapeOne() {
+        // A decoder that says 1920 x 1920 takes a portrait 1080 x 1920 picture: the profile must not turn it away; a transcode is bounded by 1920 x 1088.
+        val hw = videoCapabilityOf("video/avc", listOf(8 to 4096), 1920, 1920, hardware = true, landscapeHeight = 1088)!!
+        val sw = videoCapabilityOf("video/avc", listOf(2 to 512), 4080, 4080, hardware = false, landscapeHeight = 4080)!!
+        val merged = mergeVideoCapabilities(listOf(hw, sw)).single()
+        assertEquals(1920 to 1920, merged.maxWidth to merged.maxHeight)
+        assertEquals(1920 to 1088, merged.transcodeWidth to merged.transcodeHeight)
+        val open = buildDeviceProfile(phone.copy(video = listOf(merged)), "T", null).codecProfiles.single { it.codec == "h264" && it.applyConditions.isEmpty() }
+        assertEquals("1920", open.conditions.single { it.property == "Height" }.value)
+        // With no hardware decoder for the codec the software one's size is what there is, for both.
+        val only = mergeVideoCapabilities(listOf(sw)).single()
+        assertEquals(4080 to 4080, only.transcodeWidth to only.transcodeHeight)
+    }
+
+    @Test
+    fun softwareDecodersAreRecognisedByNameWhereTheSystemDoesNotSay() {
+        assertEquals(true, isHardwareDecoder("OMX.MTK.VIDEO.DECODER.HEVC", flag = null))
+        assertEquals(true, isHardwareDecoder("c2.qti.avc.decoder", flag = null))
+        for (name in listOf("OMX.google.h264.decoder", "c2.android.avc.decoder", "c2.sw.hevc.decoder", "OMX.sw.vdec", "OMX.qcom.swvdec", "OMX.ffmpeg.h264.decoder")) {
+            assertEquals(false, isHardwareDecoder(name, flag = null), name)
+        }
+        // The system's own answer wins on the releases that have one.
+        assertEquals(true, isHardwareDecoder("c2.android.avc.decoder", flag = true))
+        assertEquals(false, isHardwareDecoder("OMX.MTK.VIDEO.DECODER.AVC", flag = false))
+    }
 }

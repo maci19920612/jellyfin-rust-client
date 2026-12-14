@@ -28,7 +28,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
                     graph.streamingBitrate.limitWithin(owner, bitrateWaitMs)
                 },
                 profile = { limit -> buildDeviceProfile(graph.platform.deviceCapabilities(), graph.platform.deviceName, limit) },
-                maxVideoSize = { graph.platform.deviceCapabilities().video.firstOrNull { it.codec == "h264" }?.let { it.maxWidth to it.maxHeight } },
+                maxVideoSize = { graph.platform.deviceCapabilities().video.firstOrNull { it.codec == "h264" }?.let { it.transcodeWidth to it.transcodeHeight } },
             ),
             failedToDecode = graph.decodeFailures,
         ),

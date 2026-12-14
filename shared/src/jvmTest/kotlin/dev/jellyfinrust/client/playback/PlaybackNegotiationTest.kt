@@ -121,6 +121,9 @@ class PlaybackNegotiationTest {
             val url = (sized(transcodeOnly, 1920 to 1088, picture).resolve("m1").source as PlaybackSource.Remote).url
             assertTrue("MaxHeight" !in url, "$picture $url")
         }
+        // A portrait picture that fits the bound turned round fits too; one that doesn't is scaled.
+        assertTrue("MaxHeight" !in (sized(transcodeOnly, 1920 to 1088, 1080 to 1920).resolve("m1").source as PlaybackSource.Remote).url)
+        assertTrue("MaxHeight" in (sized(transcodeOnly, 1920 to 1088, 2160 to 3840).resolve("m1").source as PlaybackSource.Remote).url)
         // Too wide alone is too large; a picture of unknown size is left alone.
         assertTrue("MaxWidth" in (sized(transcodeOnly, 1920 to 1088, 2560 to 1080).resolve("m1").source as PlaybackSource.Remote).url)
         assertTrue("MaxHeight" !in (sized(transcodeOnly, 1920 to 1088, null).resolve("m1").source as PlaybackSource.Remote).url)

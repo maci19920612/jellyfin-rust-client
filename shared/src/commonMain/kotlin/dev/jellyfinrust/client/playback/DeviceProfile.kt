@@ -78,6 +78,12 @@ data class VideoCodecCapability(
     val profileLevels: Map<String, Int> = emptyMap(),
     /** A hardware decoder: only these set the size bound (a software one is slow at what it nominally handles, and its limits are huge). */
     val hardware: Boolean = true,
+    /**
+     * The picture a transcode is scaled to: the widest the decoder takes and the height it has at that width (about 1088 for 1080p hardware).
+     * [maxWidth] and [maxHeight] are the decoder's orientation-free bounds, which a direct play is held to (a portrait 1080 x 1920 picture fits 1920 x 1920).
+     */
+    val transcodeWidth: Int = maxWidth,
+    val transcodeHeight: Int = maxHeight,
 ) {
     val maxBitDepth: Int get() = if (tenBit || profiles.any { it in TEN_BIT_PROFILES }) 10 else 8
 }
@@ -199,7 +205,7 @@ private fun hlsProfile() =
  * A video decoder's capability from its mime type and (profile, level) pairs, which are
  * `MediaCodecInfo.CodecProfileLevel`'s constants; null for a mime type that isn't a video codec the server knows.
  */
-fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidth: Int, maxHeight: Int, hardware: Boolean = true): VideoCodecCapability? {
+fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidth: Int, maxHeight: Int, hardware: Boolean = true, landscapeHeight: Int = maxHeight): VideoCodecCapability? {
     val codec = when (mime.lowercase()) {
         "video/avc" -> "h264"
         "video/hevc" -> "hevc"
@@ -218,7 +224,7 @@ fun videoCapabilityOf(mime: String, profileLevels: List<Pair<Int, Int>>, maxWidt
         val number = levelNumber(codec, raw) ?: continue
         perProfile[name] = maxOf(perProfile[name] ?: 0, number)
     }
-    return VideoCodecCapability(codec, profiles, level, maxWidth, maxHeight, tenBit, perProfile, hardware)
+    return VideoCodecCapability(codec, profiles, level, maxWidth, maxHeight, tenBit, perProfile, hardware, maxWidth, minOf(landscapeHeight, maxHeight))
 }
 
 private fun profileName(codec: String, profile: Int): String? = when (codec) {
@@ -264,6 +270,16 @@ private fun levelNumber(codec: String, level: Int): Int? {
     }
 }
 
+/**
+ * Whether a decoder is hardware: the system's own answer ([flag], from API 29) when there is one, else its name: the software ones are
+ * Google's (`OMX.google.`, `c2.android.`) and the vendors' software or FFmpeg ones (`.sw.`, `swvdec`, `OMX.ffmpeg.`).
+ */
+fun isHardwareDecoder(name: String, flag: Boolean?): Boolean {
+    flag?.let { return it }
+    val n = name.lowercase()
+    return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || ".sw." in n || "swvdec" in n || n.startsWith("omx.ffmpeg."))
+}
+
 /** One entry per codec, in order of first appearance: the union of the profiles and the best level and size of every decoder. */
 fun mergeVideoCapabilities(all: List<VideoCodecCapability>): List<VideoCodecCapability> =
     all.groupBy { it.codec }.map { (codec, list) ->
@@ -274,6 +290,8 @@ fun mergeVideoCapabilities(all: List<VideoCodecCapability>): List<VideoCodecCapa
             // The size the hardware decodes; a codec with no hardware decoder has the software one's.
             maxWidth = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.maxWidth },
             maxHeight = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.maxHeight },
+            transcodeWidth = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.transcodeWidth },
+            transcodeHeight = (list.filter { it.hardware }.ifEmpty { list }).maxOf { it.transcodeHeight },
             tenBit = list.any { it.tenBit },
             hardware = list.any { it.hardware },
             profileLevels = buildMap { for (c in list) for ((p, l) in c.profileLevels) put(p, maxOf(this[p] ?: 0, l)) },
