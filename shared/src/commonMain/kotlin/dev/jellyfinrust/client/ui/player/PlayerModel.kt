@@ -185,11 +185,6 @@ class PlayerModel(
         playing = resolved
         val wanted = DefaultTracks(defaultAudioIndex(resolved.streams), defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs))
         defaults = wanted
-        // An external file that never loads must not keep the model looking for it for the whole film.
-        scope.launch {
-            delay(DEFAULTS_WAIT_MS)
-            wanted.subtitleDone = true
-        }
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         loadNeighbours(resolved.item)
@@ -225,6 +220,7 @@ class PlayerModel(
         endReport(latestPlayerState(), ended = false)
         neighboursJob?.cancel()
         playing = null
+        defaults?.giveUp?.cancel()
         defaults = null
         lastLoadedPositionMs = null
         currentId = link.id
@@ -274,6 +270,9 @@ class PlayerModel(
         var audioDone = audio == null
         var subtitleDone = subtitle == null
 
+        /** Ends the hunt for the subtitle a while after the tracks are known; see [DEFAULTS_WAIT_MS]. */
+        var giveUp: Job? = null
+
         /** The subtitle tracks last looked through, so an unchanged list isn't looked through again. */
         var lastSubtitles: List<Track>? = null
     }
@@ -294,6 +293,13 @@ class PlayerModel(
             if (menu.isNotEmpty()) {
                 wanted.audioDone = true
                 menu.firstOrNull { it.streamIndex == wanted.audio }?.takeIf { !it.selected }?.let { player.selectAudio(it.id) }
+            }
+        }
+        if (!wanted.subtitleDone && wanted.giveUp == null && (state.audioTracks.isNotEmpty() || state.subtitleTracks.isNotEmpty())) {
+            // From when the tracks are known, not from the open: a slow file may take longer than that to load.
+            wanted.giveUp = scope.launch {
+                delay(DEFAULTS_WAIT_MS)
+                wanted.subtitleDone = true
             }
         }
         if (!wanted.subtitleDone && state.subtitleTracks != wanted.lastSubtitles) {
@@ -498,7 +504,7 @@ class PlayerModel(
         private const val CONTROLS_TIMEOUT_MS = 3_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
 
-        /** How long the model waits for the preferred subtitle's external file to load before it stops looking. */
+        /** How long after the tracks are known the model waits for the preferred subtitle's external file before it stops looking. */
         private const val DEFAULTS_WAIT_MS = 10_000L
     }
 }
