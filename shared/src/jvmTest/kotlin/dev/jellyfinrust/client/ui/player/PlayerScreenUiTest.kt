@@ -210,6 +210,21 @@ class PlayerScreenUiTest {
     }
 
     @Test
+    fun shiftNAndShiftPGoToTheNextAndPreviousEpisode() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { actions += it }, onSeek = {}) } }
+        waitForIdle()
+        onNodeWithTag("screen.player").performKeyInput {
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.N)
+            pressKey(Key.P)
+            keyUp(Key.ShiftLeft)
+            pressKey(Key.N) // without Shift: nothing
+        }
+        assertEquals(listOf(PlayerAction.NextEpisode, PlayerAction.PreviousEpisode), actions)
+    }
+
+    @Test
     fun keysStillWorkAfterChoosingFromAMenu() = runComposeUiTest {
         val actions = mutableListOf<PlayerAction>()
         val subtitles = mutableListOf<Int?>()

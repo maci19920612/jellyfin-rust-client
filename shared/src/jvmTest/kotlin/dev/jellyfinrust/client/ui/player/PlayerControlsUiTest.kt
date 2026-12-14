@@ -8,6 +8,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsNotSelected
@@ -96,10 +100,60 @@ class PlayerControlsUiTest {
     }
 
     @Test
-    fun aMovieShowsNeitherButton() = runComposeUiTest {
-        show()
+    fun aMovieHasRestartInPlaceOfPreviousAndNoNextButton() = runComposeUiTest {
+        val seeks = mutableListOf<Long>()
+        setContent { JellyfinTheme { PlayerControls(ui, onAction = { actions += it }, onSeekTo = { seeks += it }, onSelectAudio = {}, onSelectSubtitle = {}, onVolume = {}) } }
         onNodeWithTag("player.previous").assertDoesNotExist()
         onNodeWithTag("player.next").assertDoesNotExist()
+        onNodeWithContentDescription("Restart").assertIsDisplayed()
+        onNodeWithTag("player.restart").performClick()
+        assertEquals(listOf(0L), seeks)
+        assertEquals(emptyList(), actions)
+    }
+
+    @Test
+    fun anEpisodeHasNoRestartButton() = runComposeUiTest {
+        show(episodeUi)
+        onNodeWithTag("player.restart").assertDoesNotExist()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.showNarrow(state: PlayerUi, width: Int) = setContent {
+        JellyfinTheme {
+            androidx.compose.foundation.layout.Box(Modifier.width(width.dp)) {
+                PlayerControls(state, onAction = {}, onSeekTo = {}, onSelectAudio = {}, onSelectSubtitle = {}, onVolume = {})
+            }
+        }
+    }
+
+    @Test
+    fun fullscreenFitsAtTheTabletsPortraitWidthForAnEpisodeAndAMovie() = runComposeUiTest {
+        for (state in listOf(episodeUi, ui)) {
+            for (width in listOf(600, 601, 640)) {
+                showNarrow(state, width)
+                onNodeWithTag("player.fullscreen").assertIsDisplayed().assertWidthIsEqualTo(40.dp)
+            }
+        }
+    }
+
+    @Test
+    fun theVolumeSliderAndEndTimeGiveWayOnNarrowBarsAsOnTheWeb() = runComposeUiTest {
+        showNarrow(ui, 800)
+        onNodeWithTag("player.endsAt").assertDoesNotExist() // web: hidden up to 820 px
+        onNodeWithTag("player.volume").assertIsDisplayed() // web: a short one up to 820, none up to 720
+    }
+
+    @Test
+    fun wideBarsKeepTheEndTimeAndVolume() = runComposeUiTest {
+        showNarrow(ui, 1000)
+        onNodeWithTag("player.endsAt").assertIsDisplayed()
+        onNodeWithTag("player.volume").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowestBarsDropTheVolumeSlider() = runComposeUiTest {
+        showNarrow(ui, 720)
+        onNodeWithTag("player.volume").assertDoesNotExist()
+        onNodeWithTag("player.mute").assertIsDisplayed()
     }
 
     @Test

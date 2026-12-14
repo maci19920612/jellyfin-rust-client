@@ -14,6 +14,8 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,72 +73,86 @@ fun PlayerControls(
 ) {
     val player = ui.player
     val remainingMs = (player.durationMs - player.positionMs).coerceAtLeast(0)
-    Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
-        Row(Modifier.swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TimeText(formatPosition(player.positionMs), "player.time")
-            SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
-            TimeText("-" + formatPosition(remainingMs), "player.remaining")
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // The web's rules for narrow bars (styles.css): up to 820 px the end time goes and the volume
+        // slider shrinks to 68, up to 720 the slider goes too. Without them the fullscreen button fits.
+        val barWidth = maxWidth
+        val showEndsAt = barWidth > WIDE_BAR
+        val volumeWidth = when {
+            barWidth > WIDE_BAR -> 100.dp
+            barWidth > MEDIUM_BAR -> 68.dp
+            else -> null
         }
-        Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
-            val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
-            if (ui.isEpisode) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
+            Row(Modifier.swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TimeText(formatPosition(player.positionMs), "player.time")
+                SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
+                TimeText("-" + formatPosition(remainingMs), "player.remaining")
+            }
+            Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
+                val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
+                if (!ui.isEpisode) {
+                    // As the web: anything but an episode has Restart where an episode has Previous.
+                    ControlButton(AppIcons.SkipPrevious, "Restart", "player.restart") { onSeekTo(0) }
+                } else {
+                    ControlButton(
+                        AppIcons.SkipPrevious, ui.previous?.let { "Previous episode: ${it.label}" } ?: "No previous episode", "player.previous",
+                        enabled = ui.previous != null,
+                    ) { onAction(PlayerAction.PreviousEpisode) }
+                }
+                ControlButton(AppIcons.FastRewind, "Rewind 10 seconds", "player.rewind") { onAction(PlayerAction.SeekBy(-REWIND_MS)) }
                 ControlButton(
-                    AppIcons.SkipPrevious, ui.previous?.let { "Previous episode: ${it.label}" } ?: "No previous episode", "player.previous",
-                    enabled = ui.previous != null,
-                ) { onAction(PlayerAction.PreviousEpisode) }
-            }
-            ControlButton(AppIcons.FastRewind, "Rewind 10 seconds", "player.rewind") { onAction(PlayerAction.SeekBy(-REWIND_MS)) }
-            ControlButton(
-                if (playing) AppIcons.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", "player.playPause",
-            ) { onAction(PlayerAction.TogglePause) }
-            ControlButton(AppIcons.FastForward, "Fast-forward 30 seconds", "player.fastForward") { onAction(PlayerAction.SeekBy(FAST_FORWARD_MS)) }
-            if (ui.isEpisode) {
-                ControlButton(
-                    AppIcons.SkipNext, ui.next?.let { "Next episode: ${it.label}" } ?: "No next episode", "player.next",
-                    enabled = ui.next != null,
-                ) { onAction(PlayerAction.NextEpisode) }
-            }
-            if (player.durationMs > 0) {
-                Text(
-                    endsAtLabel(now(), remainingMs),
-                    color = Color.White, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            if (player.subtitleTracks.isNotEmpty()) {
-                TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
-                    TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
-                        dismiss()
-                        onSelectSubtitle(null)
-                    }
-                    for (track in player.subtitleTracks) {
-                        TrackItem(track.label(), track.selected, "player.subtitle.${track.id}") {
+                    if (playing) AppIcons.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", "player.playPause",
+                ) { onAction(PlayerAction.TogglePause) }
+                ControlButton(AppIcons.FastForward, "Fast-forward 30 seconds", "player.fastForward") { onAction(PlayerAction.SeekBy(FAST_FORWARD_MS)) }
+                if (ui.isEpisode) {
+                    ControlButton(
+                        AppIcons.SkipNext, ui.next?.let { "Next episode: ${it.label}" } ?: "No next episode", "player.next",
+                        enabled = ui.next != null,
+                    ) { onAction(PlayerAction.NextEpisode) }
+                }
+                if (showEndsAt && player.durationMs > 0) {
+                    Text(
+                        endsAtLabel(now(), remainingMs),
+                        color = Color.White, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 12.dp).testTag("player.endsAt"),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (player.subtitleTracks.isNotEmpty()) {
+                    TrackMenu(AppIcons.Subtitles, "Subtitles", "player.subtitleMenu", onMenuOpenChanged) { dismiss ->
+                        TrackItem("Off", player.subtitleTracks.none(Track::selected), "player.subtitle.off") {
                             dismiss()
-                            onSelectSubtitle(track.id)
+                            onSelectSubtitle(null)
+                        }
+                        for (track in player.subtitleTracks) {
+                            TrackItem(track.label(), track.selected, "player.subtitle.${track.id}") {
+                                dismiss()
+                                onSelectSubtitle(track.id)
+                            }
                         }
                     }
                 }
-            }
-            if (player.audioTracks.isNotEmpty()) {
-                TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
-                    for (track in player.audioTracks) {
-                        TrackItem(track.label(), track.selected, "player.audio.${track.id}") {
-                            dismiss()
-                            onSelectAudio(track.id)
+                if (player.audioTracks.isNotEmpty()) {
+                    TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
+                        for (track in player.audioTracks) {
+                            TrackItem(track.label(), track.selected, "player.audio.${track.id}") {
+                                dismiss()
+                                onSelectAudio(track.id)
+                            }
                         }
                     }
                 }
+                ControlButton(
+                    if (player.muted) AppIcons.VolumeOff else AppIcons.VolumeUp, if (player.muted) "Unmute" else "Mute", "player.mute",
+                ) { onAction(PlayerAction.ToggleMute) }
+                if (volumeWidth != null) VolumeSlider(player.volume, onVolume, volumeWidth)
+                ControlButton(
+                    if (ui.fullscreen) AppIcons.FullscreenExit else AppIcons.Fullscreen,
+                    if (ui.fullscreen) "Leave fullscreen" else "Fullscreen",
+                    "player.fullscreen",
+                ) { onAction(PlayerAction.ToggleFullscreen) }
             }
-            ControlButton(
-                if (player.muted) AppIcons.VolumeOff else AppIcons.VolumeUp, if (player.muted) "Unmute" else "Mute", "player.mute",
-            ) { onAction(PlayerAction.ToggleMute) }
-            VolumeSlider(player.volume, onVolume)
-            ControlButton(
-                if (ui.fullscreen) AppIcons.FullscreenExit else AppIcons.Fullscreen,
-                if (ui.fullscreen) "Leave fullscreen" else "Fullscreen",
-                "player.fullscreen",
-            ) { onAction(PlayerAction.ToggleFullscreen) }
         }
     }
 }
@@ -154,6 +170,8 @@ fun endsAtLabel(nowMs: Long, remainingMs: Long, zone: TimeZone = TimeZone.curren
     return "Ends at $hour12:$minute ${if (end.hour < 12) "AM" else "PM"}"
 }
 
+private val WIDE_BAR = 820.dp
+private val MEDIUM_BAR = 720.dp
 private const val REWIND_MS = 10_000L
 private const val FAST_FORWARD_MS = 30_000L
 
@@ -188,7 +206,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
 
 /** The volume follows the drag at once. */
 @Composable
-private fun VolumeSlider(volume: Int, onVolume: (Int) -> Unit) {
+private fun VolumeSlider(volume: Int, onVolume: (Int) -> Unit, width: Dp) {
     val state = remember { SliderState(volume.toFloat(), 0, 0f..100f) }
     state.value = volume.toFloat()
     Slider(
@@ -197,7 +215,7 @@ private fun VolumeSlider(volume: Int, onVolume: (Int) -> Unit) {
         colors = WebSliderColors,
         thumb = { WebThumb() },
         track = { WebTrack(it.value / 100f) },
-        modifier = Modifier.width(100.dp).height(20.dp).testTag("player.volume"),
+        modifier = Modifier.width(width).height(20.dp).testTag("player.volume"),
     )
 }
 
