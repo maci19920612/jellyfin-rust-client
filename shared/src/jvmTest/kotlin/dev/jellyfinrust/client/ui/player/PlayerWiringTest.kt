@@ -170,7 +170,7 @@ class PlayerWiringTest {
     @Test
     fun theAppAsksTheServerWithItsProfileAndPlaysTheTranscodeItOffersReportingIt() = runBlocking {
         val server = MockServer().apply { publicInfo(); auth() }
-        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1","MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc"}]}]}""")
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1","MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160}]}]}""")
         server.on("/Playback/BitrateTest") { respond(ByteArray(1_000_000), HttpStatusCode.OK) }
         server.json(
             "/Items/m1/PlaybackInfo",

@@ -126,8 +126,8 @@ class PlaybackSourceResolver(
             if (!transcoding) return@let link
             var out = link
             fun add(param: String) { out += (if ('?' in out) "&" else "?") + param }
-            // A transcode is scaled down to what the device decodes, unless the link already says a size.
-            if (size != null && "maxwidth=" !in link.lowercase() && "maxheight=" !in link.lowercase()) { add("MaxWidth=${size.first}"); add("MaxHeight=${size.second}") }
+            // A picture larger than the device decodes is scaled down (unless the link says a size); any size turns off the server's H.264 stream copy, so a picture that fits asks for none.
+            if (size != null && exceeds(streams, size) && "maxwidth=" !in link.lowercase() && "maxheight=" !in link.lowercase()) { add("MaxWidth=${size.first}"); add("MaxHeight=${size.second}") }
             if (shift != null) add(shift)
             out
         }
@@ -221,6 +221,12 @@ class PlaybackSourceResolver(
             answered.supportsDirectPlay == false && transcode != null -> plan(PlayMethod.Transcode, transcode)
             else -> plan(PlayMethod.DirectPlay, null) // the server didn't say: the original, with the session it gave
         }
+    }
+
+    /** Whether the video is known to be larger than [size] (width, height); a picture of unknown size is not. */
+    private fun exceeds(streams: List<MediaStream>, size: Pair<Int, Int>): Boolean {
+        val video = streams.firstOrNull { it.type == "Video" } ?: return false
+        return (video.width ?: 0) > size.first || (video.height ?: 0) > size.second
     }
 
     /** The server's own URL for [url] (they are usually a path), or null for one that points anywhere else. */

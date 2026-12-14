@@ -94,13 +94,17 @@ class PlaybackNegotiationTest {
         assertEquals(2, r.audioStreamIndex)
     }
 
-    private fun sized(reply: PlaybackInfoResponse, size: Pair<Int, Int>?) = PlaybackSourceResolver(
-        itemSource, { testSession },
-        negotiation = PlaybackNegotiation({ _, _ -> reply }, { 20_000_000 }, { DeviceProfile("Test", it) }, maxVideoSize = { size }),
-    )
+    private fun sized(reply: PlaybackInfoResponse, size: Pair<Int, Int>?, picture: Pair<Int, Int>? = 3840 to 2160): PlaybackSourceResolver {
+        val video = MediaStream(0, "Video", "hevc", width = picture?.first, height = picture?.second)
+        val source = ItemSource { item.copy(mediaSources = listOf(MediaSourceInfo("ms1", "matroska", mediaStreams = listOf(video) + streams.drop(1)))) }
+        return PlaybackSourceResolver(
+            source, { testSession },
+            negotiation = PlaybackNegotiation({ _, _ -> reply }, { 20_000_000 }, { DeviceProfile("Test", it) }, maxVideoSize = { size }),
+        )
+    }
 
     @Test
-    fun aTranscodeIsScaledToWhatTheDeviceDecodes() = runTest {
+    fun aTranscodeOfAPictureLargerThanTheDeviceDecodesIsScaledDown() = runTest {
         val r = sized(transcodeOnly, 1920 to 1088).resolve("m1")
         assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1088"), r.source.toString())
         // A link that already says it is left alone; so is a device with no limit, and a direct play.
@@ -108,6 +112,18 @@ class PlaybackNegotiationTest {
         assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&maxWidth=1280&MaxHeight=720", (sized(own, 1920 to 1088).resolve("m1").source as PlaybackSource.Remote).url)
         assertTrue("MaxWidth" !in (sized(transcodeOnly, null).resolve("m1").source as PlaybackSource.Remote).url)
         assertTrue("MaxWidth" !in (sized(directPlay, 1920 to 1088).resolve("m1").source as PlaybackSource.Remote).url)
+    }
+
+    @Test
+    fun aPictureTheDeviceDecodesAsItIsKeepsTheServersH264StreamCopy() = runTest {
+        // rust-impl only copies H.264 when no size is asked for.
+        for (picture in listOf(1920 to 1080, 1280 to 720, 1920 to 1088)) {
+            val url = (sized(transcodeOnly, 1920 to 1088, picture).resolve("m1").source as PlaybackSource.Remote).url
+            assertTrue("MaxHeight" !in url, "$picture $url")
+        }
+        // Too wide alone is too large; a picture of unknown size is left alone.
+        assertTrue("MaxWidth" in (sized(transcodeOnly, 1920 to 1088, 2560 to 1080).resolve("m1").source as PlaybackSource.Remote).url)
+        assertTrue("MaxHeight" !in (sized(transcodeOnly, 1920 to 1088, null).resolve("m1").source as PlaybackSource.Remote).url)
     }
 
     @Test
