@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.getOrNull
 import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.testing.series
 import dev.jellyfinrust.client.testing.testSession
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
@@ -131,15 +132,52 @@ class PosterCardUiTest {
     }
 
     @Test
-    fun aMovieWithNoImageHasNoLandscapeOrThumbModel() {
-        val m = movie("m1").copy(imageTags = emptyMap())
-        assertNull(landscapeModel(testSession, m, widthPx = 300))
-        assertNull(thumbModel(testSession, m, widthPx = 300))
+    fun aMovieWithNoBackdropOrThumbUsesItsTaggedPoster() {
+        assertEquals(
+            "http://h/Items/m1/Images/Primary?fillWidth=300&fillHeight=168&quality=80&tag=tag-m1",
+            landscapeModel(testSession, movie("m1"), widthPx = 300),
+        )
     }
 
     @Test
-    fun noImageNoModel() {
-        assertNull(posterModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 300))
+    fun aMovieOrSeriesWithNoTagsAsksForAnUntaggedBackdrop() {
+        val expected = "http://h/Items/m1/Images/Backdrop?fillWidth=300&fillHeight=168&quality=80"
+        assertEquals(expected, landscapeModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 300))
+        assertEquals(expected, landscapeModel(testSession, series("m1").copy(imageTags = emptyMap()), widthPx = 300))
+    }
+
+    @Test
+    fun anItemOfAnotherTypeWithNoImageHasNoLandscapeOrThumbModel() {
+        val folder = movie("m1").copy(type = "BoxSet", imageTags = emptyMap())
+        assertNull(landscapeModel(testSession, folder, widthPx = 300))
+        assertNull(thumbModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 300))
+    }
+
+    @Test
+    fun aBackdropWithoutATagIsAskedForUntaggedForAMovieOrSeries() {
+        assertEquals(
+            "http://h/Items/s1/Images/Backdrop?fillWidth=800&quality=80",
+            backdropModel(testSession, series("s1").copy(imageTags = emptyMap()), widthPx = 800),
+        )
+        assertEquals(
+            "http://h/Items/m1/Images/Backdrop?fillWidth=800&quality=80",
+            backdropModel(testSession, movie("m1").copy(imageTags = emptyMap()), widthPx = 800),
+        )
+        assertNull(backdropModel(testSession, episode("e1"), widthPx = 800))
+    }
+
+    @Test
+    fun anUntaggedSeriesPosterIsAskedForUntagged() {
+        // rust-impl lists a tag only once an image row exists, and makes provider art on the first request.
+        assertEquals(
+            "http://h/Items/s1/Images/Primary?fillWidth=300&fillHeight=450&quality=80",
+            posterModel(testSession, series("s1").copy(imageTags = emptyMap()), widthPx = 300),
+        )
+    }
+
+    @Test
+    fun anItemOfAnotherTypeWithNoImageHasNoModel() {
+        assertNull(posterModel(testSession, movie("m1").copy(type = "BoxSet", imageTags = emptyMap()), widthPx = 300))
     }
 
     @Test

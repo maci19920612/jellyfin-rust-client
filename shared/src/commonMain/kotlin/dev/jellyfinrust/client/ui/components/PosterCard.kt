@@ -46,7 +46,8 @@ val PosterWidth: Dp = 150.dp
 
 /**
  * A 2:3 poster URL resized by the server to [widthPx]. Episodes use their series' poster so rows
- * of posters stay uniform. Null when the item has no poster.
+ * of posters stay uniform. A movie, series, season or video without a tag asks untagged (see below);
+ * null for any other item without a poster.
  */
 fun posterModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     val seriesPoster = item.seriesId?.let { id -> item.seriesPrimaryImageTag?.let { id to it } }
@@ -57,32 +58,40 @@ fun posterModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
         item.type == "Episode" && item.seriesId != null -> item.seriesId to null
         item.imageTags["Primary"] != null -> item.id to item.imageTags.getValue("Primary")
         seriesPoster != null -> seriesPoster
+        // The server lists a tag only once it has an image row, and makes provider art on the first
+        // request: ask untagged, as the web does.
+        item.type in ARTWORK_TYPES -> item.id to null
         else -> return null
     }
     return ApiUrls.image(session.serverUrl, id, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 3 / 2)
 }
 
 /**
- * A 16:9 image for the web's landscape cards: an episode's own still, else the item's backdrop,
- * else its thumb; null when it has none of them.
+ * A 16:9 image for the web's landscape cards: an episode's own still, else the item's backdrop, else
+ * its thumb, else its poster. An item with no tag at all asks for what the server may still make:
+ * an episode's still, or a movie's or series' backdrop. Null for any other item with no image.
  */
 fun landscapeModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
     val (type, tag) = when {
         item.type == "Episode" && item.imageTags["Primary"] != null -> "Primary" to item.imageTags.getValue("Primary")
         item.backdropImageTags.isNotEmpty() -> "Backdrop" to item.backdropImageTags.first()
         item.imageTags["Thumb"] != null -> "Thumb" to item.imageTags.getValue("Thumb")
-        // An older server lists no tag for an episode's still but makes it when asked, as the web does.
+        item.imageTags["Primary"] != null -> "Primary" to item.imageTags.getValue("Primary")
         item.type == "Episode" -> "Primary" to null
+        item.type in ARTWORK_TYPES -> "Backdrop" to null
         else -> return null
     }
     return ApiUrls.image(session.serverUrl, item.id, type = type, tag = tag, fillWidth = widthPx, fillHeight = widthPx * 9 / 16)
 }
 
-/** A wide backdrop resized by the server, or null when the item has none. */
-fun backdropModel(session: Session, item: BaseItemDto, widthPx: Int): String? =
-    item.backdropImageTags.firstOrNull()?.let { tag ->
-        ApiUrls.image(session.serverUrl, item.id, type = "Backdrop", tag = tag, fillWidth = widthPx)
-    }
+/** A wide backdrop resized by the server; untagged for a movie or series without a tag, which the server may still make. */
+fun backdropModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
+    val tag = item.backdropImageTags.firstOrNull() ?: if (item.type == "Movie" || item.type == "Series") null else return null
+    return ApiUrls.image(session.serverUrl, item.id, type = "Backdrop", tag = tag, fillWidth = widthPx)
+}
+
+/** Items whose artwork the server may make when it is first asked for, so a missing tag is no proof of none. */
+private val ARTWORK_TYPES = setOf("Movie", "Series", "Season", "Video")
 
 /** A 16:9 episode thumbnail resized by the server, or null when it has none (an episode always asks: see the tag below). */
 fun thumbModel(session: Session, item: BaseItemDto, widthPx: Int): String? {
