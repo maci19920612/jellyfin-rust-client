@@ -205,6 +205,7 @@ class PlayerModel(
         // A transcode counts from where the server started it.
         player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
         playing = resolved
+        openedAtMs = openAtMs
         // After a restart of the stream the user's subtitle stays (off included); otherwise the web's preferences pick it.
         val subtitle = if (carryingSubtitle) carriedSubtitle else defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs)
         carryingSubtitle = false
@@ -365,6 +366,9 @@ class PlayerModel(
     /** The item that already moved from direct play to a transcode after a decode failure: it does that once. */
     private var fellBackItem: String? = null
 
+    /** Where in the file the playing item was last opened (a restart opens at 0 though its resume point is later). */
+    private var openedAtMs = 0L
+
     /**
      * The device can't decode the file it was given as it is: play the server's transcode of it from where it got
      * (the resume point if nothing played), instead of showing an error. Only once per item, and only for a direct play.
@@ -374,7 +378,7 @@ class PlayerModel(
         if (!state.decodeFailure || state.status != PlayerStatus.Error) return false
         if (was.playMethod == PlayMethod.Transcode || was.source is PlaybackSource.Local || fellBackItem == currentId || asleep) return false
         fellBackItem = currentId
-        val at = lastLoadedPositionMs ?: was.startPositionMs
+        val at = lastLoadedPositionMs ?: openedAtMs // not the resume point: a restart opened at 0
         reopen(PlaybackChoice(afterDecodeFailure = true, startPositionMs = at), at)
         return true
     }

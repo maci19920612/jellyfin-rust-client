@@ -513,4 +513,19 @@ class PlayerModelPlayMethodTest {
         assertTrue(fake.calls.none { it.startsWith("seekTo") })
         m.dispose()
     }
+
+    @Test
+    fun aRestartThatFailsToDecodeAtOnceFallsBackToWhereItOpenedNotToTheResumePoint() = runTest {
+        val resumed300 = direct.copy(startPositionMs = 300_000)
+        val resolver = Recorder().also { it.onChoice = { c -> if (c.afterDecodeFailure) transcoded.copy(startPositionMs = 300_000) else resumed300 } }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val m = PlayerModel("m1", resolver, { fake }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher, restart = true)
+        runCurrent()
+        assertEquals(0L, fake.opened?.third) // restarted from 0
+        state(PlayerStatus.Error, decodeFailure = true) // before anything loaded
+        runCurrent()
+        assertEquals(PlaybackChoice(afterDecodeFailure = true, startPositionMs = 0), resolver.choices.last())
+        assertEquals(0L, fake.opened?.third)
+        m.dispose()
+    }
 }
