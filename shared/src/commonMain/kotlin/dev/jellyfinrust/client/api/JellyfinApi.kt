@@ -134,6 +134,8 @@ class JellyfinApi(
         startIndex: Int,
         limit: Int,
         fields: List<String>,
+        sortBy: String = "SortName",
+        sortOrder: String = "Ascending",
     ): ItemsResult {
         val c = creds()
         return call(serializer(), c) {
@@ -142,8 +144,8 @@ class JellyfinApi(
                 parameter("ParentId", parentId)
                 parameter("IncludeItemTypes", includeItemTypes.joinToString(","))
                 parameter("Recursive", "true")
-                parameter("SortBy", "SortName")
-                parameter("SortOrder", "Ascending")
+                parameter("SortBy", sortBy)
+                parameter("SortOrder", sortOrder)
                 parameter("StartIndex", startIndex)
                 parameter("Limit", limit)
                 parameter("Fields", fields.joinToString(","))

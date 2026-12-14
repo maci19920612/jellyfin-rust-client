@@ -89,7 +89,7 @@ class LibraryRepository(
         // A broken library list leaves out the rows; offline or signed out still fails the screen.
         val libraries = attempt { libraries() }
         val latest = libraries.getOrDefault(emptyList()).map { library ->
-            async { library to attempt { saved("latest:${library.id}", ITEM_LIST, { it }) { api.latest(library.id) } } }
+            async { library to attempt { saved("latest:${library.id}", ITEM_LIST, { it }) { latest(library) } } }
         }.awaitAll()
         val resumeResult = resume.await()
         // Only what the app can open, and once each: rows key on item ids.
@@ -107,6 +107,17 @@ class LibraryRepository(
         if (failure != null && home.resume.isEmpty() && home.latest.isEmpty()) throw failure
         home
     }
+
+    /**
+     * What a library shows as recently added. A shows library lists its newest series, as the web does:
+     * rust-impl's Latest answers episodes, so a row of them repeated one series' poster.
+     */
+    private suspend fun latest(library: BaseItemDto): List<BaseItemDto> =
+        if (library.collectionType == "tvshows") {
+            api.items(library.id, listOf("Series"), 0, LATEST_LIMIT, listOf("ProductionYear"), "DateCreated", "Descending").items
+        } else {
+            api.latest(library.id, LATEST_LIMIT)
+        }
 
     /** One broken row is left out; offline or signed out still fails the whole screen. */
     private suspend fun attempt(load: suspend () -> List<BaseItemDto>): Result<List<BaseItemDto>> = try {
@@ -161,6 +172,7 @@ class LibraryRepository(
 
     companion object {
         const val PAGE_SIZE = 50
+        private const val LATEST_LIMIT = 16
         /** A series screen's page of episodes. */
         const val EPISODE_PAGE_SIZE = 100
         private val BROWSABLE = setOf("movies", "tvshows")

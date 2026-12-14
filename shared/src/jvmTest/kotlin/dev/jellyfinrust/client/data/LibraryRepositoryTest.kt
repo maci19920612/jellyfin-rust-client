@@ -83,11 +83,29 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun aShowsLibraryListsItsNewestSeriesNotEpisodes() = runTest {
+        // Latest on rust-impl answers episodes, newest first, so a show row repeated one series' poster.
+        val (repo) = repo()
+        server.json("/UserViews", items(listOf(library("l3", "Shows", "tvshows"))))
+        server.json("/Users/u1/Items/Resume", items(emptyList()))
+        server.json("/Users/u1/Items/Latest", array(listOf(episode("e1"), episode("e2"))))
+        server.json("/Users/u1/Items", items(listOf(series("s1"), series("s2"))))
+        val home = repo.home()
+        assertEquals(listOf("s1", "s2"), home.latest.single().items.map { it.id })
+        val request = server.requests.single { it.url.encodedPath == "/Users/u1/Items" }.url.parameters
+        assertEquals("Series", request["IncludeItemTypes"])
+        assertEquals("DateCreated", request["SortBy"])
+        assertEquals("Descending", request["SortOrder"])
+        assertEquals("l3", request["ParentId"])
+    }
+
+    @Test
     fun homeHasTheLibrariesAndNextUpAsTheWebHomeDoes() = runTest {
         val (repo) = repo()
         server.json("/UserViews", items(listOf(library("l1", "Movies", "movies"), library("l3", "Shows", "tvshows"))))
         server.json("/Users/u1/Items/Resume", items(emptyList()))
         server.json("/Users/u1/Items/Latest", array(emptyList()))
+        server.json("/Users/u1/Items", items(emptyList()))
         server.json("/Shows/NextUp", items(listOf(episode("e2"))))
         val home = repo.home()
         assertEquals(listOf("Movies", "Shows"), home.libraries.map { it.name })
