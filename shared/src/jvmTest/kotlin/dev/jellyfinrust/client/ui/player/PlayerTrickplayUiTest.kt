@@ -23,6 +23,9 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.Trickplay
 import dev.jellyfinrust.client.playback.TrickplayTile
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -124,6 +127,23 @@ class PlayerTrickplayUiTest {
             release()
             moveTo(androidx.compose.ui.geometry.Offset(width * 0.6f, -200f))
         }
+        onNodeWithTag("player.preview").assertDoesNotExist()
+    }
+
+    @Test
+    fun aHoverFromBeforeTheSheetsWentAwayDoesNotComeBackWithThem() = runComposeUiTest {
+        var current by mutableStateOf(ui)
+        setContent {
+            JellyfinTheme { Box(Modifier.width(800.dp)) { PlayerControls(current, onAction = {}, onSeekTo = {}, onSelectAudio = {}, onSelectSubtitle = {}, onVolume = {}) } }
+        }
+        onNodeWithTag("player.seek").performMouseInput { moveTo(center) }
+        onNodeWithTag("player.preview").assertIsDisplayed()
+        current = ui.copy(trickplay = null) // an episode switch
+        waitForIdle()
+        onNodeWithTag("player.preview").assertDoesNotExist()
+        onNodeWithTag("player.seek").performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(width * 0.5f, -200f)) }
+        current = ui
+        waitForIdle()
         onNodeWithTag("player.preview").assertDoesNotExist()
     }
 

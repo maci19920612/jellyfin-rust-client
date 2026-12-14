@@ -232,7 +232,8 @@ private fun ControlButton(icon: ImageVector, description: String, tag: String, e
 @Composable
 private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, trickplay: Trickplay?, modifier: Modifier = Modifier) {
     var dragged by remember { mutableStateOf<Float?>(null) }
-    var hovered by remember { mutableStateOf<Float?>(null) }
+    // Per sheets: a hover seen before they went away (an episode switch) mustn't come back with the next ones.
+    var hovered by remember(trickplay) { mutableStateOf<Float?>(null) }
     var left by remember { mutableStateOf(0f) }
     var width by remember { mutableStateOf(0) }
     val duration = durationMs.coerceAtLeast(1).toFloat()
