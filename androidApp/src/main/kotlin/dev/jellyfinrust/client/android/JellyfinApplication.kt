@@ -14,6 +14,12 @@ import kotlinx.coroutines.async
 class JellyfinApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** Building the graph starts with the process, in parallel with the activity and its first frame, not after them. */
+    override fun onCreate() {
+        super.onCreate()
+        startup
+    }
+
     val startup: Deferred<Startup> by lazy {
         appScope.async { AppGraph.startOrFail({ AndroidPlatformServices(this@JellyfinApplication) }, appScope) }
     }
