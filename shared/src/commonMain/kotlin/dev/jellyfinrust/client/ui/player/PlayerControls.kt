@@ -171,7 +171,7 @@ fun PlayerControls(
                     }
                 }
                 if (audioTracks.isNotEmpty()) {
-                    TrackMenu(AppIcons.Audiotrack, "Audio track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
+                    TrackMenu(AppIcons.Audiotrack, "Audio Track", "player.audioMenu", onMenuOpenChanged) { dismiss ->
                         for (track in audioTracks) {
                             TrackItem(track.label, track.selected, "player.audio.${track.id}") {
                                 dismiss()

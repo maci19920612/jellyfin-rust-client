@@ -233,6 +233,13 @@ class PlayerControlsUiTest {
     )
 
     @Test
+    fun theButtonsAreNamedAsInTheWeb() = runComposeUiTest {
+        show()
+        onNodeWithContentDescription("Subtitles").assertIsDisplayed()
+        onNodeWithContentDescription("Audio Track").assertIsDisplayed()
+    }
+
+    @Test
     fun theMenusShowTheServersLabelsInItsOrder() = runComposeUiTest {
         show(multiUi)
         onNodeWithTag("player.subtitleMenu").performClick()
