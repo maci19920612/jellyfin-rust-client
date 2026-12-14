@@ -60,8 +60,15 @@ class TrickplayTest {
     }
 
     @Test
-    fun theItemsOwnSourceComesFirst() {
-        val manifest = mapOf("a" to mapOf("160" to info(160)), "it" to mapOf("320" to info(320)))
-        assertEquals("it", trickplayOf(BaseItemDto(id = "it", trickplay = manifest), "http://h")!!.mediaSourceId)
+    fun thePlayedSourcesSheetsAreUsedNotAnotherVersions() {
+        val manifest = mapOf("it" to mapOf("320" to info(320)), "v2" to mapOf("160" to info(160)))
+        val item = BaseItemDto(id = "it", trickplay = manifest)
+        assertEquals(listOf(160), trickplayOf(item, "http://h", "v2")!!.sheets.map { it.width })
+        assertEquals("v2", trickplayOf(item, "http://h", "v2")!!.mediaSourceId)
+        // A played source without sheets: none, not the other version's.
+        assertNull(trickplayOf(item, "http://h", "v3"))
+        // The played source isn't known: the item's own.
+        assertEquals("it", trickplayOf(item, "http://h", null)!!.mediaSourceId)
+        assertNull(trickplayOf(BaseItemDto(id = "x", trickplay = manifest), "http://h", null))
     }
 }

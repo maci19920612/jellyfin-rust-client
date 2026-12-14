@@ -122,10 +122,22 @@ class PlaybackSourceResolverTest {
 
     @Test
     fun aStreamedItemWithTrickplayCarriesItsSheets() = runTest {
-        val withSheets = item.copy(trickplay = mapOf("m1" to mapOf("320" to sheets)))
+        val withSheets = item.copy(trickplay = mapOf("ms1" to mapOf("320" to sheets)))
         val resolved = PlaybackSourceResolver(ItemSource { withSheets }, { testSession }).resolve("m1")
-        assertEquals(Trickplay("http://h", "m1", "m1", listOf(sheets)), resolved.trickplay)
+        assertEquals(Trickplay("http://h", "m1", "ms1", listOf(sheets)), resolved.trickplay)
         assertEquals(null, resolver.resolve("m1").trickplay)
+    }
+
+    @Test
+    fun withSeveralVersionsThePlayedOnesSheetsAreUsed() = runTest {
+        val twoSources = item.copy(
+            mediaSources = listOf(item.mediaSources!!.first().copy(id = "ms-first"), item.mediaSources!!.first().copy(id = "m1")),
+            trickplay = mapOf("m1" to mapOf("320" to sheets), "ms-first" to mapOf("160" to sheets.copy(width = 160, height = 90))),
+        )
+        val resolved = PlaybackSourceResolver(ItemSource { twoSources }, { testSession }).resolve("m1")
+        assertEquals("ms-first", resolved.mediaSourceId)
+        assertEquals("ms-first", resolved.trickplay?.mediaSourceId)
+        assertEquals(listOf(160), resolved.trickplay?.sheets?.map { it.width })
     }
 
     @Test

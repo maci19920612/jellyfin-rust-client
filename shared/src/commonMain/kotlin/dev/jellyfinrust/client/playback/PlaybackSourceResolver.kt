@@ -62,7 +62,7 @@ class PlaybackSourceResolver(
             subtitles = subtitles,
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
-            trickplay = trickplayOf(item, s.serverUrl),
+            trickplay = trickplayOf(item, s.serverUrl, mediaSource?.id),
         )
     }
 

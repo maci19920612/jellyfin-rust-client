@@ -23,10 +23,13 @@ private val TrickplayInfoDto.version get() = "$interval-${tileWidth}x$tileHeight
 
 private val TrickplayInfoDto.usable get() = thumbnailCount > 0 && interval > 0 && tileWidth > 0 && tileHeight > 0 && width > 0 && height > 0
 
-/** The sheets of [item], if it has usable ones; the item's own media source first, any other otherwise. */
-fun trickplayOf(item: BaseItemDto, serverUrl: String): Trickplay? {
+/**
+ * The sheets of the media source being played, [playedSourceId], if it has usable ones; never
+ * another version's. When the played source is unknown, the item's own.
+ */
+fun trickplayOf(item: BaseItemDto, serverUrl: String, playedSourceId: String? = null): Trickplay? {
     val manifest = item.trickplay ?: return null
-    val source = if (item.id in manifest) item.id else manifest.keys.minOrNull() ?: return null
+    val source = playedSourceId ?: item.id
     val sheets = manifest[source].orEmpty().values.filter { it.usable }.sortedBy { it.width }
     if (sheets.isEmpty()) return null
     return Trickplay(serverUrl, item.id, source, sheets)
