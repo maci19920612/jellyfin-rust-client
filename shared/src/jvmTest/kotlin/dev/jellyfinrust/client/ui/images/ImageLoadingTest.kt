@@ -149,4 +149,27 @@ class ImageLoadingTest {
         assertEquals(2, fetches)
         assertEquals(2, results.count { it is SuccessResult })
     }
+
+    @Test
+    fun aMissingImageIsAskedAgainRatherThanRemembered() = runTest {
+        // An untagged URL stays the same while the server makes the image later: a 404 must not stick.
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                if (answers.getAndIncrement() == 0) {
+                    respond("", HttpStatusCode.NotFound, headersOf(HttpHeaders.CacheControl, "max-age=3600"))
+                } else {
+                    respond(jpeg(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+                }
+            },
+        )
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs)
+        fun request() = ImageRequest.Builder(PlatformContext.INSTANCE).data("http://h/Items/e1/Images/Primary").memoryCachePolicy(coil3.request.CachePolicy.DISABLED).size(100, 100).build()
+
+        assertIs<coil3.request.ErrorResult>(loader.execute(request()))
+        assertIs<SuccessResult>(loader.execute(request()))
+        assertEquals(2, answers.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
 }

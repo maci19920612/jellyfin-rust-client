@@ -5,7 +5,11 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.PlatformContext
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.network.CacheStrategy
 import coil3.network.DeDupeConcurrentRequestStrategy
+import coil3.network.NetworkRequest
+import coil3.network.NetworkResponse
+import coil3.request.Options
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.HttpClient
@@ -40,11 +44,28 @@ fun imageHttpClient(base: HttpClient, authFor: (url: String) -> String?): HttpCl
     )
 }
 
+/**
+ * Coil's default caching, except that only a successful answer is kept. An untagged image URL
+ * stays the same while the server makes the image later, so a 404 kept on disk would hide it for good.
+ */
+@OptIn(ExperimentalCoilApi::class)
+internal object SuccessOnlyCacheStrategy : CacheStrategy {
+    override suspend fun read(cacheResponse: NetworkResponse, networkRequest: NetworkRequest, options: Options) =
+        CacheStrategy.DEFAULT.read(cacheResponse, networkRequest, options)
+
+    override suspend fun write(cacheResponse: NetworkResponse?, networkRequest: NetworkRequest, networkResponse: NetworkResponse, options: Options) =
+        if (networkResponse.code in 200..299 || networkResponse.code == 304) {
+            CacheStrategy.DEFAULT.write(cacheResponse, networkRequest, networkResponse, options)
+        } else {
+            CacheStrategy.WriteResult.DISABLED
+        }
+}
+
 /** Coil with bounded caches: images are requested at display size, so these hold many posters. */
 @OptIn(ExperimentalCoilApi::class)
 fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs): ImageLoader =
     ImageLoader.Builder(context)
-        .components { add(KtorNetworkFetcherFactory(httpClient = { http }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() })) }
+        .components { add(KtorNetworkFetcherFactory(httpClient = { http }, cacheStrategy = { SuccessOnlyCacheStrategy }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() })) }
         .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_CACHE_BYTES).build() }
         .diskCache { DiskCache.Builder().directory(dirs.imageCache.toString().toPath()).maxSizeBytes(DISK_CACHE_BYTES).build() }
         .build()
