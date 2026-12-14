@@ -245,7 +245,6 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
     val state = remember(duration) { SliderState(0f, 0, 0f..duration) }
     state.value = dragged ?: positionMs.toFloat().coerceIn(0f, duration)
     val thumbInset = with(LocalDensity.current) { THUMB_INSET.toPx() }
-    if (trickplay != null) PreloadSheets(trickplay, positionMs)
     // The position the preview shows: under the thumb while dragging, else under a mouse over the bar.
     val previewFraction = dragged?.let { it / duration } ?: hovered
     Box(
@@ -317,7 +316,7 @@ internal fun previewLeft(fraction: Float, barLeft: Float, barWidth: Float, inset
  * when the playing sheet changes.
  */
 @Composable
-private fun PreloadSheets(trickplay: Trickplay, positionMs: Long) {
+internal fun PreloadSheets(trickplay: Trickplay, positionMs: Long) {
     val windowWidth = LocalWindowInfo.current.containerSize.width
     val info = remember(trickplay, windowWidth) { pickTrickplayWidth(trickplay.sheets, windowWidth * 0.2) } ?: return
     val playing = info.tileAt(positionMs).sheet
