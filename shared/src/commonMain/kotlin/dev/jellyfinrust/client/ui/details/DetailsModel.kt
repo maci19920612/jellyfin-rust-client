@@ -3,6 +3,8 @@ package dev.jellyfinrust.client.ui.details
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.ItemSource
+import dev.jellyfinrust.client.data.ItemsByIdSource
+import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.data.appendPage
 import dev.jellyfinrust.client.data.fetchUntilNew
@@ -93,6 +95,11 @@ class SeriesDetailsModel(
     private val seriesId: String,
     context: CoroutineContext = Dispatchers.Main,
     initialSeasonId: String? = null,
+    /** Runs before the refresh when the screen is shown again (see [onShown]). */
+    private val beforeRefresh: suspend () -> Unit = {},
+    /** What playback changed; [onShown] refreshes the loaded episodes among them through [byIds]. */
+    private val changes: WatchStateChanges = WatchStateChanges(),
+    private val byIds: ItemsByIdSource = ItemsByIdSource { emptyList() },
 ) : ScreenModel(context) {
     /** The season to show after a (re)load: the one opened, then the one last picked. */
     private var preferredSeasonId = initialSeasonId
@@ -175,11 +182,60 @@ class SeriesDetailsModel(
                     source.episodePage(seriesId, seasonId, from, LibraryRepository.EPISODE_PAGE_SIZE)
                 }
                 nextEpisodeStart = paged.nextStart
-                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached) }
+                // Append only the new ones to the list as it is now: a refresh may have swapped in newer copies meanwhile.
+                val added = paged.items.drop(shown.size)
+                updateData { d ->
+                    val now = (d.episodes as? Loadable.Ready)?.value ?: shown
+                    val have = now.mapTo(HashSet()) { it.id }
+                    d.copy(episodes = Loadable.Ready(now + added.filter { it.id !in have }), moreEpisodes = !paged.endReached)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 updateData { it.copy(moreEpisodesError = e.message ?: "Couldn't load more episodes") }
+            }
+        }
+    }
+
+    /** Changes up to here are on screen. */
+    private var seen = changes.mark()
+    private var refreshing: Job? = null
+
+    /**
+     * Called each time the screen is shown. The loaded episodes whose watch state playback changed
+     * since (see [WatchStateChanges]) are fetched again in one request, with the series itself,
+     * after [beforeRefresh]; only their watch state is taken over, in place by id, so the pages,
+     * the scroll position and the details the list request brought stay. Nothing played here, no
+     * request. A failed refresh leaves the list as it was, and the next visit tries again.
+     */
+    fun onShown() {
+        val upTo = changes.mark()
+        val loaded = ((current.value as? Loadable.Ready)?.value?.episodes as? Loadable.Ready)?.value
+            ?.mapTo(HashSet()) { it.id }.orEmpty()
+        val changed = changes.changedSince(seen)
+        val episodeIds = changed.filter { it in loaded }
+        if (episodeIds.isEmpty()) {
+            seen = upTo // pages loaded from now on come fresh anyway
+            return
+        }
+        val ids = episodeIds + seriesId
+        refreshing?.cancel()
+        refreshing = scope.launch {
+            try {
+                beforeRefresh()
+                val fresh = ids.chunked(LibraryRepository.PAGE_SIZE).flatMap { byIds.itemsByIds(it) }.associateBy { it.id }
+                fun BaseItemDto.withFreshWatchState() = fresh[id]?.let { copy(userData = it.userData) } ?: this
+                updateData { d ->
+                    d.copy(
+                        series = d.series.withFreshWatchState(),
+                        episodes = (d.episodes as? Loadable.Ready)?.let { Loadable.Ready(it.value.map { e -> e.withFreshWatchState() }) } ?: d.episodes,
+                    )
+                }
+                seen = upTo
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep what's shown; the next visit tries again.
             }
         }
     }

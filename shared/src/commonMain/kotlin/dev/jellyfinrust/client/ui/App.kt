@@ -194,7 +194,11 @@ fun App(graph: AppGraph) {
                                 backdropFor, detailsPosterFor, play, restart,
                             ) { item -> ItemDownloadSlot(item, downloadsById.value, downloadActions) }
                             is Route.Series -> SeriesDetailsScreen(
-                                navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId) },
+                                navigator.model(entry) { // Coming back from the player, the refresh waits for its stop report and takes only the watched episodes.
+                                    SeriesDetailsModel(
+                                        graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId,
+                                        beforeRefresh = graph::awaitPlaybackReports, changes = graph.watchStateChanges, byIds = graph.libraryRepository,
+                                    ) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
                                 onRestartEpisode = restart,
                                 seriesDownloadSlot = { data ->

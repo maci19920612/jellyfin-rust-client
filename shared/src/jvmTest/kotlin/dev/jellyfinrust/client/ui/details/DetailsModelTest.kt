@@ -3,7 +3,10 @@ package dev.jellyfinrust.client.ui.details
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.data.ItemSource
+import dev.jellyfinrust.client.data.ItemsByIdSource
+import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
@@ -304,6 +307,74 @@ class DetailsModelTest {
         m.selectSeason("season-1")
         runCurrent()
         assertIs<Loadable.Ready<*>>((m.state.value as Loadable.Ready).value.episodes)
+    }
+
+    private val changes = WatchStateChanges()
+    private val byIdRequests = mutableListOf<List<String>>()
+    private var byIdFails = false
+    private val waited = mutableListOf<String>()
+    private val byIds = ItemsByIdSource { ids ->
+        byIdRequests += ids
+        if (byIdFails) throw ApiException.Network(IOException("x"))
+        // As a library page has them: no overview, but the new watch state.
+        ids.map { BaseItemDto(id = it, name = "x", userData = UserItemDataDto(playbackPositionTicks = 50_000_000, played = it == "e2")) }
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.refreshing() = SeriesDetailsModel(
+        source, "s1", StandardTestDispatcher(testScheduler),
+        beforeRefresh = { waited += "reports" }, changes = changes, byIds = byIds,
+    )
+
+    private fun SeriesDetailsModel.episodes() = ((state.value as Loadable.Ready).value.episodes as Loadable.Ready).value
+
+    @Test
+    fun comingBackFromWatchingNothingMakesNoRequest() = runTest {
+        val m = refreshing()
+        runCurrent()
+        m.onShown()
+        runCurrent()
+        changes.record(listOf("e3", "s1")) // an episode of another season, not loaded here
+        m.onShown()
+        runCurrent()
+        assertEquals(emptyList(), byIdRequests)
+        assertEquals(emptyList(), waited)
+    }
+
+    @Test
+    fun aWatchedEpisodeIsFetchedAloneAndSwappedInPlaceKeepingItsDetails() = runTest {
+        val m = refreshing()
+        runCurrent()
+        val e2Before = m.episodes()[1]
+        changes.record(listOf("e1", "s1"))
+        m.onShown()
+        runCurrent()
+        assertEquals(listOf("reports"), waited)
+        assertEquals(setOf("e1", "s1"), byIdRequests.single().toSet()) // the episode and its series; not e2
+        val now = m.episodes()
+        assertEquals(listOf("e1", "e2"), now.map { it.id })
+        assertEquals(50_000_000L, now[0].userData?.playbackPositionTicks)
+        assertEquals("Episode e1", now[0].name) // only the watch state is taken over
+        assertEquals(50_000_000L, (m.state.value as Loadable.Ready).value.series.userData?.playbackPositionTicks)
+        assertTrue(now[1] === e2Before)
+        m.onShown()
+        runCurrent()
+        assertEquals(1, byIdRequests.size) // nothing new since
+    }
+
+    @Test
+    fun aFailedRefreshKeepsTheListAndTheNextVisitTriesAgain() = runTest {
+        val m = refreshing()
+        runCurrent()
+        changes.record(listOf("e1", "s1"))
+        byIdFails = true
+        m.onShown()
+        runCurrent()
+        assertEquals(listOf("e1", "e2"), m.episodes().map { it.id })
+        assertEquals(0L, m.episodes()[0].userData?.playbackPositionTicks)
+        byIdFails = false
+        m.onShown()
+        runCurrent()
+        assertEquals(50_000_000L, m.episodes()[0].userData?.playbackPositionTicks)
     }
 }
 

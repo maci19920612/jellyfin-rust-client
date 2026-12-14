@@ -1,6 +1,11 @@
 package dev.jellyfinrust.client.ui.details
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
@@ -107,6 +112,14 @@ class SeriesDetailsUiTest {
         onNodeWithTag("episode.restart.e1").assertIsEnabled().performClick()
         assertEquals(listOf("e1"), restarted)
         assertEquals(emptyList(), played) // the restart is not a tap on the row
+    }
+
+    @Test
+    fun theRestartButtonNamesItsEpisode() = runComposeUiTest {
+        val first = episode("e1", positionTicks = 50_000_000)
+        setContent { JellyfinTheme { SeriesDetailsContent(withRows(first, episode("e2", number = 2, positionTicks = 50_000_000)), { null }, {}, {}, onRestartEpisode = {}) } }
+        onNodeWithTag("episode.restart.e1", useUnmergedTree = true).onChildren().onFirst()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Restart ${episodeLabel(first)} from the beginning")))
     }
 
     @Test

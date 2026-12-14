@@ -153,6 +153,109 @@ class AppUiTest {
         assertEquals("m1", refresh.url.parameters["Ids"]) // just the played movie
     }
 
+    private fun episodeJson(positionTicks: Long) =
+        """{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesId":"s1","RunTimeTicks":600000000,"MediaSources":[{"Id":"ms1"}],""" +
+            """"UserData":{"PlaybackPositionTicks":$positionTicks}}"""
+
+    private fun serveSeries(positionTicks: Long) {
+        server.json("/Users/u1/Items/s1", """{"Id":"s1","Name":"Test Show","Type":"Series"}""")
+        server.json("/Shows/s1/Seasons", """{"Items":[{"Id":"se1","Name":"Season 1","Type":"Season","IndexNumber":1}],"TotalRecordCount":1}""")
+        server.json("/Shows/s1/Episodes", """{"Items":[${episodeJson(positionTicks)}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/e1", episodeJson(positionTicks))
+        server.json("/Users/u1/Items", """{"Items":[${episodeJson(positionTicks)}],"TotalRecordCount":1}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.openApp(player: FakeVideoPlayer): AppGraph {
+        val g = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        runBlocking { g.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(g) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        return g
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.waitForTag(tag: String) =
+        waitUntil { onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun episodeRowsShowTheNewWatchStateAfterPlayback() = runComposeUiTest {
+        serveSeries(positionTicks = 0)
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        runOnIdle { g.navigator.resetTo(Route.Series("s1")) }
+        waitForTag("episode.e1")
+        onNodeWithTag("episode.progress.e1", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("episode.restart.e1", useUnmergedTree = true).assertDoesNotExist()
+
+        onNodeWithTag("episode.e1").performClick()
+        waitUntil { player.opened != null }
+        serveSeries(positionTicks = 300_000_000) // watched on to 50 %
+        onNodeWithTag("player.close").performClick()
+        waitForTag("episode.progress.e1")
+        waitForTag("episode.restart.e1")
+        val refresh = server.requests.filter { it.url.encodedPath == "/Users/u1/Items" }.single()
+        assertEquals("e1,s1", refresh.url.parameters["Ids"]?.split(",")?.sorted()?.joinToString(",")) // just the watched episode and its series
+    }
+
+    @Test
+    fun restartOnAnEpisodePlaysFromTheStartAndARowTapFromTheResumePoint() = runComposeUiTest {
+        serveSeries(positionTicks = 300_000_000)
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        runOnIdle { g.navigator.resetTo(Route.Series("s1")) }
+        waitForTag("episode.restart.e1")
+        onNodeWithTag("episode.restart.e1", useUnmergedTree = true).performClick()
+        waitUntil { player.opened != null }
+        assertEquals(0L, player.opened?.third)
+        onNodeWithTag("player.close").performClick()
+        waitForTag("episode.e1")
+        player.opened = null
+        onNodeWithTag("episode.e1").performClick()
+        waitUntil { player.opened != null }
+        assertEquals(30_000L, player.opened?.third)
+    }
+
+    @Test
+    fun restartOnAMoviePlaysFromTheStartAndPlayFromTheResumePoint() = runComposeUiTest {
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}],"UserData":{"PlaybackPositionTicks":300000000}}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        runOnIdle { g.navigator.resetTo(Route.Movie("m1")) }
+        waitForTag("details.restart")
+        onNodeWithTag("details.restart").performClick()
+        waitUntil { player.opened != null }
+        assertEquals(0L, player.opened?.third)
+        onNodeWithTag("player.close").performClick()
+        waitForTag("details.play")
+        player.opened = null
+        onNodeWithTag("details.play").performClick()
+        waitUntil { player.opened != null }
+        assertEquals(30_000L, player.opened?.third)
+    }
+
+    @Test
+    fun movieDetailsShowRestartAfterWatchingPartOfIt() = runComposeUiTest {
+        fun movie(ticks: Long) = server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}],"UserData":{"PlaybackPositionTicks":$ticks}}""")
+        movie(0)
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        runOnIdle { g.navigator.resetTo(Route.Movie("m1")) }
+        waitForTag("details.play")
+        onNodeWithTag("details.restart").assertDoesNotExist()
+        onNodeWithTag("details.play").performClick()
+        waitUntil { player.opened != null }
+        movie(300_000_000)
+        onNodeWithTag("player.close").performClick()
+        waitForTag("details.restart")
+    }
+
     private fun hasProgress(fraction: Float) = SemanticsMatcher("progress $fraction") { node ->
         node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current?.let { kotlin.math.abs(it - fraction) < 0.001f } == true
     }

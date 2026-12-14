@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,13 +61,14 @@ fun SeriesDetailsScreen(
     posterModel: (BaseItemDto) -> Any?,
     thumbModel: (BaseItemDto) -> Any?,
     onPlayEpisode: (BaseItemDto) -> Unit,
-    onRestartEpisode: (BaseItemDto) -> Unit = {},
+    onRestartEpisode: (BaseItemDto) -> Unit,
     seriesDownloadSlot: @Composable (SeriesData) -> Unit = {},
     seasonDownloadSlot: @Composable (SeriesData) -> Unit = {},
     episodeDownloadSlot: @Composable (BaseItemDto) -> Unit = {},
     available: (BaseItemDto) -> Boolean = { true },
 ) {
     val state by model.state.collectAsState()
+    LaunchedEffect(model) { model.onShown() }
     LoadableContent(state, model::reload) { data ->
         SeriesDetailsContent(
             data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes, model::loadMoreEpisodes,
@@ -157,6 +160,17 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPl
             if (thumb != null) AsyncImage(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
             // The web's still: a check once watched, a bar along the bottom while partly watched.
             if (isPlayed(episode)) CornerBadge(Icons.Filled.Check, "episode.played.${episode.id}", Modifier.align(Alignment.TopEnd).padding(6.dp))
+            // On the still, not beside the title: the title keeps its width on a narrow screen.
+            if (canRestart(episode.userData)) {
+                IconButton(
+                    onClick = onRestart,
+                    enabled = enabled,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 10.dp).size(32.dp)
+                        .background(Color.Black.copy(alpha = 0.6f), CircleShape).testTag("episode.restart.${episode.id}"),
+                ) {
+                    Icon(AppIcons.Replay, contentDescription = "Restart ${episodeLabel(episode)} from the beginning", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
             watchedFraction(episode)?.let {
                 LinearProgressIndicator(
                     progress = { it },
@@ -169,13 +183,6 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPl
             formatRuntime(episode.runTimeTicks)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (canRestart(episode.userData)) {
-                IconButton(onClick = onRestart, enabled = enabled, modifier = Modifier.testTag("episode.restart.${episode.id}")) {
-                    Icon(AppIcons.Replay, contentDescription = "Restart from beginning")
-                }
-            }
-            Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
-        }
+        Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
     }
 }
