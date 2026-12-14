@@ -41,6 +41,10 @@ class PlayerTrickplayUiTest {
     )
     private val seeks = mutableListOf<Long>()
 
+    // The previews create Coil's singleton loader; another test that sets the app's own must find none.
+    @kotlin.test.AfterTest
+    fun resetLoader() = coil3.SingletonImageLoader.reset()
+
     private fun androidx.compose.ui.test.ComposeUiTest.show(state: PlayerUi = ui) = setContent {
         JellyfinTheme {
             Box(Modifier.width(800.dp)) {
