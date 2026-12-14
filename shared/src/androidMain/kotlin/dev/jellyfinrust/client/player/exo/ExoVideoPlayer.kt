@@ -82,9 +82,10 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
         main.post {
             val app = context.applicationContext
             val memoryClass = (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
-            // The buffer's size, not just its length in seconds, is capped: a high bitrate would otherwise fill a small heap.
+            // The buffer's size, not just its length in seconds, is capped: without prioritizing time over size a
+            // high bitrate stops loading at the cap instead of filling a small heap up to the minimum duration.
             val loadControl = DefaultLoadControl.Builder()
-                .setTargetBufferBytes(videoBufferBytes(memoryClass))
+                .setTargetBufferBytes(videoBufferBytes(memoryClass, DefaultLoadControl.DEFAULT_MUXED_BUFFER_SIZE))
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
             exo = ExoPlayer.Builder(app).setLoadControl(loadControl).build().apply {
