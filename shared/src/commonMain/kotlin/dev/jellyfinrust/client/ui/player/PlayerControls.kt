@@ -76,6 +76,7 @@ import dev.jellyfinrust.client.playback.tileDraw
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.BlackholeDecoder
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -328,6 +329,7 @@ internal fun previewLeft(fraction: Float, barLeft: Float, barWidth: Float, inset
  * playing, so a drag finds them there. Nothing is decoded or kept in memory; it runs again only
  * when the playing sheet changes.
  */
+@OptIn(ExperimentalCoilApi::class)
 @Composable
 internal fun PreloadSheets(trickplay: Trickplay, positionMs: Long) {
     val windowWidth = LocalWindowInfo.current.containerSize.width
