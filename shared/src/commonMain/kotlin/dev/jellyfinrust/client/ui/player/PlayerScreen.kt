@@ -57,7 +57,7 @@ fun PlayerScreen(
     surface: @Composable (VideoPlayer, Modifier) -> Unit,
     onClose: () -> Unit,
 ) {
-    // The position ticks twice a second; everything else in the state changes rarely. Split, so a tick
+    // The position ticks every 250 to 500 ms; everything else in the state changes rarely. Split, so a tick
     // reaches only the seek bar and the time texts (which read it lazily), not the whole screen.
     val ui by remember(model) { model.ui.map { it.withoutPosition() }.distinctUntilChanged() }.collectAsState(model.ui.value.withoutPosition())
     val position by remember(model) { model.ui.map { it.player.positionMs }.distinctUntilChanged() }.collectAsState(model.ui.value.player.positionMs)

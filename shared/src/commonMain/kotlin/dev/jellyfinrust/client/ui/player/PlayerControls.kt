@@ -114,9 +114,10 @@ fun PlayerControls(
     /** The playing position. Read lazily, deep in the bar and the time texts, so a tick redraws just those. */
     positionMs: () -> Long = { ui.player.positionMs },
 ) {
-    SideEffect { composedProbe?.invoke() }
     val player = ui.player
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Inside the subcomposed content, where a position read would recompose the whole bar.
+        SideEffect { composedProbe?.invoke() }
         // The web's rules for narrow bars (styles.css): up to 820 px the end time goes and the volume
         // slider shrinks to 68, up to 720 the slider goes too. Without them the fullscreen button fits.
         val barWidth = maxWidth
@@ -210,7 +211,7 @@ fun PlayerControls(
     }
 }
 
-/** Called after every composition of [PlayerControls] itself; tests count it to see that position ticks don't reach it. */
+/** Called after every composition of [PlayerControls]' bar (its subcomposed content); tests count it to see that position ticks don't reach it. */
 internal var composedProbe: (() -> Unit)? = null
 
 /** The text is read here, so a tick redraws this text and not the bar around it. */

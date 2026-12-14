@@ -1,0 +1,69 @@
+package dev.jellyfinrust.client.ui.player
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.PlayMethod
+import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.movie
+import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlinx.coroutines.Dispatchers
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The screen, with a real model: the player's position reaches the bar and the times, and only them. */
+@OptIn(ExperimentalTestApi::class)
+class PlayerScreenPositionUiTest {
+    private val quiet = object : PlaybackReporting {
+        override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long, playMethod: PlayMethod, playSessionId: String?) = Unit
+        override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) = Unit
+        override fun end(positionMs: Long, durationMs: Long, ended: Boolean) = Unit
+    }
+
+    @AfterTest
+    fun clearProbe() {
+        composedProbe = null
+    }
+
+    @Test
+    fun theScreenShowsEachTickInTheBarAndTheTimesWithoutRecomposingTheControls() = runComposeUiTest {
+        val fake = FakeVideoPlayer()
+        val resolved = ResolvedPlayback(movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v"), emptyList(), 0, "ms1")
+        val model = PlayerModel("m1", PlaybackResolver { resolved }, { fake }, quiet, context = Dispatchers.Unconfined, io = Dispatchers.Unconfined)
+        var composed = 0
+        composedProbe = { composed++ }
+        setContent { JellyfinTheme { PlayerScreen(model, surface = { _, _ -> }, onClose = {}) } }
+        fun playing(positionMs: Long, volume: Int = 80) =
+            PlayerState(status = PlayerStatus.Playing, positionMs = positionMs, durationMs = 600_000, volume = volume)
+        fake.state.value = playing(0)
+        waitUntil(timeoutMillis = 5_000) { composed > 0 && fake.state.value.durationMs > 0 }
+        waitForIdle()
+        onNodeWithTag("player.time").assertTextEquals("0:00")
+        val before = composed
+        assertTrue(before > 0, "the probe fires")
+
+        repeat(5) {
+            fake.state.value = playing(positionMs = (it + 1) * 1_000L)
+            waitForIdle()
+        }
+        onNodeWithTag("player.time").assertTextEquals("0:05")
+        onNodeWithTag("player.remaining").assertTextEquals("-9:55")
+        onNodeWithTag("player.seek").assertSeekAt(5_000f, 600_000f)
+        assertEquals(before, composed, "ticks reach neither the controls nor the screen around them")
+
+        fake.state.value = playing(positionMs = 5_000, volume = 30)
+        waitForIdle()
+        assertTrue(composed > before, "a change that is not the position does recompose them")
+        model.dispose()
+    }
+}
