@@ -21,14 +21,14 @@ class StreamingBitrateTest {
     @Test
     fun aSlowLinkIsMeasuredWithOneSmallDownloadAndScaledDown() = runTest {
         val bitrate = meter(link(10)).limit("u")
-        assertEquals(listOf(1_000_000), asked) // 1 MB takes 800 ms at 10 Mbit/s: long enough to trust
+        assertEquals(listOf(500_000), asked) // 500 kB takes 400 ms at 10 Mbit/s: long enough to trust
         assertEquals(7_000_000L, bitrate) // 70%, as the web
     }
 
     @Test
     fun aFastLinkIsMeasuredAgainWithABiggerDownload() = runTest {
         val bitrate = meter(link(400)).limit("u")
-        assertEquals(listOf(1_000_000, 10_000_000, 20_000_000), asked) // 10 MB went by in 200 ms: still short
+        assertEquals(listOf(500_000, 2_000_000, 4_000_000), asked) // still short, so asked again, up to 4 MB
         assertEquals(StreamingBitrate.MAX_BITRATE, bitrate) // 280 Mbit/s is over the cap
     }
 
@@ -75,8 +75,24 @@ class StreamingBitrateTest {
     }
 
     @Test
+    fun aDownloadThatRanOutOfTimeCountsWhatArrivedOverTheTimeItTookAndIsKept() = runTest {
+        var calls = 0
+        // 100 kB in the 8 s the test was given: 100 kbit/s, which is what the link does.
+        val m = meter { calls++; clock += 8_000; 100_000 }
+        assertEquals(StreamingBitrate.MIN_BITRATE, m.limit("u")) // 70 kbit/s is under the floor, and it is not the default
+        m.limit("u")
+        assertEquals(1, calls) // not repeated for every play
+    }
+
+    @Test
+    fun aShortReadStopsTheRampAtOnce() = runTest {
+        meter { size -> asked += size; clock += 100; (size / 4).toLong() }.limit("u")
+        assertEquals(listOf(500_000), asked)
+    }
+
+    @Test
     fun aShortReadCountsOnlyWhatArrived() = runTest {
         val bitrate = meter { size -> clock += 1_000; (size / 2).toLong() }.limit("u")
-        assertEquals(2_800_000L, bitrate) // 500 kB in 1 s is 4 Mbit/s, 70% of it
+        assertEquals(1_400_000L, bitrate) // 250 kB of the 500 kB in 1 s is 2 Mbit/s, 70% of it
     }
 }

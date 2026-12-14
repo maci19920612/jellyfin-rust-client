@@ -30,6 +30,7 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlinx.io.IOException
 import kotlinx.serialization.KSerializer
@@ -345,16 +346,18 @@ class JellyfinApi(
     }
 
     /**
-     * Downloads [size] bytes from the server's bitrate test and returns how many arrived; they are
-     * read and dropped, never held. The caller times it.
+     * Downloads [size] bytes from the server's bitrate test and returns how many arrived; they are read and dropped, never held.
+     * Past [timeoutMs] it stops and returns what it has (not an error: that is how slow the link is), and the caller, which times it,
+     * takes bytes over time.
      */
     suspend fun bitrateTestDownload(size: Int, timeoutMs: Long = BITRATE_TEST_TIMEOUT_MS): Long {
         val c = creds()
-        val total = try {
+        return try {
             http.prepareGet("${c.baseUrl}/Playback/BitrateTest") {
                 auth(c.token)
                 parameter("Size", size)
-                timeout { requestTimeoutMillis = timeoutMs }
+                // The budget below ends the read; this only bounds a server that never answers at all.
+                timeout { requestTimeoutMillis = timeoutMs * 2 }
             }.execute { response ->
                 when {
                     response.status == HttpStatusCode.Unauthorized -> {
@@ -367,10 +370,12 @@ class JellyfinApi(
                 val channel = response.bodyAsChannel()
                 val buffer = ByteArray(BITRATE_TEST_CHUNK)
                 var read = 0L
-                while (true) {
-                    val n = channel.readAvailable(buffer, 0, buffer.size)
-                    if (n < 0) break
-                    read += n
+                withTimeoutOrNull(timeoutMs) {
+                    while (true) {
+                        val n = channel.readAvailable(buffer, 0, buffer.size)
+                        if (n < 0) break
+                        read += n
+                    }
                 }
                 read
             }
@@ -381,7 +386,6 @@ class JellyfinApi(
         } catch (e: Exception) {
             throw ApiException.Network(e)
         }
-        return total
     }
 
     /** The playback reports go out as [session] (the one the playback started in), or the current one. */

@@ -44,8 +44,9 @@ class StreamingBitrate(
             val elapsed = (now() - start).coerceAtLeast(1)
             val rate = bytes * 8 * 1000 / elapsed
             if (bytes <= 0) return null
-            if (elapsed >= TRUSTED_MS || size >= MAX_SIZE) return rate
-            size = (size * 10).coerceAtMost(MAX_SIZE)
+            // Long enough, big enough, or cut short (what arrived over the time it took is what the link does): no more asking.
+            if (elapsed >= TRUSTED_MS || size >= MAX_SIZE || bytes < size) return rate
+            size = (size * 4).coerceAtMost(MAX_SIZE)
         }
     }
 
@@ -55,8 +56,8 @@ class StreamingBitrate(
         const val DEFAULT_BITRATE = MAX_BITRATE
         const val MIN_BITRATE = 500_000L
         private const val SHARE_PERCENT = 70
-        private const val FIRST_SIZE = 1_000_000
-        private const val MAX_SIZE = 20_000_000
+        private const val FIRST_SIZE = 500_000
+        private const val MAX_SIZE = 4_000_000
         private const val TRUSTED_MS = 300L
         private const val KEEP_MS = 20 * 60_000L
         private const val RETRY_AFTER_FAILURE_MS = 60_000L

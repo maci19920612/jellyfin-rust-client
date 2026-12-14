@@ -9,7 +9,10 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import io.ktor.utils.io.writeFully
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -121,6 +124,21 @@ class PlaybackInfoApiTest {
         server.on("/Playback/BitrateTest") { respond(ByteArray(300_000), HttpStatusCode.OK) }
         assertEquals(300_000L, api.bitrateTestDownload(300_000))
         assertEquals("300000", server.requests.single().url.parameters["Size"])
+    }
+
+    @Test
+    fun aBitrateTestThatRunsOutOfTimeReturnsWhatArrivedInsteadOfFailing() = runBlocking {
+        server.on("/Playback/BitrateTest") {
+            val channel = io.ktor.utils.io.ByteChannel(autoFlush = true)
+            kotlinx.coroutines.GlobalScope.launch {
+                channel.writeFully(ByteArray(100_000))
+                kotlinx.coroutines.awaitCancellation()
+            }
+            respond(channel, HttpStatusCode.OK)
+        }
+        val started = System.nanoTime()
+        assertEquals(100_000L, api.bitrateTestDownload(4_000_000, timeoutMs = 300))
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000)
     }
 
     @Test
