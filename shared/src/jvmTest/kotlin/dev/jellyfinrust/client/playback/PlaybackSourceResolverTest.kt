@@ -118,6 +118,24 @@ class PlaybackSourceResolverTest {
         assertEquals(100_000L, resolved.startPositionMs) // where it was left offline
     }
 
+    private val sheets = dev.jellyfinrust.client.api.TrickplayInfoDto(320, 180, 10, 10, 6, 10_000, 593)
+
+    @Test
+    fun aStreamedItemWithTrickplayCarriesItsSheets() = runTest {
+        val withSheets = item.copy(trickplay = mapOf("m1" to mapOf("320" to sheets)))
+        val resolved = PlaybackSourceResolver(ItemSource { withSheets }, { testSession }).resolve("m1")
+        assertEquals(Trickplay("http://h", "m1", "m1", listOf(sheets)), resolved.trickplay)
+        assertEquals(null, resolver.resolve("m1").trickplay)
+    }
+
+    @Test
+    fun aDownloadShowsNoPreview() = runTest {
+        // Sheets are not saved with a download, and the server may not be there: the seek bar shows no preview.
+        val withSheets = item.copy(trickplay = mapOf("m1" to mapOf("320" to sheets)))
+        val resolved = PlaybackSourceResolver(ItemSource { withSheets }, { testSession }, local = { downloaded }).resolve("m1")
+        assertEquals(null, resolved.trickplay)
+    }
+
     @Test
     fun withoutASessionADownloadStillPlays() = runTest {
         val resolved = PlaybackSourceResolver(ItemSource { error("not asked") }, { null }, local = { downloaded }).resolve("m1")

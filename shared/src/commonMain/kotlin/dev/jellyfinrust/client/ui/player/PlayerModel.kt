@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.Trickplay
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.ui.details.episodeLabel
@@ -41,6 +42,8 @@ data class PlayerUi(
     /** The episode before and after the playing one (null: none, or not known yet); the buttons are disabled without them. */
     val previous: EpisodeLink? = null,
     val next: EpisodeLink? = null,
+    /** The sheets of frames the seek bar previews a position with; null when there are none (also for a download). */
+    val trickplay: Trickplay? = null,
 )
 
 /**
@@ -143,7 +146,7 @@ class PlayerModel(
 
     /** Opens what was resolved, reports its start and looks up the episodes around it. */
     private fun present(player: VideoPlayer, resolved: ResolvedPlayback) {
-        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null) }
+        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay) }
         player.open(resolved.source, resolved.subtitles, resolved.startPositionMs)
         playing = resolved
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
@@ -184,7 +187,7 @@ class PlayerModel(
         lastLoadedPositionMs = null
         currentId = link.id
         player.stop()
-        current.update { it.copy(previous = null, next = null, error = null, controlsVisible = true) }
+        current.update { it.copy(previous = null, next = null, trickplay = null, error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
                 resolver.resolve(link.id)

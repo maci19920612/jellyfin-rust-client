@@ -487,6 +487,21 @@ class PlayerModelTest {
     }
 
     @Test
+    fun theResolvedTrickplayShowsInTheUiAndIsDroppedWhileSwitching() = runTest {
+        val tp = dev.jellyfinrust.client.playback.Trickplay(
+            "http://h", "e1", "e1", listOf(dev.jellyfinrust.client.api.TrickplayInfoDto(320, 180, 10, 10, 6, 10_000, 1)),
+        )
+        val m = model(resolver = { id -> episodeResolver.resolve(id).copy(trickplay = tp.copy(itemId = id)) }, startId = "e1", episodes = { _, _ -> series })
+        runCurrent()
+        assertEquals("e1", m.ui.value.trickplay?.itemId)
+        m.onAction(PlayerAction.NextEpisode)
+        assertEquals(null, m.ui.value.trickplay)
+        runCurrent()
+        assertEquals("e2", m.ui.value.trickplay?.itemId)
+        m.dispose()
+    }
+
+    @Test
     fun nextStopsTheEpisodeAndPlaysTheNextFromTheStartEvenWithASavedPosition() = runTest {
         val m = episodeModel("e1")
         runCurrent()

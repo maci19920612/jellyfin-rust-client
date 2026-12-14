@@ -17,6 +17,8 @@ data class ResolvedPlayback(
     val subtitles: List<ExternalSubtitle>,
     val startPositionMs: Long,
     val mediaSourceId: String?,
+    /** The seek bar's preview sheets; none for a download (they are not saved with it) or an item without any. */
+    val trickplay: Trickplay? = null,
 )
 
 fun interface PlaybackResolver {
@@ -60,6 +62,7 @@ class PlaybackSourceResolver(
             subtitles = subtitles,
             startPositionMs = chooseStartPositionMs(local = null, server = item.userData),
             mediaSourceId = mediaSource?.id,
+            trickplay = trickplayOf(item, s.serverUrl),
         )
     }
 
