@@ -30,10 +30,12 @@ private val monotonicMs: () -> Long = { start.elapsedNow().inWholeMilliseconds }
 
 private const val MEMORY_CACHE_BYTES = 64L * 1024 * 1024
 
+/** Coil's own share of what the device allows an app (20 % of the memory class on Android in Coil 3.7, 15 % on a low-RAM device). */
+internal fun coilMemoryShare(context: PlatformContext): Long = MemoryCache.Builder().maxSizePercent(context).build().maxSize.toLong()
+
 /**
- * The decoded-image memory cache: Coil's share of what the device allows an app (a quarter of the
- * memory class on Android, 15 % on a low-RAM device) up to 64 MB. A fixed 64 MB takes a third of a
- * 192 MB app heap on a budget tablet and invites out-of-memory kills.
+ * The decoded-image memory cache: the platform's share up to 64 MB. Bitmaps are native memory from
+ * API 26, so this is not the Java heap, but a fixed 64 MB is still a large part of a budget tablet's RAM.
  */
 internal fun imageMemoryCacheBytes(platformDefault: Long): Long = platformDefault.coerceAtMost(MEMORY_CACHE_BYTES)
 private const val DISK_CACHE_BYTES = 200L * 1024 * 1024
@@ -117,12 +119,15 @@ internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: 
 
 /** Coil with bounded caches: images are requested at display size, so these hold many posters. */
 @OptIn(ExperimentalCoilApi::class)
-fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs, nowMs: () -> Long = monotonicMs): ImageLoader =
+fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs, nowMs: () -> Long = monotonicMs,
+    /** What the platform would give the memory cache; injected so a test can stand in for a small device. */
+    platformMemoryBytes: (PlatformContext) -> Long = ::coilMemoryShare,
+): ImageLoader =
     ImageLoader.Builder(context)
         .components {
             add(NotFoundMemory(nowMs))
             add(KtorNetworkFetcherFactory(httpClient = { http }, cacheStrategy = { SuccessOnlyCacheStrategy }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }))
         }
-        .memoryCache { MemoryCache.Builder().maxSizeBytes(imageMemoryCacheBytes(MemoryCache.Builder().maxSizePercent(context).build().maxSize.toLong())).build() }
+        .memoryCache { MemoryCache.Builder().maxSizeBytes(imageMemoryCacheBytes(platformMemoryBytes(context))).build() }
         .diskCache { DiskCache.Builder().directory(dirs.imageCache.toString().toPath()).maxSizeBytes(DISK_CACHE_BYTES).build() }
         .build()

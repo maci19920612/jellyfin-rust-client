@@ -92,16 +92,19 @@ class ImageLoadingTest {
 
     @Test
     fun theMemoryCacheNeverExceedsWhatThePlatformWouldGiveIt() {
-        // A budget phone's share of the heap (Coil: a quarter of the memory class, 15 % on low-RAM devices) is below the cap.
+        // A budget phone's share of the heap (Coil 3.7: 20 % of the memory class, 15 % on low-RAM devices) is below the cap.
         assertEquals(48L * 1024 * 1024, imageMemoryCacheBytes(platformDefault = 48L * 1024 * 1024))
         assertEquals(64L * 1024 * 1024, imageMemoryCacheBytes(platformDefault = 512L * 1024 * 1024))
     }
 
     @Test
-    fun theLoaderUsesTheScaledMemoryCache() {
+    fun theLoaderUsesThePlatformsShareOfMemoryWhenItIsSmall() {
         val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
-        val loader = buildImageLoader(PlatformContext.INSTANCE, createHttpClient(MockEngine { error("no network") }), dirs)
-        assertEquals(imageMemoryCacheBytes(MemoryCache.Builder().maxSizePercent(PlatformContext.INSTANCE).build().maxSize.toLong()), loader.memoryCache!!.maxSize.toLong())
+        val loader = buildImageLoader(
+            PlatformContext.INSTANCE, createHttpClient(MockEngine { error("no network") }), dirs,
+            platformMemoryBytes = { 10L * 1024 * 1024 },
+        )
+        assertEquals(10L * 1024 * 1024, loader.memoryCache!!.maxSize.toLong())
     }
 
     @Test
