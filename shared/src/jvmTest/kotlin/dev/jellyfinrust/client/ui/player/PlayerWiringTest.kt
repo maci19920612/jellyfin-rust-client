@@ -176,4 +176,42 @@ class PlayerWiringTest {
         assertEquals(listOf("progress answered", "stopped answered", "logout"), synchronized(events) { events.toList() })
         scope.cancel()
     }
+
+    @Test
+    fun theSleepTimerSendsTheStopReportBeforeExitingAndResetsTheBackStack() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        val stopped = AtomicBoolean(false)
+        server.on("/Sessions/Playing/Stopped") {
+            delay(200)
+            stopped.set(true)
+            respond("", HttpStatusCode.NoContent)
+        }
+        val stoppedAtExit = CompletableDeferred<Boolean>()
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val platform = FakePlatformServices(player = player, sleepMinuteMs = 1, onExit = { stoppedAtExit.complete(stopped.get()); true })
+        val graph = AppGraph.create(platform, scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        graph.navigator.resetTo(Route.Home)
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Movie("m1"))
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 30_000, durationMs = 60_000)
+        withTimeout(2_000) { model.ui.first { it.player.status == PlayerStatus.Playing } }
+
+        withContext(Dispatchers.Main) { model.setSleepTimer(30) } // 30 ms
+
+        assertTrue(withTimeout(5_000) { stoppedAtExit.await() }, "the stop report reached the server before the app exited")
+        withTimeout(2_000) { while (graph.navigator.canGoBack) delay(10) }
+        assertEquals(Route.Home, graph.navigator.current.route)
+        assertTrue("stop" in player.calls)
+        scope.cancel()
+    }
 }

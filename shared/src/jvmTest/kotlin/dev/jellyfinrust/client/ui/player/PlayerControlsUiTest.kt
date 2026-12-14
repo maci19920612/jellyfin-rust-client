@@ -310,4 +310,19 @@ class PlayerControlsUiTest {
         assertEquals("45s", formatSleepRemaining(45_000))
         assertEquals("0s", formatSleepRemaining(0))
     }
+
+    @Test
+    fun theButtonDescribesTheTimeLeft() = runComposeUiTest {
+        show(ui.copy(sleepDeadlineMs = 1_000_000L + 29 * 60_000 + 30_000))
+        onNodeWithContentDescription("Sleep timer, 30m left").assertIsDisplayed()
+    }
+
+    @Test
+    fun theChosenDurationIsCheckedWhileATimerRuns() = runComposeUiTest {
+        show(ui.copy(sleepDeadlineMs = 1_000_000L + 59 * 60_000 + 30_000, sleepMinutes = 60))
+        onNodeWithTag("player.sleepMenu").performClick()
+        onNodeWithTag("player.sleep.60").assertIsSelected()
+        onNodeWithTag("player.sleep.30").assertIsNotSelected()
+        onNodeWithTag("player.sleep.off").assertIsNotSelected()
+    }
 }

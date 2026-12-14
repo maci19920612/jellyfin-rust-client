@@ -3,7 +3,6 @@ package dev.jellyfinrust.client.platform
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.view.WindowManager
 import java.io.File
 import android.os.Build
 import androidx.compose.runtime.Composable
@@ -40,13 +39,12 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
     var activity: Activity? = null
 
     /**
-     * Clears keep-screen-on (the player's view sets it; leaving the player has already removed it) and
-     * removes the task, so the app is gone from the recents too.
+     * Removes the task, so the app is gone from the recents too. Keep-screen-on needs no clearing: it
+     * is a flag of the player's view, which is gone once the player screen is.
      */
     override fun exitApp(): Boolean {
         val a = activity ?: return false
         a.runOnUiThread {
-            a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             a.finishAndRemoveTask()
         }
         return true
@@ -60,7 +58,7 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
         get() {
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             if (!debuggable) return 60_000L
-            return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrDefault(60_000L)
+            return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrNull()?.takeIf { it > 0 } ?: 60_000L
         }
 
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)

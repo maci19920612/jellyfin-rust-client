@@ -829,6 +829,19 @@ class PlayerModelTest {
         runCurrent()
         assertFalse("exit" in reporter.events)
     }
+
+    @Test
+    fun theChosenSleepDurationIsKeptWhileItRuns() = runTest {
+        val m = model()
+        runCurrent()
+        m.setSleepTimer(120)
+        runCurrent()
+        assertEquals(120, m.ui.value.sleepMinutes)
+        m.setSleepTimer(null)
+        runCurrent()
+        assertNull(m.ui.value.sleepMinutes)
+        m.dispose()
+    }
 }
 
 private class FakeReporter : PlaybackReporting {

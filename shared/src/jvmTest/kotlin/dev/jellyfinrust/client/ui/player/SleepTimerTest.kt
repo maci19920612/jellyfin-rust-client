@@ -69,11 +69,13 @@ class SleepTimerTest {
         val t = SleepTimer(CoroutineScope(StandardTestDispatcher(testScheduler) + kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job])), { testScheduler.currentTime + skew }) {
             expired += testScheduler.currentTime
         }
-        t.start(60_000)
+        t.start(3_600_000)
         runCurrent()
-        skew = 60_000
-        advanceTimeBy(60_000)
+        skew = 3_600_000
+        // delay() would still wait an hour; the timer looks at the clock again after one step.
+        advanceTimeBy(SleepTimer.CHECK_MS)
         runCurrent()
         assertEquals(1, expired.size)
+        assert(testScheduler.currentTime <= SleepTimer.CHECK_MS)
     }
 }

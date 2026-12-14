@@ -47,6 +47,8 @@ data class PlayerUi(
     val trickplay: Trickplay? = null,
     /** When the sleep timer ends playback, in epoch ms; null when none is set. */
     val sleepDeadlineMs: Long? = null,
+    /** The duration chosen in the sleep menu, in minutes, while a timer runs. */
+    val sleepMinutes: Int? = null,
     /** The sleep timer ended playback and the app could not exit: the screen leaves the player. */
     val sleepExpired: Boolean = false,
 )
@@ -119,7 +121,7 @@ class PlayerModel(
     private val sleepTimer = SleepTimer(scope, sleepClock, ::fallAsleep)
 
     init {
-        scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d) } } }
+        scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d, sleepMinutes = if (d == null) null else it.sleepMinutes) } } }
         scope.launch { start() }
         scope.launch {
             window.isFullscreen.collect { fs ->
@@ -276,6 +278,7 @@ class PlayerModel(
 
     /** Sets the sleep timer to [minutes] from now, replacing a running one; null cancels it. */
     fun setSleepTimer(minutes: Int?) {
+        current.update { it.copy(sleepMinutes = minutes) }
         if (minutes == null) sleepTimer.cancel() else sleepTimer.start(minutes * sleepMinuteMs)
     }
 

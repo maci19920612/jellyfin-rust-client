@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.player
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
+import dev.jellyfinrust.client.ui.navigation.Route
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
@@ -34,7 +35,12 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
         offline = offlineFlag(graph.connectivity.state),
         sleepMinuteMs = graph.platform.sleepMinuteMs,
         afterStop = graph::awaitPlaybackReports, // bounded: the stop report is on its way before the app quits
-        exitApp = graph.platform::exitApp,
+        exitApp = {
+            val exited = graph.platform.exitApp()
+            // Back to the root, disposing every screen: the warm app a relaunch finds starts as a cold start does.
+            graph.navigator.resetTo(if (session() == null) Route.Login else Route.Home)
+            exited
+        },
     )
 }
 

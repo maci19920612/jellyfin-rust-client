@@ -18,7 +18,10 @@ class FakePlatformServices(
     override val dirs: AppDirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-test-${System.nanoTime()}")),
     private val player: VideoPlayer? = null,
     private val database: () -> RoomDatabase.Builder<AppDatabase> = { Room.inMemoryDatabaseBuilder<AppDatabase>() },
+    override val sleepMinuteMs: Long = 60_000L,
+    private val onExit: () -> Boolean = { true },
 ) : PlatformServices {
+    override fun exitApp(): Boolean = onExit()
     override val deviceName = "Test"
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
     override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> = database()
