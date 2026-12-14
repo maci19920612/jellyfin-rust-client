@@ -5,9 +5,15 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.Fields
 import dev.jellyfinrust.client.api.ItemsResult
 import dev.jellyfinrust.client.api.JellyfinApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -58,8 +64,42 @@ class LibraryRepository(
     private val connectivity: Connectivity,
     private val cache: LibraryCache? = null,
 ) : HomeSource, PageSource, ItemsByIdSource, SeriesSource {
-    /** The libraries this client can browse: movies and shows. */
-    suspend fun libraries(): List<BaseItemDto> = saved("views", ITEM_LIST, { it }) {
+    /**
+     * The libraries this client can browse: movies and shows. The home, the sidebar and the background
+     * sync ask at start-up together: calls made while one is in flight share its answer, one request.
+     */
+    suspend fun libraries(): List<BaseItemDto> {
+        while (true) {
+            val (call, leader) = librariesLock.withLock {
+                librariesCall?.let { it to false } ?: (CompletableDeferred<List<BaseItemDto>>().also { librariesCall = it } to true)
+            }
+            if (!leader) {
+                try {
+                    return call.await()
+                } catch (_: LeaderCancelled) {
+                    continue // the caller that was fetching went away: ask again (perhaps as the leader)
+                }
+            }
+            try {
+                return fetchLibraries().also { call.complete(it) }
+            } catch (e: CancellationException) {
+                call.completeExceptionally(LeaderCancelled())
+                throw e
+            } catch (e: Throwable) {
+                call.completeExceptionally(e)
+                throw e
+            } finally {
+                withContext(NonCancellable) { librariesLock.withLock { if (librariesCall === call) librariesCall = null } }
+            }
+        }
+    }
+
+    private val librariesLock = Mutex()
+    private var librariesCall: CompletableDeferred<List<BaseItemDto>>? = null
+
+    private class LeaderCancelled : Exception()
+
+    private suspend fun fetchLibraries(): List<BaseItemDto> = saved("views", ITEM_LIST, { it }) {
         api.userViews().filter { it.collectionType in BROWSABLE }.distinctBy { it.id }
     }
 

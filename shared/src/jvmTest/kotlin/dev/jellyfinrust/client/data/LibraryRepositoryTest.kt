@@ -16,6 +16,7 @@ import dev.jellyfinrust.client.testing.series
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -59,6 +60,41 @@ class LibraryRepositoryTest {
         )
         assertEquals(2, repo.episodeCount("s1"))
         assertEquals(setOf("e1", "e2"), repo.seasonEpisodeIds("s1", "season-1"))
+    }
+
+    @Test
+    fun librariesAskedAtOnceAreFetchedOnce() = runTest {
+        val (repo) = repo()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        server.on("/UserViews") {
+            gate.await()
+            respond(items(listOf(library("l1", "Movies", "movies"))), HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"))
+        }
+        val calls = List(3) { this.async { repo.libraries() } }
+        runCurrent()
+        gate.complete(Unit)
+        assertEquals(List(3) { listOf("Movies") }, calls.map { c -> c.await().map { it.name } })
+        assertEquals(1, server.requests.count { it.url.encodedPath == "/UserViews" }, "the home, the sidebar and the sync share one request")
+        repo.libraries()
+        assertEquals(2, server.requests.count { it.url.encodedPath == "/UserViews" }, "a later call asks again")
+    }
+
+    @Test
+    fun aCancelledLibrariesCallDoesNotFailTheOthersWaitingOnIt() = runTest {
+        val (repo) = repo()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        server.on("/UserViews") {
+            gate.await()
+            respond(items(listOf(library("l1", "Movies", "movies"))), HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"))
+        }
+        val first = this.async { repo.libraries() }
+        runCurrent()
+        val second = this.async { repo.libraries() }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        assertEquals(listOf("Movies"), second.await().map { it.name })
     }
 
     @Test
