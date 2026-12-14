@@ -4,6 +4,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.HttpClient
@@ -41,7 +42,7 @@ fun imageHttpClient(base: HttpClient, authFor: (url: String) -> String?): HttpCl
 /** Coil with bounded caches: images are requested at display size, so these hold many posters. */
 fun buildImageLoader(context: PlatformContext, http: HttpClient, dirs: AppDirs): ImageLoader =
     ImageLoader.Builder(context)
-        .components { add(KtorNetworkFetcherFactory(httpClient = { http })) }
+        .components { add(KtorNetworkFetcherFactory(httpClient = { http }, concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() })) }
         .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_CACHE_BYTES).build() }
         .diskCache { DiskCache.Builder().directory(dirs.imageCache.toString().toPath()).maxSizeBytes(DISK_CACHE_BYTES).build() }
         .build()
