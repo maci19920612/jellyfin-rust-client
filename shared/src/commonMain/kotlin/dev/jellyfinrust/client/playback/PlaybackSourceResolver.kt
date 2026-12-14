@@ -127,7 +127,7 @@ class PlaybackSourceResolver(
             var out = link
             fun add(param: String) { out += (if ('?' in out) "&" else "?") + param }
             // A picture larger than the device decodes is scaled down (unless the link says a size); any size turns off the server's H.264 stream copy, so a picture that fits asks for none.
-            if (size != null && exceeds(streams, size)) out = boundedTo(out, turnedLikeThePicture(streams, size))
+            if (size != null && exceeds(streams, size)) out = boundedTo(out, fittedSize(streams, size))
             if (shift != null) add(shift)
             out
         }
@@ -226,7 +226,7 @@ class PlaybackSourceResolver(
 
     /**
      * [link] with its MaxWidth and MaxHeight brought down to [size], or added: upstream Jellyfin copies the profile's orientation-free
-     * bound (1920 x 1920) into the link, which would let a 4:3 picture through at 1920 x 1440. A smaller size the link asks for stays.
+     * bound (1920 x 1920) into the link. A smaller size the link asks for stays.
      */
     private fun boundedTo(link: String, size: Pair<Int, Int>): String {
         val base = link.substringBefore('?')
@@ -248,18 +248,28 @@ class PlaybackSourceResolver(
         return base + "?" + params.joinToString("&")
     }
 
-    /** [size] turned round for a portrait picture, so it is scaled to 1080 x 1920 and not 612 x 1088 (the server scales by height). */
-    private fun turnedLikeThePicture(streams: List<MediaStream>, size: Pair<Int, Int>): Pair<Int, Int> {
-        val video = streams.firstOrNull { it.type == "Video" }
-        return if ((video?.height ?: 0) > (video?.width ?: 0)) size.second to size.first else size
+    /** The picture's size as it is shown: the stored one turned for a rotation of 90 or 270 degrees (upstream rotates before it scales; rust-impl sends none). */
+    private fun displayedSize(streams: List<MediaStream>): Pair<Int, Int>? {
+        val video = streams.firstOrNull { it.type == "Video" } ?: return null
+        val w = video.width ?: return null
+        val h = video.height ?: return null
+        return if (kotlin.math.abs(video.rotation ?: 0) % 180 == 90) h to w else w to h
     }
 
-    /** Whether the video is known to be larger than [size] (width, height); a picture of unknown size is not. */
+    /**
+     * The size to ask a transcode for: the picture fitted into [size] (turned round for a portrait one) keeping its shape, as a width
+     * and a height. The server scales by height only, so a height that already keeps the width inside the bound lands inside it.
+     */
+    private fun fittedSize(streams: List<MediaStream>, size: Pair<Int, Int>): Pair<Int, Int> {
+        val (w, h) = displayedSize(streams) ?: return size
+        val box = if (h > w) size.second to size.first else size
+        val fitted = (box.first.toLong() * h / w).coerceAtMost(box.second.toLong()).toInt() and 1.inv()
+        return box.first to fitted.coerceAtLeast(2)
+    }
+
+    /** Whether the video is known to be larger than [size] (width, height) as shown, either way round; a picture of unknown size is not. */
     private fun exceeds(streams: List<MediaStream>, size: Pair<Int, Int>): Boolean {
-        val video = streams.firstOrNull { it.type == "Video" } ?: return false
-        val w = video.width ?: 0
-        val h = video.height ?: 0
-        // A picture that fits either way round fits (a portrait one turned over).
+        val (w, h) = displayedSize(streams) ?: return false
         return !((w <= size.first && h <= size.second) || (w <= size.second && h <= size.first))
     }
 

@@ -94,8 +94,8 @@ class PlaybackNegotiationTest {
         assertEquals(2, r.audioStreamIndex)
     }
 
-    private fun sized(reply: PlaybackInfoResponse, size: Pair<Int, Int>?, picture: Pair<Int, Int>? = 3840 to 2160): PlaybackSourceResolver {
-        val video = MediaStream(0, "Video", "hevc", width = picture?.first, height = picture?.second)
+    private fun sized(reply: PlaybackInfoResponse, size: Pair<Int, Int>?, picture: Pair<Int, Int>? = 3840 to 2160, rotation: Int? = null): PlaybackSourceResolver {
+        val video = MediaStream(0, "Video", "hevc", width = picture?.first, height = picture?.second, rotation = rotation)
         val source = ItemSource { item.copy(mediaSources = listOf(MediaSourceInfo("ms1", "matroska", mediaStreams = listOf(video) + streams.drop(1)))) }
         return PlaybackSourceResolver(
             source, { testSession },
@@ -106,7 +106,7 @@ class PlaybackNegotiationTest {
     @Test
     fun aTranscodeOfAPictureLargerThanTheDeviceDecodesIsScaledDown() = runTest {
         val r = sized(transcodeOnly, 1920 to 1088).resolve("m1")
-        assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1088"), r.source.toString())
+        assertTrue((r.source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1080"), r.source.toString()) // 16:9 in 1920 x 1088 is 1920 x 1080
         // A link that already says it is left alone; so is a device with no limit, and a direct play.
         val own = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&maxWidth=1280&MaxHeight=720"}],"PlaySessionId":"p"}""")
         assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&maxWidth=1280&MaxHeight=720", (sized(own, 1920 to 1088).resolve("m1").source as PlaybackSource.Remote).url)
@@ -131,8 +131,36 @@ class PlaybackNegotiationTest {
         val upstream = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1920&MaxHeight=1920"}],"PlaySessionId":"p"}""")
         assertEquals("http://h/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1088&MaxHeight=1920", (sized(upstream, 1920 to 1088, 2160 to 3840).resolve("m1").source as PlaybackSource.Remote).url)
         assertTrue((sized(transcodeOnly, 1920 to 1088, 2160 to 3840).resolve("m1").source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1088&MaxHeight=1920"))
-        // A landscape picture keeps the bound as it is.
-        assertTrue((sized(transcodeOnly, 1920 to 1088, 3840 to 2160).resolve("m1").source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1088"))
+        // A landscape picture is fitted into the bound too: rust-impl scales by height only, so 3840 x 2160 at MaxHeight 1088 would come out 1934 wide.
+        assertTrue((sized(transcodeOnly, 1920 to 1088, 3840 to 2160).resolve("m1").source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1920&MaxHeight=1080"))
+    }
+
+    private suspend fun urlOf(picture: Pair<Int, Int>, rotation: Int? = null, size: Pair<Int, Int> = 1920 to 1088) =
+        (sized(transcodeOnly, size, picture, rotation).resolve("m1").source as PlaybackSource.Remote).url
+
+    @Test
+    fun aPictureIsFittedIntoTheBoundKeepingItsShapeSoTheServersHeightOnlyScalingLandsInside() = runTest {
+        // Portrait wider than 9:16: 2880 x 3840 at MaxHeight 1920 would come out 1440 wide; fitted into 1088 x 1920 it is 1088 x 1450.
+        assertTrue(urlOf(2880 to 3840).endsWith("&MaxWidth=1088&MaxHeight=1450"), urlOf(2880 to 3840))
+        assertTrue(urlOf(1440 to 1920).endsWith("&MaxWidth=1088&MaxHeight=1450"), urlOf(1440 to 1920))
+        assertTrue(urlOf(2160 to 3840).endsWith("&MaxWidth=1088&MaxHeight=1920"))
+        assertTrue(urlOf(3840 to 2160).endsWith("&MaxWidth=1920&MaxHeight=1080"))
+        // A 2160 square is scaled to 1088 high, never more.
+        assertTrue(urlOf(2160 to 2160).endsWith("&MaxWidth=1920&MaxHeight=1088"), urlOf(2160 to 2160))
+        // An upstream link's larger values come down to the same fitted size.
+        val upstream = answer("""{"MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/Videos/m1/master.m3u8?stream_token=t&MaxWidth=1920&MaxHeight=1920"}],"PlaySessionId":"p"}""")
+        assertTrue((sized(upstream, 1920 to 1088, 2880 to 3840).resolve("m1").source as PlaybackSource.Remote).url.endsWith("&MaxWidth=1088&MaxHeight=1450"))
+    }
+
+    @Test
+    fun aPicturesRotationDecidesItsOrientationAndItsDisplayedSize() = runTest {
+        // A phone's portrait video is stored 3840 x 2160 and rotated; the server rotates before scaling.
+        assertTrue(urlOf(3840 to 2160, rotation = -90).endsWith("&MaxWidth=1088&MaxHeight=1920"), urlOf(3840 to 2160, rotation = -90))
+        assertTrue(urlOf(3840 to 2160, rotation = 90).endsWith("&MaxWidth=1088&MaxHeight=1920"))
+        assertTrue(urlOf(2160 to 3840, rotation = 90).endsWith("&MaxWidth=1920&MaxHeight=1080"), urlOf(2160 to 3840, rotation = 90))
+        assertTrue(urlOf(3840 to 2160, rotation = 180).endsWith("&MaxWidth=1920&MaxHeight=1080"))
+        // A rotated picture that fits as displayed asks for no size.
+        assertTrue("MaxHeight" !in urlOf(1920 to 1080, rotation = 90, size = 1920 to 1088))
     }
 
     @Test

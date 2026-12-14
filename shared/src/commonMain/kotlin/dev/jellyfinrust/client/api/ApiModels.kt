@@ -93,6 +93,8 @@ data class MediaStream(
     /** A video stream's picture size in pixels; null for other streams or a server that doesn't say. */
     @SerialName("Width") val width: Int? = null,
     @SerialName("Height") val height: Int? = null,
+    /** Degrees a video is turned for display (upstream; the stored [width] and [height] are before it). rust-impl sends none. */
+    @SerialName("Rotation") val rotation: Int? = null,
     /** How a PlaybackInfo answer says a subtitle reaches the player (`External`, `Embed`...); upstream Jellyfin names its file in [deliveryUrl]. */
     @SerialName("DeliveryMethod") val deliveryMethod: String? = null,
     @SerialName("DeliveryUrl") val deliveryUrl: String? = null,

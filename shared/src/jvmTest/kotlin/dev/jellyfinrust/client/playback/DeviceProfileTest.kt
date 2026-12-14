@@ -247,6 +247,7 @@ class DeviceProfileTest {
         for (name in listOf("OMX.google.h264.decoder", "c2.android.avc.decoder", "c2.sw.hevc.decoder", "OMX.sw.vdec", "OMX.qcom.swvdec", "OMX.ffmpeg.h264.decoder")) {
             assertEquals(false, isHardwareDecoder(name, flag = null), name)
         }
+        assertEquals(true, isHardwareDecoder("c2.google.av1.decoder", null)) // Pixel Tensor's is hardware
         // The system's own answer wins on the releases that have one.
         assertEquals(true, isHardwareDecoder("c2.android.avc.decoder", flag = true))
         assertEquals(false, isHardwareDecoder("OMX.MTK.VIDEO.DECODER.AVC", flag = false))
