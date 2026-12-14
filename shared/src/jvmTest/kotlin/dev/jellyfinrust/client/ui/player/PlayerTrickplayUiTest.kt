@@ -114,6 +114,20 @@ class PlayerTrickplayUiTest {
     }
 
     @Test
+    fun aMouseDragReleasedOffTheBarLeavesNoPreview() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.seek").performMouseInput {
+            moveTo(androidx.compose.ui.geometry.Offset(width * 0.25f, centerY))
+            press()
+            moveTo(center)
+            moveTo(androidx.compose.ui.geometry.Offset(width * 0.6f, -150f))
+            release()
+            moveTo(androidx.compose.ui.geometry.Offset(width * 0.6f, -200f))
+        }
+        onNodeWithTag("player.preview").assertDoesNotExist()
+    }
+
+    @Test
     fun withoutTrickplayDraggingShowsNoPreview() = runComposeUiTest {
         show(ui.copy(trickplay = null))
         onNodeWithTag("player.seek").performTouchInput {

@@ -246,16 +246,22 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, 
                 left = it.positionInWindow().x
                 width = it.size.width
             }
-            .pointerInput(thumbInset) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull() ?: continue
-                        if (change.type != PointerType.Mouse && change.type != PointerType.Stylus) continue
-                        hovered = if (event.type == PointerEventType.Exit) null else seekFraction(change.position.x, size.width.toFloat(), thumbInset)
+            .then(
+                if (trickplay == null) Modifier else Modifier.pointerInput(thumbInset) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull() ?: continue
+                            if (change.type != PointerType.Mouse && change.type != PointerType.Stylus) continue
+                            // Only a position over the bar hovers: a pressed drag also reports moves, and the
+                            // release, outside it, and no Exit follows those.
+                            val inside = event.type != PointerEventType.Exit &&
+                                change.position.x in 0f..size.width.toFloat() && change.position.y in 0f..size.height.toFloat()
+                            hovered = if (inside) seekFraction(change.position.x, size.width.toFloat(), thumbInset) else null
+                        }
                     }
-                }
-            },
+                },
+            ),
     ) {
         Slider(
             state = state,
