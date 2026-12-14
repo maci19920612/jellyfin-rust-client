@@ -66,8 +66,8 @@ class PlaybackSourceResolverTest {
     fun externalSubtitlesMapToUrls() = runTest {
         assertEquals(
             listOf(
-                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/3/Stream.srt?ApiKey=tok", "ENG (srt)", "eng"),
-                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/4/Stream.ass?ApiKey=tok", "Français", "fre"),
+                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/3/Stream.srt?ApiKey=tok", "ENG (srt)", "eng", index = 3),
+                ExternalSubtitle("http://h/Videos/m1/ms1/Subtitles/4/Stream.ass?ApiKey=tok", "Français", "fre", index = 4),
             ),
             resolver.resolve("m1").subtitles,
         )
@@ -104,7 +104,7 @@ class PlaybackSourceResolverTest {
     fun aDownloadedItemPlaysFromItsFileWithItsSavedSubtitles() = runTest {
         val resolved = PlaybackSourceResolver(ItemSource { item }, { testSession }, local = { downloaded }).resolve("m1")
         assertEquals(PlaybackSource.Local("/data/downloads/m1.mkv"), resolved.source)
-        assertEquals(listOf(ExternalSubtitle("/data/downloads/m1/3.srt", "ENG (srt)", "eng")), resolved.subtitles)
+        assertEquals(listOf(ExternalSubtitle("/data/downloads/m1/3.srt", "ENG (srt)", "eng", index = 3)), resolved.subtitles)
         assertEquals(751_000L, resolved.startPositionMs) // the server's position while it answers
     }
 

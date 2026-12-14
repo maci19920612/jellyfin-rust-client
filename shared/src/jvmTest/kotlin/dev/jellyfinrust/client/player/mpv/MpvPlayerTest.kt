@@ -67,18 +67,20 @@ class MpvPlayerTest {
 
     @Test
     fun addsExternalSubtitlesAndSelectsThem() = runBlocking<Unit> {
-        val srt = File.createTempFile("jfr-sub", ".srt").apply {
+        // Named like a download's file, so the player's track can say which stream it is.
+        val srt = File(Files.createTempDirectory("jfr-sub").toFile().apply { deleteOnExit() }, "7.srt").apply {
             writeText("1\n00:00:00,000 --> 00:00:02,000\nHello\n")
             deleteOnExit()
         }
         val p = newPlayer()
         p.setPaused(true)
-        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), listOf(ExternalSubtitle(srt.absolutePath, "English (srt)", "eng")), 0)
+        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), listOf(ExternalSubtitle(srt.absolutePath, "English (srt)", "eng", index = 7)), 0)
         val withSub = p.awaitState { it.subtitleTracks.isNotEmpty() }
         val track = withSub.subtitleTracks.single()
         assertEquals("English (srt)", track.title)
         assertEquals("eng", track.language)
         assertTrue(track.external)
+        assertEquals(7, track.streamIndex)
         p.selectSubtitle(track.id)
         p.awaitState { s -> s.subtitleTracks.any { it.selected } }
         p.selectSubtitle(null)

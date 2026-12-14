@@ -20,6 +20,9 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.playback.exoStatus
+import dev.jellyfinrust.client.playback.externalTrackId
+import dev.jellyfinrust.client.playback.externalTrackIndex
+import dev.jellyfinrust.client.playback.isExternalTrack
 import dev.jellyfinrust.client.playback.subtitleMimeType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -105,7 +108,7 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
             val mime = subtitleMimeType(sub.uri) ?: return@mapIndexedNotNull null
             val subUri = if (sub.uri.contains("://")) Uri.parse(sub.uri) else Uri.fromFile(File(sub.uri))
             MediaItem.SubtitleConfiguration.Builder(subUri)
-                .setId("$EXTERNAL$i")
+                .setId(externalTrackId(sub.index, i))
                 .setMimeType(mime)
                 .setLanguage(sub.language)
                 .setLabel(sub.title)
@@ -197,7 +200,8 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
                 language = format.language,
                 codec = format.codecs ?: format.sampleMimeType?.substringAfter('/'),
                 selected = group.isTrackSelected(index),
-                external = format.id?.contains(EXTERNAL) == true,
+                external = isExternalTrack(format.id),
+                streamIndex = externalTrackIndex(format.id),
             )
         }
         current.value = PlayerState(
@@ -215,6 +219,5 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
 
     private companion object {
         const val TICK_MS = 500L
-        const val EXTERNAL = "ext:"
     }
 }

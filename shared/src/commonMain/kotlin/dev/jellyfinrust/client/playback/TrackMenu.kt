@@ -8,67 +8,117 @@ import dev.jellyfinrust.client.api.MediaStream
  * in the same order. The streams are matched with the tracks the player (mpv, Media3) reports,
  * because only the player can switch to one: the entry carries the player's id.
  */
-data class MenuTrack(val id: Int, val label: String, val selected: Boolean)
+data class MenuTrack(
+    val id: Int,
+    val label: String,
+    val selected: Boolean,
+    /** The server's stream this entry is, or null for a track the player has that the server doesn't list. */
+    val streamIndex: Int? = null,
+)
 
 fun audioMenu(streams: List<MediaStream>, tracks: List<Track>): List<MenuTrack> = menu(streams, "Audio", tracks)
 
 fun subtitleMenu(streams: List<MediaStream>, tracks: List<Track>): List<MenuTrack> = menu(streams, "Subtitle", tracks)
 
+/**
+ * The server's streams in the server's order, then any track of the player's own that no stream
+ * matched, under its own name: a track that is playing is never left out of the menu.
+ */
 private fun menu(streams: List<MediaStream>, type: String, tracks: List<Track>): List<MenuTrack> {
     val ofType = streams.filter { it.type == type }
-    val matched = if (ofType.isEmpty()) emptyList() else match(ofType, tracks)
-    // Without streams to name them (an old download, a server that lists none), the player's own names.
-    if (matched.isEmpty()) return tracks.map { MenuTrack(it.id, it.label(), it.selected) }
-    return matched.map { (stream, track) -> MenuTrack(track.id, streamLabel(stream), track.selected) }
+    val paired = if (ofType.isEmpty()) emptyMap() else match(ofType, tracks)
+    val named = ofType.mapNotNull { s -> paired[s.index]?.let { MenuTrack(it.id, streamLabel(s), it.selected, s.index) } }
+    val taken = paired.values.toSet()
+    return named + tracks.filter { it !in taken }.map { MenuTrack(it.id, it.label(), it.selected) }
 }
 
 /**
- * Pairs each server stream with the player's track for it, in the server's order. Embedded and
- * external streams are matched among themselves. With as many tracks as streams they pair up in
- * order (both follow the file); when the player left a track out (a codec it can't decode) they
- * are matched by language and title, and a stream with no track is left out of the menu.
+ * Pairs the server's streams with the player's tracks, by stream index. An external subtitle's
+ * track says which stream it was added for (mpv and Media3 list them in the order they loaded, not
+ * the order they were added), and that decides. The rest pair up in order when the player has as
+ * many tracks as there are streams and they all agree, else by language, codec and title, closest
+ * first, so a stream the player left out (a codec it can't decode) can't take another one's track.
+ * A pair whose languages are both known and differ is never made.
  */
-private fun match(streams: List<MediaStream>, tracks: List<Track>): List<Pair<MediaStream, Track>> {
+private fun match(streams: List<MediaStream>, tracks: List<Track>): Map<Int, Track> {
     val paired = HashMap<Int, Track>()
+    val used = HashSet<Track>()
+    fun pair(stream: MediaStream, track: Track) {
+        paired[stream.index] = track
+        used += track
+    }
+    for (track in tracks) {
+        val stream = track.streamIndex?.let { i -> streams.firstOrNull { it.index == i && it.isExternal } } ?: continue
+        if (stream.index !in paired && score(stream, track) >= 0) pair(stream, track)
+    }
     for (external in listOf(false, true)) {
-        val s = streams.filter { it.isExternal == external }
-        val t = tracks.filter { it.external == external }
-        if (s.size == t.size) {
-            s.zip(t).forEach { (stream, track) -> paired[stream.index] = track }
+        val s = streams.filter { it.isExternal == external && it.index !in paired }
+        val t = tracks.filter { it.external == external && it !in used && (!external || it.streamIndex == null) }
+        if (s.size == t.size && s.zip(t).all { (stream, track) -> score(stream, track) >= 0 }) {
+            s.zip(t).forEach { (stream, track) -> pair(stream, track) }
             continue
         }
-        // The closest pairs first, so a stream the player left out can't take another one's track.
-        val used = HashSet<Track>()
         s.flatMap { stream -> t.map { Triple(stream, it, score(stream, it)) } }
             .filter { it.third >= 0 }
             .sortedByDescending { it.third } // stable: ties keep the file's order
-            .forEach { (stream, track, _) ->
-                if (stream.index !in paired && used.add(track)) paired[stream.index] = track
-            }
+            .forEach { (stream, track, _) -> if (stream.index !in paired && track !in used) pair(stream, track) }
     }
-    return streams.mapNotNull { s -> paired[s.index]?.let { s to it } }
+    return paired
 }
 
-/** -1 when the track can't be the stream (another language), else higher for a closer match. */
+/** -1 when the track cannot be the stream (both languages known, and different), else higher for a closer match. */
 private fun score(stream: MediaStream, track: Track): Int {
-    val sl = languageKey(stream.language)
-    val tl = languageKey(track.language)
+    val sl = languageKeys(stream.language)
+    val tl = languageKeys(track.language)
     var score = 0
-    if (sl != tl) {
-        if (sl.isNotEmpty() && tl.isNotEmpty()) return -1
-    } else {
-        score += if (sl.isNotEmpty()) 2 else 1 // two unnamed languages still agree
+    if (sl.isNotEmpty() && tl.isNotEmpty()) {
+        if (sl.intersect(tl).isEmpty()) return -1
+        score += 2
+    } else if (sl.isEmpty() && tl.isEmpty()) {
+        score += 1 // two unnamed languages still agree
     }
+    val sc = codecKey(stream.codec)
+    if (sc.isNotEmpty() && sc == codecKey(track.codec)) score += 1
     val st = stream.title?.trim().orEmpty()
     val tt = track.title?.trim().orEmpty()
     if (st.isNotEmpty() && st.equals(tt, ignoreCase = true)) score += 1
     return score
 }
 
-/** The language as a comparable key: "eng" and "en" are one, "und" and nothing are none. */
-private fun languageKey(code: String?): String {
-    val c = code?.trim()?.lowercase().orEmpty()
-    return if (c.isEmpty() || c == "und") "" else languageName(c)
+/**
+ * A codec as one key whatever the source calls it: the server says "truehd" and "subrip", mpv
+ * "ac3", Media3 "true-hd", "vnd.dts", "mp4a.40.2" or "x-subrip".
+ */
+fun codecKey(codec: String?): String {
+    val c = codec?.lowercase()?.filter { it.isLetterOrDigit() }.orEmpty()
+    return when {
+        c.isEmpty() -> ""
+        c.startsWith("mp4a") || c == "aac" || c == "aaclc" -> "aac"
+        c == "eac3" || c == "ec3" || c == "eac3joc" -> "eac3"
+        c == "ac3" -> "ac3"
+        "truehd" in c || c == "mlp" -> "truehd"
+        "dts" in c && ("hd" in c || "ma" in c) -> "dtshd"
+        "dts" in c -> "dts"
+        c == "mp3" || c == "mpeg" || c == "mp2" -> "mp3"
+        "subrip" in c || c == "srt" -> "subrip"
+        c == "ass" || c == "ssa" || c.endsWith("ssa") -> "ass"
+        c == "vtt" || c == "webvtt" || c.endsWith("vtt") -> "vtt"
+        "pgs" in c -> "hdmvpgssubtitle"
+        else -> c
+    }
+}
+
+private val SERVER_SUBTITLE_URL = Regex("""/Subtitles/(\d+)/""")
+private val DOWNLOADED_SUBTITLE = Regex("""[/\\](\d+)\.[A-Za-z0-9]+$""")
+
+/**
+ * The server stream index an external subtitle file was added for, read from where the player says
+ * it got it: the server's `.../Subtitles/{index}/Stream.srt` URL, or a download's `subs/{index}.vtt`.
+ */
+fun externalSubtitleIndex(filename: String?): Int? {
+    val name = filename?.substringBefore('?') ?: return null
+    (SERVER_SUBTITLE_URL.find(name) ?: DOWNLOADED_SUBTITLE.find(name))?.let { return it.groupValues[1].toIntOrNull() }
+    return null
 }
 
 /** The web's label of a stream: flags, language, title, codec, channels and "Default", joined with " - ". */

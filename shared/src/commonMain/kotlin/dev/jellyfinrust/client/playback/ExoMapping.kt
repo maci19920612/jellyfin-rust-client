@@ -29,3 +29,16 @@ fun exoStatus(playbackState: Int, playWhenReady: Boolean, opened: Boolean, loade
         4 -> PlayerStatus.Ended
         else -> PlayerStatus.Idle
     }
+
+/**
+ * The format id Media3 gets for a sideloaded subtitle: it says which server stream the file is
+ * ("ext:7"), as Media3 lists the tracks in the order they loaded, not the order they were given.
+ * Without a stream index it still marks the track external.
+ */
+fun externalTrackId(index: Int?, position: Int): String = if (index != null) "ext:$index" else "ext:-$position"
+
+fun isExternalTrack(formatId: String?): Boolean = formatId?.contains("ext:") == true
+
+fun externalTrackIndex(formatId: String?): Int? = formatId?.let { EXTERNAL_ID.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+
+private val EXTERNAL_ID = Regex("""ext:(\d+)""")

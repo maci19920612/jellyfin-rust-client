@@ -2,7 +2,9 @@ package dev.jellyfinrust.client.playback
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ExoMappingTest {
     @Test
@@ -25,5 +27,17 @@ class ExoMappingTest {
         assertEquals(PlayerStatus.Paused, exoStatus(playbackState = 3, playWhenReady = false, opened = true, loaded = true))
         assertEquals(PlayerStatus.Paused, exoStatus(playbackState = 2, playWhenReady = false, opened = true, loaded = true))
         assertEquals(PlayerStatus.Ended, exoStatus(playbackState = 4, playWhenReady = true, opened = true, loaded = true))
+    }
+
+    @Test
+    fun anExternalSubtitleIsIdentifiedByItsStreamIndex() {
+        assertEquals("ext:7", externalTrackId(index = 7, position = 0))
+        assertEquals(7, externalTrackIndex("ext:7"))
+        assertEquals(7, externalTrackIndex("0:ext:7")) // Media3 may put a prefix before the id
+        assertTrue(isExternalTrack(externalTrackId(index = null, position = 2)))
+        assertNull(externalTrackIndex(externalTrackId(index = null, position = 2))) // no identity, just external
+        assertNull(externalTrackIndex("3"))
+        assertNull(externalTrackIndex(null))
+        assertFalse(isExternalTrack("3"))
     }
 }

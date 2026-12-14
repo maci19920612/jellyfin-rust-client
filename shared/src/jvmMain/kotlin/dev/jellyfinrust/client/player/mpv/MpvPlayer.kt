@@ -5,6 +5,7 @@ import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.Track
+import dev.jellyfinrust.client.playback.externalSubtitleIndex
 import dev.jellyfinrust.client.playback.VideoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -174,6 +175,7 @@ class MpvPlayer(
                 codec = property("track-list/$i/codec"),
                 selected = property("track-list/$i/selected") == "yes",
                 external = property("track-list/$i/external") == "yes",
+                streamIndex = externalSubtitleIndex(property("track-list/$i/external-filename")),
             )
             if (type == "audio") audio += track else subtitles += track
         }
@@ -188,7 +190,7 @@ class MpvPlayer(
         val subtitles = pendingSubtitles
         pendingSubtitles = emptyList()
         for (s in subtitles) {
-            val args = arrayOf<String?>("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: "", null)
+            val args = arrayOf<String?>("sub-add", s.uri, "cached", s.title ?: s.language ?: "External", s.language ?: "", null)
             val result = api.mpv_command_async(handle, SUB_ADD_REPLY, args)
             if (result < 0) log("sub-add failed: ${api.mpv_error_string(result)}")
         }

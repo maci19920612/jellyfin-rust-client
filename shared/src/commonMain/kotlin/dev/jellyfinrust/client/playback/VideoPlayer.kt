@@ -12,7 +12,13 @@ sealed interface PlaybackSource {
 }
 
 /** A subtitle file next to the video (a server URL with the token, or a local path). */
-data class ExternalSubtitle(val uri: String, val title: String?, val language: String?)
+data class ExternalSubtitle(
+    val uri: String,
+    val title: String?,
+    val language: String?,
+    /** The server's stream index of the file, which names the player's track for it in the menu. */
+    val index: Int? = null,
+)
 
 enum class PlayerStatus { Idle, Loading, Playing, Paused, Buffering, Ended, Error }
 
@@ -24,6 +30,8 @@ data class Track(
     val codec: String?,
     val selected: Boolean,
     val external: Boolean,
+    /** For an external subtitle, the server's stream index it was added for (see [ExternalSubtitle.index]). */
+    val streamIndex: Int? = null,
 ) {
     fun label(): String = title ?: language ?: "Track $id"
 }

@@ -55,6 +55,7 @@ class PlaybackSourceResolver(
                     uri = ApiUrls.withApiKey(url, s.serverUrl, s.token) ?: return@mapNotNull null, // left out
                     title = it.title ?: it.displayTitle,
                     language = it.language,
+                    index = it.index,
                 )
             }
         val stream = ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.serverUrl, s.token)
@@ -86,7 +87,7 @@ class PlaybackSourceResolver(
         return ResolvedPlayback(
             item = item,
             source = PlaybackSource.Local(media.path),
-            subtitles = media.subtitles.map { ExternalSubtitle(it.path, it.title, it.language) },
+            subtitles = media.subtitles.map { ExternalSubtitle(it.path, it.title, it.language, it.index) },
             startPositionMs = chooseStartPositionMs(local = localPosition(itemId), server = item.userData),
             mediaSourceId = item.mediaSources?.firstOrNull()?.id,
             // The ones saved with the download; an older download has none, so the server's will do.
