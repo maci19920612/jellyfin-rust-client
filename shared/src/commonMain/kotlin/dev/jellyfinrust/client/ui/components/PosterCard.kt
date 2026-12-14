@@ -3,7 +3,9 @@ package dev.jellyfinrust.client.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -115,6 +120,8 @@ fun PosterCard(
     imageModel: Any?,
     progress: Float?,
     downloaded: Boolean,
+    /** The server marks it watched: a check in the corner, as the web's badge. */
+    played: Boolean = false,
     width: Dp = PosterWidth,
     /** 2:3 for posters, 16:9 for the web's landscape cards (Continue Watching, Next Up). */
     aspect: Float = 2f / 3f,
@@ -133,14 +140,11 @@ fun PosterCard(
     ) {
         Box {
             Poster(imageModel, title, Modifier.fillMaxWidth(), aspect)
-            if (downloaded) {
-                Icon(
-                    AppIcons.DownloadDone,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp).testTag("poster.downloaded"),
-                )
+            if (downloaded || played) {
+                Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (downloaded) CornerBadge(AppIcons.DownloadDone, "poster.downloaded")
+                    if (played) CornerBadge(Icons.Filled.Check, "poster.played")
+                }
             }
             if (progress != null) {
                 LinearProgressIndicator(
@@ -155,6 +159,20 @@ fun PosterCard(
         }
     }
 }
+
+/** A round accent badge with an icon, in the corner of a poster or still. */
+@Composable
+fun CornerBadge(icon: ImageVector, tag: String, modifier: Modifier = Modifier) {
+    Icon(
+        icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onPrimary,
+        modifier = modifier.size(22.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp).testTag(tag),
+    )
+}
+
+/** Whether the server marks the item watched. */
+fun isPlayed(item: BaseItemDto): Boolean = item.userData?.played == true
 
 /** How faint something is drawn that can't be opened now. */
 const val UnavailableAlpha = 0.35f

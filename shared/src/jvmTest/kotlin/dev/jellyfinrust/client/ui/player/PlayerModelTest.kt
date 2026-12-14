@@ -57,12 +57,14 @@ class PlayerModelTest {
         offline: Flow<Boolean> = flowOf(false),
         afterStop: suspend () -> Unit = { reporter.events += "flushed" },
         exitApp: () -> Boolean = { reporter.events += "exit"; true },
+        restart: Boolean = false,
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
         return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, offline = offline,
             sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, afterStop = afterStop, exitApp = exitApp,
+            restart = restart,
         )
     }
 
@@ -80,6 +82,15 @@ class PlayerModelTest {
         play(PlayerStatus.Playing, positionMs = 1_000)
         runCurrent()
         assertEquals(1_000, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun restartOpensFromTheStartAndReportsTheStartThere() = runTest {
+        val m = model(restart = true)
+        runCurrent()
+        assertEquals(0L, fake.opened?.third) // the resolved item has a resume point of 5 s
+        assertTrue(reporter.events.any { it.endsWith("at=0") })
         m.dispose()
     }
 

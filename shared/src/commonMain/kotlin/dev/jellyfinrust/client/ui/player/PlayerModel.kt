@@ -90,6 +90,8 @@ class PlayerModel(
     private val afterStop: suspend () -> Unit = {},
     /** Quits the app when the sleep timer ends; false where the platform can't (the player is left instead). */
     private val exitApp: () -> Boolean = { false },
+    /** Start the first item from 0:00 whatever its resume point (the details screens' "Restart"). */
+    private val restart: Boolean = false,
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -145,7 +147,7 @@ class PlayerModel(
     private suspend fun start() {
         val resolving = scope.async {
             beforeResolve()
-            resolver.resolve(currentId)
+            resolver.resolve(currentId).let { if (restart) it.copy(startPositionMs = 0) else it }
         }
         val player = try {
             creation.await()

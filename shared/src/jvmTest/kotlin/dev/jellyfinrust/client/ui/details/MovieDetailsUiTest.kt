@@ -36,6 +36,22 @@ class MovieDetailsUiTest {
     }
 
     @Test
+    fun restartShowsWithAResumePointAndPlaysFromTheStart() = runComposeUiTest {
+        var restarted = 0
+        var played = 0
+        setContent { JellyfinTheme { MovieDetailsContent(movie("m1", positionTicks = 7_510_000_000), null, null, { played++ }, onRestart = { restarted++ }) {} } }
+        onNodeWithTag("details.restart").performClick()
+        assertEquals(1, restarted)
+        assertEquals(0, played)
+    }
+
+    @Test
+    fun noRestartWithoutAResumePoint() = runComposeUiTest {
+        setContent { JellyfinTheme { MovieDetailsContent(movie("m1"), null, null, {}) {} } }
+        onNodeWithTag("details.restart").assertDoesNotExist()
+    }
+
+    @Test
     fun playLabelWhenUnwatched() = runComposeUiTest {
         var played = 0
         setContent { JellyfinTheme { MovieDetailsContent(movie("m1"), null, null, { played++ }) {} } }

@@ -71,6 +71,33 @@ class PlayerWiringTest {
     }
 
     @Test
+    fun restartOpensAtZeroWhereAPlainPlayResumes() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json(
+            "/Users/u1/Items/m1",
+            """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}],"UserData":{"PlaybackPositionTicks":300000000,"Played":false}}""",
+        )
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        suspend fun openedAt(restart: Boolean): Long? {
+            val player = FakeVideoPlayer()
+            val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+            graph.start()
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+            val model = withContext(Dispatchers.Main) {
+                graph.navigator.push(Route.Player("m1", restart))
+                graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", restart) }
+            }
+            withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+            return player.opened?.third
+        }
+        assertEquals(30_000L, openedAt(restart = false))
+        assertEquals(0L, openedAt(restart = true))
+        scope.cancel()
+    }
+
+    @Test
     fun comingBackWaitsOnlyForThePlaybackReports() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))

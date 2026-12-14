@@ -91,4 +91,48 @@ class SeriesDetailsUiTest {
         onNodeWithTag("episode.e2").assertIsEnabled().performClick()
         assertEquals(listOf("e2"), played)
     }
+
+    private fun withRows(vararg rows: BaseItemDto) = data.copy(episodes = Loadable.Ready(rows.toList()))
+
+    @Test
+    fun restartAppearsOnAnEpisodeWithAResumePointAndPlaysItFromTheStart() = runComposeUiTest {
+        val restarted = mutableListOf<String>()
+        val played = mutableListOf<String>()
+        setContent {
+            JellyfinTheme {
+                SeriesDetailsContent(withRows(episode("e1", positionTicks = 50_000_000), episode("e2")), { null }, {}, { played += it.id }, onRestartEpisode = { restarted += it.id })
+            }
+        }
+        onNodeWithTag("episode.restart.e2").assertDoesNotExist()
+        onNodeWithTag("episode.restart.e1").assertIsEnabled().performClick()
+        assertEquals(listOf("e1"), restarted)
+        assertEquals(emptyList(), played) // the restart is not a tap on the row
+    }
+
+    @Test
+    fun restartOnAnEpisodeThatCannotBePlayedIsDisabled() = runComposeUiTest {
+        val restarted = mutableListOf<String>()
+        setContent {
+            JellyfinTheme {
+                SeriesDetailsContent(withRows(episode("e1", positionTicks = 50_000_000)), { null }, {}, {}, onRestartEpisode = { restarted += it.id }, available = { false })
+            }
+        }
+        onNodeWithTag("episode.restart.e1").assertIsNotEnabled().performClick()
+        assertEquals(emptyList(), restarted)
+    }
+
+    @Test
+    fun aWatchedEpisodeShowsTheCheckAndAPartlyWatchedOneItsProgress() = runComposeUiTest {
+        setContent {
+            JellyfinTheme {
+                SeriesDetailsContent(withRows(episode("e1", played = true), episode("e2", positionTicks = 50_000_000), episode("e3")), { null }, {}, {})
+            }
+        }
+        onNodeWithTag("episode.played.e1", useUnmergedTree = true).assertExists()
+        onNodeWithTag("episode.progress.e1", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("episode.played.e2", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("episode.progress.e2", useUnmergedTree = true).assertExists()
+        onNodeWithTag("episode.played.e3", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("episode.progress.e3", useUnmergedTree = true).assertDoesNotExist()
+    }
 }

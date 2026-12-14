@@ -31,6 +31,7 @@ import dev.jellyfinrust.client.ui.components.EmptyView
 import dev.jellyfinrust.client.ui.components.ErrorView
 import dev.jellyfinrust.client.ui.components.PosterCard
 import dev.jellyfinrust.client.ui.components.PosterWidth
+import dev.jellyfinrust.client.ui.components.isPlayed
 import dev.jellyfinrust.client.ui.components.posterSubtitle
 import dev.jellyfinrust.client.ui.components.watchedFraction
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -88,7 +89,7 @@ fun LibraryContent(
             modifier = Modifier.fillMaxSize().testTag("library.grid"),
         ) {
             items(state.items, key = { it.id }) { item ->
-                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = downloaded(item), enabled = available(item)) { onOpen(item) }
+                PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = downloaded(item), played = isPlayed(item), enabled = available(item)) { onOpen(item) }
             }
             if (state.loadingMore || state.error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

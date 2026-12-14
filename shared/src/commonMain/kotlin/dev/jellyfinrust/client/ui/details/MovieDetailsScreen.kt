@@ -20,7 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.canRestart
 import dev.jellyfinrust.client.playback.resumePositionMs
+import dev.jellyfinrust.client.ui.theme.AppIcons
+import androidx.compose.material3.OutlinedButton
 import dev.jellyfinrust.client.ui.components.LoadableContent
 
 @Composable
@@ -29,12 +32,13 @@ fun MovieDetailsScreen(
     backdropModel: (BaseItemDto) -> Any?,
     posterModel: (BaseItemDto) -> Any?,
     onPlay: (BaseItemDto) -> Unit,
+    onRestart: (BaseItemDto) -> Unit,
     downloadSlot: @Composable (BaseItemDto) -> Unit,
 ) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.onShown() }
     LoadableContent(state, model::reload) { item ->
-        MovieDetailsContent(item, backdropModel(item), posterModel(item), { onPlay(item) }) { downloadSlot(item) }
+        MovieDetailsContent(item, backdropModel(item), posterModel(item), { onPlay(item) }, { onRestart(item) }) { downloadSlot(item) }
     }
 }
 
@@ -44,6 +48,7 @@ fun MovieDetailsContent(
     backdropModel: Any?,
     posterModel: Any?,
     onPlay: () -> Unit,
+    onRestart: () -> Unit = {},
     downloadSlot: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("screen.movie")) {
@@ -55,6 +60,13 @@ fun MovieDetailsContent(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 PlayButton(item, onPlay)
+                // As the web's replay button beside Play, offered when there is a resume point to leave.
+                if (canRestart(item.userData)) {
+                    OutlinedButton(onClick = onRestart, modifier = Modifier.testTag("details.restart")) {
+                        Icon(AppIcons.Replay, contentDescription = null)
+                        Text("Restart")
+                    }
+                }
                 downloadSlot()
             }
         }

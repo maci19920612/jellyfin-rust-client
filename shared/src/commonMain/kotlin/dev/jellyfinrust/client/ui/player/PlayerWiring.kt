@@ -8,7 +8,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
-fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
+fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false): PlayerModel {
     val session = { graph.sessionRepository.session.value }
     return PlayerModel(
         itemId = itemId,
@@ -43,6 +43,7 @@ fun playerModel(graph: AppGraph, itemId: String): PlayerModel {
             graph.navigator.resetTo(if (session() == null) Route.Login else Route.Home)
             exited
         },
+        restart = restart,
     )
 }
 

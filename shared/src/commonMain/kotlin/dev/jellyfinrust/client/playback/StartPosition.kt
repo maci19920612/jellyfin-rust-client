@@ -14,6 +14,9 @@ private const val TICKS_PER_MS = 10_000L
 fun resumePositionMs(server: UserItemDataDto?): Long =
     ((server?.playbackPositionTicks ?: 0) / TICKS_PER_MS).coerceAtLeast(0)
 
+/** Whether an item has a resume point, which is what a "Restart" (play from 0:00) offers to leave. */
+fun canRestart(server: UserItemDataDto?): Boolean = resumePositionMs(server) > 0
+
 /**
  * Where to start: the newer of the local and the server's position. The local one wins when it
  * changed after the server's `LastPlayedDate`, or when the server has no date. Like

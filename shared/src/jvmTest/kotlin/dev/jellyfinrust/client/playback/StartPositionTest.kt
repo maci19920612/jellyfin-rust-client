@@ -57,4 +57,13 @@ class StartPositionTest {
         assertEquals(0, chooseStartPositionMs(null, null))
         assertEquals(10_000, chooseStartPositionMs(null, server(null)))
     }
+
+    @Test
+    fun anItemCanBeRestartedOnlyWhenItHasAResumePoint() {
+        assertEquals(true, canRestart(UserItemDataDto(playbackPositionTicks = 250_000_000)))
+        assertEquals(true, canRestart(UserItemDataDto(playbackPositionTicks = 250_000_000, played = true))) // rewatched partway
+        assertEquals(false, canRestart(UserItemDataDto(playbackPositionTicks = 0)))
+        assertEquals(false, canRestart(UserItemDataDto(playbackPositionTicks = 0, played = true))) // finished: already at 0
+        assertEquals(false, canRestart(null))
+    }
 }

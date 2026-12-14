@@ -17,7 +17,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import dev.jellyfinrust.client.playback.canRestart
+import dev.jellyfinrust.client.ui.components.CornerBadge
+import dev.jellyfinrust.client.ui.components.isPlayed
+import dev.jellyfinrust.client.ui.components.watchedFraction
+import dev.jellyfinrust.client.ui.theme.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +59,7 @@ fun SeriesDetailsScreen(
     posterModel: (BaseItemDto) -> Any?,
     thumbModel: (BaseItemDto) -> Any?,
     onPlayEpisode: (BaseItemDto) -> Unit,
+    onRestartEpisode: (BaseItemDto) -> Unit = {},
     seriesDownloadSlot: @Composable (SeriesData) -> Unit = {},
     seasonDownloadSlot: @Composable (SeriesData) -> Unit = {},
     episodeDownloadSlot: @Composable (BaseItemDto) -> Unit = {},
@@ -58,6 +69,7 @@ fun SeriesDetailsScreen(
     LoadableContent(state, model::reload) { data ->
         SeriesDetailsContent(
             data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes, model::loadMoreEpisodes,
+            onRestartEpisode = onRestartEpisode,
             backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
             seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
             episodeDownloadSlot = episodeDownloadSlot,
@@ -74,6 +86,7 @@ fun SeriesDetailsContent(
     onPlayEpisode: (BaseItemDto) -> Unit,
     onRetryEpisodes: () -> Unit = {},
     onLoadMoreEpisodes: () -> Unit = {},
+    onRestartEpisode: (BaseItemDto) -> Unit = {},
     backdropModel: Any? = null,
     posterModel: Any? = null,
     seriesDownloadSlot: @Composable () -> Unit = {},
@@ -112,7 +125,7 @@ fun SeriesDetailsContent(
                 }
             } else {
                 items(episodes.value, key = { it.id }) { episode ->
-                    EpisodeRow(episode, thumbModel(episode), available(episode), { onPlayEpisode(episode) }) { episodeDownloadSlot(episode) }
+                    EpisodeRow(episode, thumbModel(episode), available(episode), { onPlayEpisode(episode) }, { onRestartEpisode(episode) }) { episodeDownloadSlot(episode) }
                 }
                 if (data.moreEpisodes) {
                     // Composed only when scrolled near: asks for the next page then.
@@ -133,7 +146,7 @@ fun SeriesDetailsContent(
 }
 
 @Composable
-private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPlay: () -> Unit, downloadSlot: @Composable () -> Unit) {
+private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPlay: () -> Unit, onRestart: () -> Unit, downloadSlot: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().alpha(if (enabled) 1f else UnavailableAlpha).clickable(enabled = enabled, role = Role.Button, onClick = onPlay)
             .padding(horizontal = 32.dp, vertical = 10.dp).testTag("episode.${episode.id}"),
@@ -142,12 +155,27 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPl
     ) {
         Box(Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             if (thumb != null) AsyncImage(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            // The web's still: a check once watched, a bar along the bottom while partly watched.
+            if (isPlayed(episode)) CornerBadge(Icons.Filled.Check, "episode.played.${episode.id}", Modifier.align(Alignment.TopEnd).padding(6.dp))
+            watchedFraction(episode)?.let {
+                LinearProgressIndicator(
+                    progress = { it },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).testTag("episode.progress.${episode.id}"),
+                )
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(episodeLabel(episode), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             formatRuntime(episode.runTimeTicks)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
         }
-        Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (canRestart(episode.userData)) {
+                IconButton(onClick = onRestart, enabled = enabled, modifier = Modifier.testTag("episode.restart.${episode.id}")) {
+                    Icon(AppIcons.Replay, contentDescription = "Restart from beginning")
+                }
+            }
+            Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+        }
     }
 }

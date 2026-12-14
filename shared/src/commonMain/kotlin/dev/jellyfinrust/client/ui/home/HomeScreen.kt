@@ -39,6 +39,7 @@ import dev.jellyfinrust.client.ui.components.EmptyView
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.components.LoadableContent
 import dev.jellyfinrust.client.ui.components.PosterCard
+import dev.jellyfinrust.client.ui.components.isPlayed
 import dev.jellyfinrust.client.ui.components.posterSubtitle
 import dev.jellyfinrust.client.ui.components.watchedFraction
 
@@ -105,6 +106,7 @@ fun HomeContent(
                                 imageModel = posterModel(item),
                                 progress = watchedFraction(item),
                                 downloaded = downloaded(item),
+                                played = isPlayed(item),
                                 enabled = available(item),
                             ) { onOpen(item) }
                         }
@@ -142,6 +144,7 @@ private fun LandscapeRow(
                 imageModel = landscapeModel(item),
                 progress = watchedFraction(item),
                 downloaded = downloaded(item),
+                played = isPlayed(item),
                 width = LandscapeWidth,
                 aspect = 16f / 9f,
                 tag = "poster.${item.name}",

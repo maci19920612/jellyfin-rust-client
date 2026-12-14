@@ -13,6 +13,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.testSession
@@ -61,6 +62,32 @@ class PosterCardUiTest {
     fun progressBarShownWhenPartlyWatched() = runComposeUiTest {
         setContent { JellyfinTheme { PosterCard("M", null, null, 0.4f, false) {} } }
         onNodeWithTag("poster.progress").assertExists()
+    }
+
+    @Test
+    fun aPlayedCardShowsTheWatchedCheck() = runComposeUiTest {
+        setContent { JellyfinTheme { PosterCard("M", null, null, null, false, played = true) {} } }
+        onNodeWithTag("poster.played", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun anUnplayedCardHasNoWatchedCheck() = runComposeUiTest {
+        setContent { JellyfinTheme { PosterCard("M", null, null, 0.4f, false) {} } }
+        onNodeWithTag("poster.played", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPlayedAndDownloadedCardShowsBothBadges() = runComposeUiTest {
+        setContent { JellyfinTheme { PosterCard("M", null, null, null, downloaded = true, played = true) {} } }
+        onNodeWithTag("poster.played", useUnmergedTree = true).assertExists()
+        onNodeWithTag("poster.downloaded", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun playedMeansTheServerFlag() {
+        assertEquals(true, isPlayed(movie("m1").copy(userData = UserItemDataDto(played = true))))
+        assertEquals(false, isPlayed(movie("m1")))
+        assertEquals(false, isPlayed(movie("m1").copy(userData = null)))
     }
 
     @Test

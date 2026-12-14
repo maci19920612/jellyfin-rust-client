@@ -105,6 +105,7 @@ fun App(graph: AppGraph) {
         session?.let { s -> library.imageTags["Primary"]?.let { ApiUrls.image(s.serverUrl, library.id, tag = it, fillWidth = libraryWidth, fillHeight = libraryWidth * 9 / 16) } }
     }
     val play: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id)) }
+    val restart: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id, restart = true)) }
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
 
     JellyfinTheme {
@@ -190,11 +191,12 @@ fun App(graph: AppGraph) {
                                     // Coming back from the player, the refresh waits for its stop report.
                                     MovieDetailsModel(graph.libraryRepository, route.itemId, beforeRefresh = graph::awaitPlaybackReports)
                                 },
-                                backdropFor, detailsPosterFor, play,
+                                backdropFor, detailsPosterFor, play, restart,
                             ) { item -> ItemDownloadSlot(item, downloadsById.value, downloadActions) }
                             is Route.Series -> SeriesDetailsScreen(
                                 navigator.model(entry) { SeriesDetailsModel(graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
+                                onRestartEpisode = restart,
                                 seriesDownloadSlot = { data ->
                                     SeriesDownloadSlot(data, downloadRows.value, downloadActions, graph.libraryRepository::episodeCount)
                                 },
@@ -205,7 +207,7 @@ fun App(graph: AppGraph) {
                                 available = available,
                             )
                             is Route.Player -> PlayerScreen(
-                                navigator.model(entry) { playerModel(graph, route.itemId) },
+                                navigator.model(entry) { playerModel(graph, route.itemId, route.restart) },
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
                                 onClose = { navigator.pop() },
                             )

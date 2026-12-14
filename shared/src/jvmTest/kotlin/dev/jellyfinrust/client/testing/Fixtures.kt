@@ -17,11 +17,15 @@ fun movie(id: String, name: String = "Movie $id", year: Int? = 2020, positionTic
 fun series(id: String, name: String = "Series $id") =
     BaseItemDto(id = id, name = name, type = "Series", imageTags = mapOf("Primary" to "tag-$id"))
 
-fun episode(id: String, seriesId: String = "s1", season: Int = 1, number: Int = 1, name: String = "Episode $id") =
+fun episode(
+    id: String, seriesId: String = "s1", season: Int = 1, number: Int = 1, name: String = "Episode $id",
+    positionTicks: Long = 0, played: Boolean = false,
+) =
     BaseItemDto(
         id = id, name = name, type = "Episode", seriesId = seriesId, seriesName = "Series $seriesId",
         seasonId = "season-$season", parentIndexNumber = season, indexNumber = number,
         imageTags = mapOf("Primary" to "thumb-$id"), seriesPrimaryImageTag = "tag-$seriesId", runTimeTicks = 200_000_000,
+        userData = UserItemDataDto(playbackPositionTicks = positionTicks, played = played),
     )
 
 fun library(id: String, name: String, collectionType: String?) =
