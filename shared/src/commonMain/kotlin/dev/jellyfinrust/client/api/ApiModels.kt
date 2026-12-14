@@ -38,6 +38,21 @@ data class BaseItemDto(
     @SerialName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
     /** `Virtual` for an episode without a file (missing, or announced and not out yet). */
     @SerialName("LocationType") val locationType: String? = null,
+    /** The seek bar's preview sheets, `{mediaSourceId: {width: info}}`; only a single item's answer has them. */
+    @SerialName("Trickplay") val trickplay: Map<String, Map<String, TrickplayInfoDto>>? = null,
+)
+
+/** One width of an item's trickplay sheets. */
+@Serializable
+data class TrickplayInfoDto(
+    @SerialName("Width") val width: Int = 0,
+    @SerialName("Height") val height: Int = 0,
+    @SerialName("TileWidth") val tileWidth: Int = 0,
+    @SerialName("TileHeight") val tileHeight: Int = 0,
+    @SerialName("ThumbnailCount") val thumbnailCount: Int = 0,
+    /** Milliseconds between two frames. */
+    @SerialName("Interval") val interval: Int = 0,
+    @SerialName("Bandwidth") val bandwidth: Int = 0,
 )
 
 /**
