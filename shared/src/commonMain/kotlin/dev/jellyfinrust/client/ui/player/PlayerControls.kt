@@ -71,12 +71,12 @@ fun PlayerControls(
     val player = ui.player
     val remainingMs = (player.durationMs - player.positionMs).coerceAtLeast(0)
     Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.swallowTaps(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TimeText(formatPosition(player.positionMs), "player.time")
             SeekBar(player.positionMs, player.durationMs, onSeekTo, Modifier.weight(1f))
             TimeText("-" + formatPosition(remainingMs), "player.remaining")
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().swallowTaps(), verticalAlignment = Alignment.CenterVertically) {
             val playing = player.status == PlayerStatus.Playing || player.status == PlayerStatus.Buffering
             ControlButton(AppIcons.FastRewind, "Rewind 10 seconds", "player.rewind") { onAction(PlayerAction.SeekBy(-REWIND_MS)) }
             ControlButton(

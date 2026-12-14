@@ -2,6 +2,8 @@ package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -131,14 +133,21 @@ fun PlayerContent(
         // their own taps.
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
-                var shownAtPress = false
-                detectTapGestures(
-                    onPress = {
-                        shownAtPress = controlsVisible
-                        tryAwaitRelease()
-                    },
-                    onTap = { if (shownAtPress) currentOnAction(PlayerAction.TogglePause) },
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val shownAtPress = controlsVisible
+                    var moved = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (!change.pressed) {
+                            // A swipe or drag is not a tap.
+                            if (!moved && shownAtPress) currentOnAction(PlayerAction.TogglePause)
+                            break
+                        }
+                    }
+                }
             },
         )
         val status = ui.player.status
@@ -161,10 +170,13 @@ fun PlayerContent(
     }
 }
 
+/** Takes the taps that land on empty parts of a bar, so they don't reach the picture underneath (as the web's bars do). */
+internal fun Modifier.swallowTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
+
 @Composable
 private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().background(TOP_SCRIM).padding(horizontal = 8.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().background(TOP_SCRIM).swallowTaps().padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onClose, modifier = Modifier.testTag("player.close")) {

@@ -13,9 +13,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.input.key.Key
@@ -54,18 +57,73 @@ class PlayerScreenUiTest {
     @Test
     fun tapOnVideoWithControlsHiddenOnlyShowsThem() = runComposeUiTest {
         var toggles = 0
-        var activity = 0
+        var ui by mutableStateOf(playing.copy(controlsVisible = false))
         setContent {
             JellyfinTheme {
                 PlayerContent(
-                    playing.copy(controlsVisible = false), surface = {},
-                    onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {}, onActivity = { activity++ },
+                    ui, surface = {},
+                    onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {},
+                    // As PlayerModel.onUserActivity: the press itself shows the controls.
+                    onActivity = { ui = ui.copy(controlsVisible = true) },
                 )
             }
         }
         onNodeWithTag("screen.player").performTouchInput { click(center) }
         assertEquals(0, toggles)
-        assertEquals(true, activity > 0)
+        onNodeWithTag("player.playPause").assertExists()
+    }
+
+    @Test
+    fun tapsOnEmptyPartsOfTheBarsDoNotToggle() = runComposeUiTest {
+        var toggles = 0
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {}) } }
+        onNodeWithText("Test Movie").performTouchInput { click(center) }
+        onNodeWithTag("player.endsAt").performTouchInput { click(center) }
+        onNodeWithTag("player.time").performTouchInput { click(center) }
+        // The empty space of the button row, between "Ends at" and the right-hand buttons.
+        val row = onNodeWithTag("player.playPause").getUnclippedBoundsInRoot()
+        val rowY = (row.top + row.bottom) / 2
+        onNodeWithTag("screen.player").performTouchInput { click(Offset(width * 0.55f, rowY.toPx())) }
+        // Right of the title text, in the title bar.
+        onNodeWithTag("screen.player").performTouchInput { click(Offset(width * 0.8f, 20.dp.toPx())) }
+        assertEquals(0, toggles)
+    }
+
+    @Test
+    fun swipeAcrossTheVideoDoesNotToggle() = runComposeUiTest {
+        var toggles = 0
+        setContent { JellyfinTheme { PlayerContent(playing, surface = {}, onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {}) } }
+        onNodeWithTag("screen.player").performTouchInput {
+            swipe(Offset(width * 0.3f, height * 0.5f), Offset(width * 0.7f, height * 0.5f), durationMillis = 200)
+        }
+        assertEquals(0, toggles)
+    }
+
+    @Test
+    fun tapOnVideoWithAMenuOpenOnlyClosesIt() = runComposeUiTest {
+        var toggles = 0
+        val menus = mutableListOf<Boolean>()
+        val withTracks = playing.copy(
+            player = playing.player.copy(
+                subtitleTracks = listOf(Track(1, "English", "eng", "subrip", selected = false, external = false)),
+            ),
+        )
+        setContent {
+            JellyfinTheme {
+                PlayerContent(
+                    withTracks, surface = {},
+                    onAction = { if (it == PlayerAction.TogglePause) toggles++ }, onSeek = {},
+                    onMenuOpenChanged = { menus += it },
+                )
+            }
+        }
+        onNodeWithTag("player.subtitleMenu").performClick()
+        onNodeWithTag("player.subtitle.off").assertExists()
+        onNodeWithTag("screen.player").performTouchInput { click(center) }
+        waitForIdle()
+        assertEquals(0, toggles)
+        assertEquals(false, menus.last())
+        onNodeWithTag("player.subtitle.off").assertDoesNotExist()
     }
 
     @Test
