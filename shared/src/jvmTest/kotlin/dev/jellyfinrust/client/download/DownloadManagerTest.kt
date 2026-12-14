@@ -1398,6 +1398,63 @@ class DownloadManagerTest {
         assertEquals(DownloadState.Done, h.row("m1")!!.state)
     }
 
+    // --- downloadedEpisodes (the player's neighbours while offline) ----------------------------------
+
+    private suspend fun Harness.downloadedSeries(): Harness {
+        serveSeries()
+        manager.requestSeries("s1")
+        await("e1", DownloadState.Done)
+        await("e2", DownloadState.Done)
+        await("e3", DownloadState.Done)
+        return this
+    }
+
+    @Test
+    fun downloadedEpisodesListsTheFinishedOnesInPlayOrder() = runTest {
+        val h = Harness(this).downloadedSeries()
+        assertEquals(listOf("e1", "e2", "e3"), h.manager.downloadedEpisodes("s1").map { it.id })
+        assertEquals(emptyList(), h.manager.downloadedEpisodes("other"))
+    }
+
+    @Test
+    fun downloadedEpisodesLeavesOutWhatIsNotDone() = runTest {
+        val h = Harness(this).downloadedSeries()
+        h.dao.updateState(owner.serverId, owner.userId, "e2", DownloadState.Paused, null)
+        assertEquals(listOf("e1", "e3"), h.manager.downloadedEpisodes("s1").map { it.id })
+    }
+
+    @Test
+    fun downloadedEpisodesAreEpisodesOnly() = runTest {
+        val h = Harness(this).downloadedSeries()
+        h.dao.upsert(h.row("e2")!!.copy(kind = "Movie"))
+        assertEquals(listOf("e1", "e3"), h.manager.downloadedEpisodes("s1").map { it.id })
+    }
+
+    @Test
+    fun downloadedEpisodesNeedTheirFileOnDisk() = runTest {
+        val h = Harness(this).downloadedSeries()
+        SystemFileSystem.delete(dirs.mediaFile(owner, "e1", "mp4"))
+        assertEquals(listOf("e2", "e3"), h.manager.downloadedEpisodes("s1").map { it.id })
+    }
+
+    @Test
+    fun downloadedEpisodesAreTheCurrentUsersOnly() = runTest {
+        val h = Harness(this).downloadedSeries()
+        h.session.value = testSession.copy(userId = "u2", userName = "bob", token = "tok2")
+        runCurrent()
+        assertEquals(emptyList(), h.manager.downloadedEpisodes("s1"))
+        h.session.value = null
+        runCurrent()
+        assertEquals(emptyList(), h.manager.downloadedEpisodes("s1"))
+    }
+
+    @Test
+    fun downloadedEpisodesSkipMetadataThatCantBeRead() = runTest {
+        val h = Harness(this).downloadedSeries()
+        h.dao.upsert(h.row("e2")!!.copy(metadataJson = "{ not json"))
+        assertEquals(listOf("e1", "e3"), h.manager.downloadedEpisodes("s1").map { it.id })
+    }
+
     @Test
     fun partialFileNeverLocal() = runTest {
         val h = Harness(this)

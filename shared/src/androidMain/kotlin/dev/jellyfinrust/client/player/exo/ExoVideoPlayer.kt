@@ -111,6 +111,12 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
                 .setLabel(sub.title)
                 .build()
         }
+        // Each file picks its own tracks: a choice made on the last one doesn't carry over.
+        trackSelectionParameters = trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
         opened = true
         loaded = false
         current.update { it.copy(status = PlayerStatus.Loading, error = null) }

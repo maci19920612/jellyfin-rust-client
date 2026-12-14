@@ -38,8 +38,16 @@ class MpvOptionsTest {
     @Test
     fun mpvIsGivenNoHeaders() {
         // The token travels in the URL's ApiKey; a header would go to every redirect target too.
-        assertEquals(listOf("start" to "12.500"), fileOptions(startMs = 12_500))
-        assertEquals(listOf("start" to "none"), fileOptions(startMs = 0))
+        assertEquals("12.500", fileOptions(startMs = 12_500).toMap()["start"])
+        assertEquals("none", fileOptions(startMs = 0).toMap()["start"])
+        assertEquals(setOf("start", "aid", "sid"), fileOptions(startMs = 0).map { it.first }.toSet())
+    }
+
+    @Test
+    fun everyFileStartsWithTheAutomaticAudioAndSubtitleChoice() {
+        // A track picked by number on one file must not carry over to the next.
+        assertEquals("auto", fileOptions(0).toMap()["aid"])
+        assertEquals("auto", fileOptions(0).toMap()["sid"])
     }
 
     @Test
