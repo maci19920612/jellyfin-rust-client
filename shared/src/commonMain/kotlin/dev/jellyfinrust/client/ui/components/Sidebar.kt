@@ -47,10 +47,11 @@ fun Sidebar(
     onDownloads: () -> Unit,
     onSignOut: () -> Unit,
     showHome: Boolean = true,
+    modifier: Modifier = Modifier.width(220.dp).fillMaxHeight(),
     libraries: @Composable ColumnScope.() -> Unit = {},
 ) {
     Column(
-        modifier = Modifier.width(220.dp).fillMaxHeight()
+        modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(12.dp)
             .testTag("sidebar"),
