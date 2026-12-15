@@ -54,6 +54,14 @@ import dev.jellyfinrust.client.ui.images.buildImageLoader
 import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
 import dev.jellyfinrust.client.ui.theme.AppIcons
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import dev.jellyfinrust.client.ui.components.LocalContentInsets
+import dev.jellyfinrust.client.ui.components.SystemBarScrims
+import dev.jellyfinrust.client.ui.components.appInsets
+import dev.jellyfinrust.client.ui.components.withoutTop
 import dev.jellyfinrust.client.ui.components.NavShell
 import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
@@ -115,11 +123,17 @@ fun App(graph: AppGraph) {
             SystemBackHandler(enabled = navigator.handlesSystemBack) { navigator.systemBack() }
             val screen: @Composable (Boolean) -> Unit = { compact ->
                 Column(Modifier.fillMaxSize()) {
+                    val insets = LocalContentInsets.current
+                    val direction = LocalLayoutDirection.current
                     // A bar of its own, so nothing overlaps the button (accessibility hit-tests ignore z-order).
                     // Not on the player, which has its own way out; in the narrow bar it sits by the hamburger.
-                    if (navigator.canGoBack && route !is Route.Player && !compact) {
-                        BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp, top = 4.dp))
+                    val backBar = navigator.canGoBack && route !is Route.Player && !compact
+                    if (backBar) {
+                        // Below the status bar, so the button is not under it.
+                        BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp + insets.calculateStartPadding(direction), top = 4.dp + insets.calculateTopPadding()))
                     }
+                    // The bar above the screen has taken the top inset; otherwise the screen keeps clear of it itself.
+                    CompositionLocalProvider(LocalContentInsets provides if (backBar) insets.withoutTop() else insets) {
                     Box(Modifier.weight(1f).fillMaxSize()) {
                         when (route) {
                             Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
@@ -195,17 +209,22 @@ fun App(graph: AppGraph) {
                                 onClose = { navigator.pop() },
                             )
                         }
-                        DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))
+                        DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalContentInsets.current.calculateBottomPadding()))
+                    }
                     }
                 }
             }
-            // Clear of the status and navigation bars and the keyboard on Android and iOS; nothing on desktop.
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                if (route == Route.Login || route is Route.Player) {
-                    screen(false)
+            // Drawn behind the system bars (Android and iOS; nothing on desktop): scrolling content shows under a
+            // semi-transparent scrim, and what must stay reachable keeps clear through [LocalContentInsets].
+            Box(Modifier.fillMaxSize()) {
+                if (route is Route.Player) {
+                    // Fullscreen: the bars are hidden, so only a display cutout is left to keep clear of.
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(appInsets())) { screen(false) }
+                } else if (route == Route.Login) {
+                    CompositionLocalProvider(LocalContentInsets provides appInsets().asPaddingValues()) { screen(false) }
                 } else {
                     NavShell(
-                        navigation = { modifier, close ->
+                        navigation = { modifier, close, sideInsets ->
                             Sidebar(
                                 homeSelected = route == Route.Home,
                                 downloadsSelected = route == Route.Downloads,
@@ -214,6 +233,7 @@ fun App(graph: AppGraph) {
                                 onDownloads = { close(); navigator.resetTo(Route.Downloads) },
                                 onSignOut = { close(); graph.signOut() }, // outlives the window; desktop waits for it at exit
                                 modifier = modifier,
+                                insets = sideInsets,
                             ) {
                                 for (library in libraries) {
                                     SidebarItem(
@@ -230,6 +250,7 @@ fun App(graph: AppGraph) {
                         content = screen,
                     )
                 }
+                SystemBarScrims()
             }
         }
     }

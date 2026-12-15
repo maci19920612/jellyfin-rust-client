@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.downloads
 
+import dev.jellyfinrust.client.ui.components.contentPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -106,7 +107,7 @@ fun DownloadsContent(
     val indent = if (compact) 16.dp else 72.dp
     LazyColumn(
         Modifier.fillMaxSize().testTag("screen.downloads"),
-        contentPadding = PaddingValues(horizontal = if (compact) 16.dp else 24.dp, vertical = 16.dp),
+        contentPadding = contentPadding(PaddingValues(horizontal = if (compact) 16.dp else 24.dp, vertical = 16.dp)),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(key = "title") { Text("Downloads", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -48,11 +50,14 @@ fun Sidebar(
     onSignOut: () -> Unit,
     showHome: Boolean = true,
     modifier: Modifier = Modifier.width(220.dp).fillMaxHeight(),
+    /** Kept clear inside the column, whose background still reaches behind the bars. */
+    insets: WindowInsets = WindowInsets(0),
     libraries: @Composable ColumnScope.() -> Unit = {},
 ) {
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainer)
+            .windowInsetsPadding(insets)
             .padding(12.dp)
             .testTag("sidebar"),
         verticalArrangement = Arrangement.spacedBy(4.dp),

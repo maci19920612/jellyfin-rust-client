@@ -5,12 +5,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.DrawerValue
@@ -22,6 +26,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,14 +41,18 @@ import kotlinx.coroutines.launch
 /**
  * The navigation around a screen. Wide windows keep [navigation] as a permanent column on the left;
  * narrow ones (phones) show a bar with a hamburger that opens it as a modal drawer. [navigation]
- * gets the modifier to size itself with and a function that closes the drawer (a no-op when it is
- * permanent). [content] is told whether the window is narrow. [barExtra] sits in the narrow bar after the hamburger, for the screen's back button.
+ * gets the modifier to size itself with, a function that closes the drawer (a no-op when it is
+ * permanent) and the [insets] to keep clear of. [content] is told whether the window is narrow, and
+ * finds what it must keep clear of in [LocalContentInsets]: the shell's own bar and column already
+ * keep clear of the top and the side they sit on. [barExtra] sits in the narrow bar after the
+ * hamburger, for the screen's back button.
  */
 @Composable
 fun NavShell(
-    navigation: @Composable (modifier: Modifier, close: () -> Unit) -> Unit,
+    navigation: @Composable (modifier: Modifier, close: () -> Unit, insets: WindowInsets) -> Unit,
     modifier: Modifier = Modifier,
     barExtra: @Composable () -> Unit = {},
+    insets: WindowInsets = appInsets(),
     /** Takes Back while the drawer is open; the platform's own unless a test supplies one. */
     backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { enabled, onBack -> SystemBackHandler(enabled, onBack) },
     content: @Composable (compact: Boolean) -> Unit,
@@ -51,8 +60,12 @@ fun NavShell(
     BoxWithConstraints(modifier.fillMaxSize()) {
         if (!isCompactWidth(maxWidth)) {
             Row(Modifier.fillMaxSize()) {
-                navigation(Modifier.width(220.dp).fillMaxHeight()) {}
-                Box(Modifier.weight(1f).fillMaxSize()) { content(false) }
+                navigation(Modifier.width(220.dp).fillMaxHeight(), {}, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                Box(Modifier.weight(1f).fillMaxSize()) {
+                    CompositionLocalProvider(LocalContentInsets provides insets.only(WindowInsetsSides.End + WindowInsetsSides.Vertical).asPaddingValues()) {
+                        content(false)
+                    }
+                }
             }
             return@BoxWithConstraints
         }
@@ -69,12 +82,16 @@ fun NavShell(
                     modifier = Modifier.width(280.dp),
                     drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     windowInsets = WindowInsets(0),
-                ) { if (shown) navigation(Modifier.fillMaxSize(), close) }
+                ) { if (shown) navigation(Modifier.fillMaxSize(), close, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) }
             },
             drawerState = drawer,
         ) {
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                        .height(48.dp).padding(horizontal = 4.dp).testTag("nav.bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton({ scope.launch { drawer.open() } }, Modifier.testTag("nav.menu")) {
                         Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu")
                     }
@@ -87,7 +104,11 @@ fun NavShell(
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) { content(true) }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    CompositionLocalProvider(LocalContentInsets provides insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).asPaddingValues()) {
+                        content(true)
+                    }
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.home
 
+import dev.jellyfinrust.client.ui.components.contentPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,8 +81,8 @@ fun HomeContent(
             }
             // The web home's sections, in its order.
             LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 24.dp),
+                Modifier.fillMaxSize().testTag("home.list"),
+                contentPadding = contentPadding(PaddingValues(vertical = 24.dp)),
                 verticalArrangement = Arrangement.spacedBy(30.dp),
             ) {
                 if (data.libraries.isNotEmpty()) {

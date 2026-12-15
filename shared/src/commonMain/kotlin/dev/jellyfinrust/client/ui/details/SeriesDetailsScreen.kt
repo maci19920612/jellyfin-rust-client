@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.details
 
+import dev.jellyfinrust.client.ui.components.contentPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +105,7 @@ fun SeriesDetailsContent(
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val compact = isCompactWidth(maxWidth)
     val gutter = if (compact) 16.dp else 32.dp
-    LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = contentPadding(PaddingValues(bottom = 32.dp))) {
         item(key = "header") { DetailsHeader(data.series, backdropModel, posterModel) { seriesDownloadSlot() } }
         item(key = "seasons") {
             Row(Modifier.padding(horizontal = gutter), verticalAlignment = Alignment.CenterVertically) {

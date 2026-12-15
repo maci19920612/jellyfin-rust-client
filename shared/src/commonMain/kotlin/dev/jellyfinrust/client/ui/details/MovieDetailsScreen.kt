@@ -1,5 +1,7 @@
 package dev.jellyfinrust.client.ui.details
 
+import androidx.compose.foundation.layout.padding
+import dev.jellyfinrust.client.ui.components.contentPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,7 +53,7 @@ fun MovieDetailsContent(
     onRestart: () -> Unit = {},
     downloadSlot: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("screen.movie")) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding()).testTag("screen.movie")) {
         DetailsHeader(item, backdropModel, posterModel) {
             // A button that doesn't fit goes to the next line whole rather than squeezing its label.
             FlowRow(

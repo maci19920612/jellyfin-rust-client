@@ -1,5 +1,8 @@
 package dev.jellyfinrust.client.ui.library
 
+import dev.jellyfinrust.client.ui.components.withoutTop
+import dev.jellyfinrust.client.ui.components.plus
+import dev.jellyfinrust.client.ui.components.LocalContentInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,12 +81,13 @@ fun LibraryContent(
             .distinctUntilChanged()
             .collect { (lastVisible, _) -> nearEnd(lastVisible) }
     }
+    val insets = LocalContentInsets.current
     Column(Modifier.fillMaxSize().testTag("screen.library")) {
-        Text(name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp))
+        Text(name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 24.dp + insets.calculateTopPadding(), bottom = 8.dp))
         LazyVerticalGrid(
             columns = GridCells.Adaptive(PosterWidth),
             state = gridState,
-            contentPadding = PaddingValues(24.dp),
+            contentPadding = insets.withoutTop() + PaddingValues(24.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize().testTag("library.grid"),

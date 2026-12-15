@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.login
 
+import dev.jellyfinrust.client.ui.components.contentPadding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -164,7 +165,7 @@ fun LoginContent(
     Box(Modifier.fillMaxSize().testTag("screen.login"), contentAlignment = Alignment.Center) {
         // Scrolls when the keyboard leaves too little room; the focused field is brought into view.
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 24.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(contentPadding(PaddingValues(horizontal = 16.dp, vertical = 24.dp))),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // The web client's sign-in card (jf-web styles.css .jf-auth-card).
