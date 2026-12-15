@@ -53,6 +53,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -110,9 +113,21 @@ fun LoginContent(
     // desktop screen readers ignore live regions but read the field that takes focus.
     val requesters = remember { LoginField.entries.associateWith { FocusRequester() } }
     val bannerRequester = remember { FocusRequester() }
+    // The whole focused field is kept above the keyboard, not just its text line.
+    val visibility = remember { LoginField.entries.associateWith { BringIntoViewRequester() } }
     var focusedField by remember { mutableStateOf<LoginField?>(null) }
-    fun tracksFocus(field: LoginField) = Modifier.onFocusChanged {
+    fun tracksFocus(field: LoginField) = Modifier.bringIntoViewRequester(visibility.getValue(field)).onFocusChanged {
         if (it.isFocused) focusedField = field else if (focusedField == field) focusedField = null
+    }
+    // Again as the keyboard grows and shrinks the room above it, for as long as a field has focus.
+    val keyboard = imeInsets()
+    val density = LocalDensity.current
+    LaunchedEffect(focusedField) {
+        val field = focusedField ?: return@LaunchedEffect
+        snapshotFlow { keyboard.getBottom(density) }.collectLatest {
+            withFrameNanos { }
+            visibility.getValue(field).bringIntoView()
+        }
     }
     // The message takes focus only for that step, so it is never a Tab stop.
     var stepping by remember { mutableStateOf(false) }

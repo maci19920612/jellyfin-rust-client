@@ -110,4 +110,15 @@ class AppInsetsUiTest {
         val title = onNodeWithTag("details.title").getUnclippedBoundsInRoot()
         assertTrue(title.top - back.bottom < 30.dp, "the title is ${title.top - back.bottom} below the button: the top inset was applied twice")
     }
+
+    @Test
+    fun theKeyboardIsNotPaddedTwiceOnLogin() = runComposeUiTest {
+        // The keyboard's 300 dp is in the app insets and in the keyboard insets: the screen pads it once, outside its scroll area.
+        app(400, 700, appInsets = withKeyboard, ime = WindowInsets(bottom = 300.dp))
+        waitUntil { onAllNodes(hasTestTag("login.card")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("screen.login").performTouchInput { repeat(4) { swipeUp() } }
+        val submit = onNodeWithTag("login.submit").getUnclippedBoundsInRoot()
+        assertTrue(submit.bottom <= 700.dp - 300.dp, "Sign In ends at ${submit.bottom}, under the keyboard")
+        assertTrue(submit.bottom >= 700.dp - 300.dp - 24.dp - 40.dp, "Sign In ends at ${submit.bottom}: the keyboard's room was counted twice")
+    }
 }

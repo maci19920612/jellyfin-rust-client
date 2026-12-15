@@ -48,9 +48,7 @@ class LoginImeUiTest {
         mainClock.advanceTimeBy(2000)
         waitForIdle()
         val bounds = onNodeWithTag(field).getUnclippedBoundsInRoot()
-        // The line being typed (the field's middle) is above the keyboard, not under it.
-        val middle = (bounds.top + bounds.bottom) / 2
-        assertTrue(middle <= height - keyboard, "$field is under the keyboard: it spans ${bounds.top} to ${bounds.bottom}, the keyboard starts at ${height - keyboard}")
+        assertTrue(bounds.bottom <= height - keyboard, "$field is under the keyboard: it ends at ${bounds.bottom}, the keyboard starts at ${height - keyboard}")
     }
 
     @Test fun landscapeTabletPassword() = runComposeUiTest { keyboardOver(960.dp, 600.dp, 300.dp, "login.password") }

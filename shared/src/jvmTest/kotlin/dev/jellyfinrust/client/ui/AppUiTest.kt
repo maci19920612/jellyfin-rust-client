@@ -130,6 +130,24 @@ class AppUiTest {
     }
 
     @Test
+    fun onAPhoneChoosingALibraryFromTheDrawerClosesItAndOpensTheGrid() = runComposeUiTest {
+        server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
+        server.json("/Users/u1/Items", """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie"}],"TotalRecordCount":1}""")
+        graph.sidebarLibraries.start(CoroutineScope(SupervisorJob() + Dispatchers.Default)) // the graph's own start() is not run in tests
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("nav.library.Movies")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.library.Movies").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.library")).fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.menu").assertExists()
+    }
+
+    @Test
     fun onAPhoneChoosingDownloadsAndHomeFromTheDrawerClosesIt() = runComposeUiTest {
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }

@@ -257,4 +257,28 @@ class NavShellUiTest {
         shell(1000, topLevel = false)
         onNodeWithTag("sidebar").assertExists()
     }
+
+    @Test
+    fun anOpenDrawerClosesWhenTheScreenBecomesOneBelowTheTopLevel() = runComposeUiTest {
+        val topLevel = mutableStateOf(true)
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(400.dp, 700.dp)) {
+                    NavShell(
+                        topLevel = topLevel.value,
+                        backHandler = { _, _ -> },
+                        navigation = { modifier, _, sideInsets -> Sidebar(true, false, 0, {}, {}, {}, modifier = modifier, insets = sideInsets) },
+                    ) { Box(Modifier.fillMaxSize().testTag("content")) }
+                }
+            }
+        }
+        onNodeWithTag("nav.menu").performClick()
+        waitForIdle()
+        onNodeWithTag("sidebar").assertExists()
+        topLevel.value = false // a movie opened from under the drawer
+        mainClock.advanceTimeBy(1000)
+        waitForIdle()
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.menu").assertDoesNotExist()
+    }
 }

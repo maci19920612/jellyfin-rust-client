@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
@@ -96,6 +98,8 @@ fun NavShell(
         val close: () -> Unit = { scope.launch { drawer.close(); if (topLevel) runCatching { menuFocus.requestFocus() } } }
         val shown = drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed
         backHandler(shown, close)
+        // A deeper screen opened from under an open drawer (by keyboard focus, say) leaves nothing to dismiss: close it at once.
+        LaunchedEffect(topLevel) { if (!topLevel) drawer.snapTo(DrawerValue.Closed) }
         ModalNavigationDrawer(
             modifier = Modifier.onPreviewKeyEvent {
                 if (shown && it.type == KeyEventType.KeyDown && it.key == Key.Escape) { close(); true } else false
@@ -105,8 +109,8 @@ fun NavShell(
                 // while it is closed, so they are neither tappable nor read out off screen.
                 // Also while it is dragged part of the way open, or the sheet would be empty until the halfway point.
                 val sheetPx = with(LocalDensity.current) { 280.dp.toPx() }
-                val offset = drawer.currentOffset
-                val dragged = !offset.isNaN() && offset > -sheetPx + 0.5f
+                // Derived, so only a change of the answer recomposes, not every frame of the drag.
+                val dragged by remember(drawer, sheetPx) { derivedStateOf { drawer.currentOffset.let { !it.isNaN() && it > -sheetPx + 0.5f } } }
                 ModalDrawerSheet(
                     modifier = Modifier.width(280.dp),
                     drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -114,7 +118,8 @@ fun NavShell(
                 ) { if (shown || dragged) navigation(Modifier.fillMaxSize(), close, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) }
             },
             drawerState = drawer,
-            gesturesEnabled = topLevel,
+            // Still on while it is open, so a tap on the scrim closes it.
+            gesturesEnabled = topLevel || shown,
         ) {
             Column(Modifier.fillMaxSize()) {
                 Row(
