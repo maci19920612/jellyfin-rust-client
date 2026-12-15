@@ -27,7 +27,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -57,13 +71,17 @@ fun NavShell(
     backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { enabled, onBack -> SystemBackHandler(enabled, onBack) },
     content: @Composable (compact: Boolean) -> Unit,
 ) {
+    // One call site for the screen, moved between the two layouts: crossing the breakpoint (a rotation,
+    // a resized window, split screen) must not rebuild it, losing its scroll, focus and loaded data.
+    val currentContent by rememberUpdatedState(content)
+    val screen = remember { movableContentOf { compact: Boolean -> currentContent(compact) } }
     BoxWithConstraints(modifier.fillMaxSize()) {
         if (!isCompactWidth(maxWidth)) {
             Row(Modifier.fillMaxSize()) {
                 navigation(Modifier.width(220.dp).fillMaxHeight(), {}, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
                 Box(Modifier.weight(1f).fillMaxSize()) {
                     CompositionLocalProvider(LocalContentInsets provides insets.only(WindowInsetsSides.End + WindowInsetsSides.Vertical).asPaddingValues()) {
-                        content(false)
+                        screen(false)
                     }
                 }
             }
@@ -71,18 +89,27 @@ fun NavShell(
         }
         val drawer = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
-        val close: () -> Unit = { scope.launch { drawer.close() } }
+        val menuFocus = remember { FocusRequester() }
+        // Back, Escape or choosing an entry: focus returns to the button that opened it.
+        val close: () -> Unit = { scope.launch { drawer.close(); menuFocus.requestFocus() } }
         val shown = drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed
         backHandler(shown, close)
         ModalNavigationDrawer(
+            modifier = Modifier.onPreviewKeyEvent {
+                if (shown && it.type == KeyEventType.KeyDown && it.key == Key.Escape) { close(); true } else false
+            },
             drawerContent = {
                 // The sheet keeps its size so the drawer's anchors hold; the entries are not composed
                 // while it is closed, so they are neither tappable nor read out off screen.
+                // Also while it is dragged part of the way open, or the sheet would be empty until the halfway point.
+                val sheetPx = with(LocalDensity.current) { 280.dp.toPx() }
+                val offset = drawer.currentOffset
+                val dragged = !offset.isNaN() && offset > -sheetPx + 0.5f
                 ModalDrawerSheet(
                     modifier = Modifier.width(280.dp),
                     drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     windowInsets = WindowInsets(0),
-                ) { if (shown) navigation(Modifier.fillMaxSize(), close, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) }
+                ) { if (shown || dragged) navigation(Modifier.fillMaxSize(), close, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) }
             },
             drawerState = drawer,
         ) {
@@ -92,7 +119,10 @@ fun NavShell(
                         .height(48.dp).padding(horizontal = 4.dp).testTag("nav.bar"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton({ scope.launch { drawer.open() } }, Modifier.testTag("nav.menu")) {
+                    IconButton(
+                        { scope.launch { drawer.open() } },
+                        Modifier.focusRequester(menuFocus).semantics { stateDescription = if (shown) "Expanded" else "Collapsed" }.testTag("nav.menu"),
+                    ) {
                         Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu")
                     }
                     barExtra()
@@ -106,7 +136,7 @@ fun NavShell(
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     CompositionLocalProvider(LocalContentInsets provides insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).asPaddingValues()) {
-                        content(true)
+                        screen(true)
                     }
                 }
             }

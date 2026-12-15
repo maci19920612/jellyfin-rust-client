@@ -49,7 +49,7 @@ fun Sidebar(
     onDownloads: () -> Unit,
     onSignOut: () -> Unit,
     showHome: Boolean = true,
-    modifier: Modifier = Modifier.width(220.dp).fillMaxHeight(),
+    modifier: Modifier = Modifier,
     /** Kept clear inside the column, whose background still reaches behind the bars. */
     insets: WindowInsets = WindowInsets(0),
     libraries: @Composable ColumnScope.() -> Unit = {},

@@ -1,6 +1,25 @@
 package dev.jellyfinrust.client.ui.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.moveTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
+import kotlinx.coroutines.runBlocking
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -145,5 +164,75 @@ class NavShellUiTest {
         assertEquals(48.dp, padding.calculateBottomPadding())
         assertEquals(0.dp, padding.calculateLeftPadding(LayoutDirection.Ltr)) // the sidebar took it
         assertEquals(12.dp, padding.calculateRightPadding(LayoutDirection.Ltr))
+    }
+
+    @Test
+    fun crossingTheBreakpointKeepsTheScreenItsStateAndItsScroll() = runComposeUiTest {
+        val width = mutableStateOf(400)
+        var launches = 0
+        var scroll: ScrollState? = null
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(width.value.dp, 700.dp)) {
+                    NavShell(
+                        backHandler = { _, _ -> },
+                        navigation = { modifier, _, sideInsets -> Sidebar(true, false, 0, {}, {}, {}, modifier = modifier, insets = sideInsets) },
+                    ) {
+                        LaunchedEffect(Unit) { launches++ }
+                        val state = rememberScrollState().also { scroll = it }
+                        Column(Modifier.fillMaxSize().verticalScroll(state).testTag("content")) { repeat(60) { Text("Row $it", Modifier.height(40.dp)) } }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        runOnIdle { runBlocking { scroll!!.scrollTo(500) } }
+        width.value = 1000
+        waitForIdle()
+        onNodeWithTag("sidebar").assertExists()
+        width.value = 400
+        waitForIdle()
+        onNodeWithTag("nav.menu").assertExists()
+        assertEquals(1, launches, "the screen was rebuilt")
+        assertEquals(500, scroll!!.value)
+    }
+
+    @Test
+    fun theDrawerShowsItsEntriesAsSoonAsItIsBeingDraggedOpen() = runComposeUiTest {
+        shell(400)
+        onNodeWithTag("nav.home").assertDoesNotExist()
+        onNodeWithTag("content").performTouchInput {
+            down(Offset(2f, 300f))
+            moveTo(Offset(60f, 300f))
+            moveTo(Offset(100f, 300f)) // less than half of the 280 dp sheet: still heading for closed
+        }
+        waitForIdle()
+        onNodeWithTag("nav.home").assertExists()
+        onNodeWithTag("content").performTouchInput { up() }
+    }
+
+    @Test
+    fun theHamburgerReportsWhetherTheDrawerIsOpenAndTakesFocusBackWhenItCloses() = runComposeUiTest {
+        shell(400)
+        fun state() = onNodeWithTag("nav.menu").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+        assertEquals("Collapsed", state())
+        onNodeWithTag("nav.menu").performClick()
+        waitForIdle()
+        assertEquals("Expanded", state())
+        onNodeWithTag("nav.home").performClick()
+        mainClock.advanceTimeBy(1000)
+        assertEquals("Collapsed", state())
+        onNodeWithTag("nav.menu").assertIsFocused()
+    }
+
+    @Test
+    fun escapeClosesTheDrawerToo() = runComposeUiTest {
+        shell(400)
+        onNodeWithTag("nav.menu").performClick()
+        waitForIdle()
+        onNodeWithTag("nav.menu").requestFocus()
+        onNodeWithTag("nav.menu").performKeyInput { pressKey(Key.Escape) }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
     }
 }
