@@ -1,5 +1,12 @@
 package dev.jellyfinrust.client.ui.details
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -8,6 +15,8 @@ import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.Text
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -147,5 +156,47 @@ class SeriesDetailsUiTest {
         onNodeWithTag("episode.progress.e2", useUnmergedTree = true).assertExists()
         onNodeWithTag("episode.played.e3", useUnmergedTree = true).assertDoesNotExist()
         onNodeWithTag("episode.progress.e3", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    private val long = "A long overview that needs several lines on a phone, which must still wrap by words and not by letters. ".repeat(3)
+
+    @Test
+    fun onAPhoneTheTitleAndOverviewKeepTheirWidthInsteadOfWrappingPerLetter() = runComposeUiTest {
+        val partlyWatched = SeriesData(series("s1", "Test Show").copy(overview = long), seasons, "season-1", Loadable.Ready(listOf(episode("e1", positionTicks = 50_000_000), episode("e2", number = 2, played = true))))
+        setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { SeriesDetailsContent(partlyWatched, { null }, {}, {}) } } }
+        val title = onNodeWithTag("details.title").getUnclippedBoundsInRoot()
+        val overview = onNodeWithTag("details.overview").getUnclippedBoundsInRoot()
+        assertTrue(title.width >= 100.dp, "title is ${title.width} wide")
+        assertTrue(title.height < 60.dp, "title is ${title.height} tall")
+        assertTrue(overview.width >= 300.dp, "overview is ${overview.width} wide")
+        assertTrue(overview.height < 300.dp, "overview is ${overview.height} tall")
+    }
+
+    @Test
+    fun onAPhoneAnEpisodeRowFitsWithItsRestartOverlayAndWatchedBadge() = runComposeUiTest {
+        val rows = SeriesData(series("s1"), seasons, "season-1", Loadable.Ready(listOf(episode("e1", name = "A Fairly Long Episode Name", positionTicks = 50_000_000), episode("e2", number = 2, played = true))))
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(400.dp, 800.dp)) {
+                    SeriesDetailsContent(rows, { null }, {}, {}, episodeDownloadSlot = { Text("Download", Modifier.testTag("slot.${it.id}")) })
+                }
+            }
+        }
+        onNodeWithTag("episode.restart.e1").assertExists()
+        onNodeWithTag("episode.played.e2", useUnmergedTree = true).assertExists()
+        val row = onNodeWithTag("episode.e1").getUnclippedBoundsInRoot()
+        assertTrue(row.width <= 400.dp, "row is ${row.width} wide")
+        val slot = onNodeWithTag("slot.e1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(slot.right <= 400.dp, "download slot ends at ${slot.right}")
+        val name = onNodeWithText("A Fairly Long Episode Name", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(name.width >= 120.dp, "episode name is ${name.width} wide")
+    }
+
+    @Test
+    fun onAWideWindowThePosterStaysBesideTheTitle() = runComposeUiTest {
+        val withOverview = SeriesData(series("s1", "Test Show").copy(overview = long), seasons, "season-1", Loadable.Ready(emptyList()))
+        setContent { JellyfinTheme { Box(Modifier.size(1000.dp, 800.dp)) { SeriesDetailsContent(withOverview, { null }, {}, {}) } } }
+        val title = onNodeWithTag("details.title").getUnclippedBoundsInRoot()
+        assertTrue(title.left >= 200.dp, "title starts at ${title.left}") // right of the 200 dp poster
     }
 }

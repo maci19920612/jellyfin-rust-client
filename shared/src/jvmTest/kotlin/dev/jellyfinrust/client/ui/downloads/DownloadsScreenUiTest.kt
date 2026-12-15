@@ -1,5 +1,12 @@
 package dev.jellyfinrust.client.ui.downloads
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
+import kotlin.test.assertTrue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,14 +38,14 @@ class DownloadsScreenUiTest {
         ),
     )
 
-    private fun ComposeUiTest.show(state: DownloadsState) = setContent {
+    private fun ComposeUiTest.show(state: DownloadsState, width: Int = 1000) = setContent {
         var expanded by remember { mutableStateOf(emptySet<String>()) }
         JellyfinTheme {
-            DownloadsContent(
+            Box(Modifier.size(width.dp, 800.dp)) { DownloadsContent(
                 state, poster = { null }, expanded = expanded, onToggleSeries = { expanded = if (it in expanded) expanded - it else expanded + it },
                 onPlay = { calls += "play $it" }, onPause = { calls += "pause $it" }, onResume = { calls += "resume $it" },
                 onDelete = { calls += "delete $it" }, onDeleteAll = { calls += "deleteAll ${it.joinToString(",")}" },
-            )
+            ) }
         }
     }
 
@@ -65,6 +72,15 @@ class DownloadsScreenUiTest {
 
         onNodeWithTag("downloads.series.s1").performClick()
         onNodeWithTag("downloads.episode.e1").assertDoesNotExist()
+    }
+
+    @Test
+    fun onAPhoneAnEpisodeKeepsRoomForItsTitle() = runComposeUiTest {
+        val long = DownloadsState(series = listOf(SeriesGroup(container("s1", "Series", "Test Show"), listOf(SeasonGroup(container("s1-season-1", "Season", "Season 1", "s1", 1), listOf(episodeRow("e1", "s1", 1, 1, title = "An Episode With A Rather Long Title")))))))
+        show(long, width = 400)
+        onNodeWithTag("downloads.series.s1").performClick()
+        val title = onNodeWithText("An Episode With A Rather Long Title", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(title.width >= 150.dp, "the episode title is ${title.width} wide")
     }
 
     @Test

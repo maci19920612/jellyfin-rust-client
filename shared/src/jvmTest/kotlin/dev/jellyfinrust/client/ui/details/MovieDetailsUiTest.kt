@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.details
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -9,6 +10,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +22,7 @@ import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class MovieDetailsUiTest {
@@ -87,5 +91,22 @@ class MovieDetailsUiTest {
         val play = onNodeWithTag("details.play").getUnclippedBoundsInRoot()
         val download = onNodeWithTag("details.download").getUnclippedBoundsInRoot()
         assertEquals(play.bottom - play.top, download.bottom - download.top) // a squeezed button wraps its label onto a second line
+    }
+
+    @Test
+    fun onAPhoneTheTitleAndOverviewKeepTheirWidthAndTheButtonsFit() = runComposeUiTest {
+        val long = "An overview that wraps by words on a phone and never by letters. ".repeat(4)
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(400.dp, 800.dp)) {
+                    MovieDetailsContent(movie("m1", positionTicks = 7_510_000_000).copy(overview = long), null, null, {}, onRestart = {}) {}
+                }
+            }
+        }
+        val title = onNodeWithTag("details.title").getUnclippedBoundsInRoot()
+        val overview = onNodeWithTag("details.overview").getUnclippedBoundsInRoot()
+        assertTrue(title.width >= 100.dp, "title is ${title.width} wide")
+        assertTrue(overview.width >= 300.dp, "overview is ${overview.width} wide")
+        assertTrue(onNodeWithTag("details.restart").getUnclippedBoundsInRoot().right <= 400.dp)
     }
 }

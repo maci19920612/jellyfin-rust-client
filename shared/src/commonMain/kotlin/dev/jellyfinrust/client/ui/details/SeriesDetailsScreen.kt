@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.DpSize
+import dev.jellyfinrust.client.ui.navigation.isCompactWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -98,10 +101,13 @@ fun SeriesDetailsContent(
     /** Whether an episode can be played now; the rest are greyed (offline, not downloaded). */
     available: (BaseItemDto) -> Boolean = { true },
 ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val compact = isCompactWidth(maxWidth)
+    val gutter = if (compact) 16.dp else 32.dp
     LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = PaddingValues(bottom = 32.dp)) {
         item(key = "header") { DetailsHeader(data.series, backdropModel, posterModel) { seriesDownloadSlot() } }
         item(key = "seasons") {
-            Row(Modifier.padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = gutter), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(data.seasons, key = { it.id }) { season ->
                         FilterChip(
@@ -117,18 +123,18 @@ fun SeriesDetailsContent(
         }
         when (val episodes = data.episodes) {
             Loadable.Loading -> item(key = "episodes-loading") {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                Box(Modifier.fillMaxWidth().padding(gutter), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
             is Loadable.Failed -> item(key = "episodes-failed") {
                 Box(Modifier.height(160.dp)) { ErrorView(episodes.message, onRetryEpisodes) }
             }
             is Loadable.Ready -> if (episodes.value.isEmpty()) {
                 item(key = "episodes-empty") {
-                    Text("No episodes yet", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(32.dp))
+                    Text("No episodes yet", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(gutter))
                 }
             } else {
                 items(episodes.value, key = { it.id }) { episode ->
-                    EpisodeRow(episode, thumbModel(episode), available(episode), { onPlayEpisode(episode) }, { onRestartEpisode(episode) }) { episodeDownloadSlot(episode) }
+                    EpisodeRow(episode, thumbModel(episode), available(episode), compact, { onPlayEpisode(episode) }, { onRestartEpisode(episode) }) { episodeDownloadSlot(episode) }
                 }
                 if (data.moreEpisodes) {
                     // Composed only when scrolled near: asks for the next page then.
@@ -146,43 +152,65 @@ fun SeriesDetailsContent(
             }
         }
     }
+    }
 }
 
 @Composable
-private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, onPlay: () -> Unit, onRestart: () -> Unit, downloadSlot: @Composable () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else UnavailableAlpha).clickable(enabled = enabled, role = Role.Button, onClick = onPlay)
-            .padding(horizontal = 32.dp, vertical = 10.dp).testTag("episode.${episode.id}"),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            if (thumb != null) AsyncImage(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-            // The web's still: a check once watched, a bar along the bottom while partly watched.
-            if (isPlayed(episode)) CornerBadge(Icons.Filled.Check, "episode.played.${episode.id}", Modifier.align(Alignment.TopEnd).padding(6.dp))
-            // On the still, not beside the title: the title keeps its width on a narrow screen.
-            if (canRestart(episode.userData)) {
-                IconButton(
-                    onClick = onRestart,
-                    enabled = enabled,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 10.dp).size(32.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), CircleShape).testTag("episode.restart.${episode.id}"),
-                ) {
-                    Icon(AppIcons.Replay, contentDescription = "Restart ${episodeLabel(episode)} from the beginning", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-            }
-            watchedFraction(episode)?.let {
-                LinearProgressIndicator(
-                    progress = { it },
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).testTag("episode.progress.${episode.id}"),
-                )
-            }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, compact: Boolean, onPlay: () -> Unit, onRestart: () -> Unit, downloadSlot: @Composable () -> Unit) {
+    val gutter = if (compact) 16.dp else 32.dp
+    val rowModifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else UnavailableAlpha).clickable(enabled = enabled, role = Role.Button, onClick = onPlay)
+        .padding(horizontal = gutter, vertical = 10.dp).testTag("episode.${episode.id}")
+    val stillSize = if (compact) DpSize(128.dp, 72.dp) else DpSize(160.dp, 90.dp)
+    val still: @Composable () -> Unit = {
+        EpisodeStill(episode, thumb, enabled, stillSize, onRestart)
+    }
+    val text: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(episodeLabel(episode), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             formatRuntime(episode.runTimeTicks)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
         }
-        Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+    }
+    if (compact) {
+        // The download controls go under the text: beside it they would leave the title a few letters.
+        Column(rowModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                still()
+                text(Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+        }
+    } else {
+        Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            still()
+            text(Modifier.weight(1f))
+            Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeStill(episode: BaseItemDto, thumb: Any?, enabled: Boolean, size: DpSize, onRestart: () -> Unit) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (thumb != null) AsyncImage(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        // The web's still: a check once watched, a bar along the bottom while partly watched.
+        if (isPlayed(episode)) CornerBadge(Icons.Filled.Check, "episode.played.${episode.id}", Modifier.align(Alignment.TopEnd).padding(6.dp))
+        // On the still, not beside the title: the title keeps its width on a narrow screen.
+        if (canRestart(episode.userData)) {
+            IconButton(
+                onClick = onRestart,
+                enabled = enabled,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 10.dp).size(32.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), CircleShape).testTag("episode.restart.${episode.id}"),
+            ) {
+                Icon(AppIcons.Replay, contentDescription = "Restart ${episodeLabel(episode)} from the beginning", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+        watchedFraction(episode)?.let {
+            LinearProgressIndicator(
+                progress = { it },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).testTag("episode.progress.${episode.id}"),
+            )
+        }
     }
 }

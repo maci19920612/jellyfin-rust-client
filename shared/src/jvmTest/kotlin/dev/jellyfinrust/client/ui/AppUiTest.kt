@@ -1,5 +1,9 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -62,6 +66,37 @@ class AppUiTest {
         setContent { App(graph) }
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("sidebar").assertExists()
+    }
+
+    @Test
+    fun onAPhoneTheSidebarHidesBehindAHamburgerThatNavigates() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.menu").performClick()
+        waitUntil { onAllNodes(hasTestTag("nav.downloads")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.downloads").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.downloads")).fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist() // the drawer closed
+        onNodeWithTag("nav.menu").assertExists()
+    }
+
+    @Test
+    fun onAPhoneTheBackButtonSitsBesideTheHamburger() = runComposeUiTest {
+        server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("poster.Test Movie").performClick()
+        waitUntil { onAllNodes(hasText("A test.")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").assertExists()
+        onNodeWithTag("nav.back").performClick()
+        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.back").assertDoesNotExist()
     }
 
     @Test

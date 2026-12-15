@@ -54,6 +54,7 @@ import dev.jellyfinrust.client.ui.images.buildImageLoader
 import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
 import dev.jellyfinrust.client.ui.theme.AppIcons
+import dev.jellyfinrust.client.ui.components.NavShell
 import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
 import dev.jellyfinrust.client.ui.login.LoginScreen
@@ -112,32 +113,11 @@ fun App(graph: AppGraph) {
             val entry = navigator.current
             val route = entry.route
             SystemBackHandler(enabled = navigator.handlesSystemBack) { navigator.systemBack() }
-            // Clear of the status and navigation bars and the keyboard on Android and iOS; nothing on desktop.
-            Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                if (route != Route.Login && route !is Route.Player) {
-                    Sidebar(
-                        homeSelected = route == Route.Home,
-                        downloadsSelected = route == Route.Downloads,
-                        downloadsBadge = activeDownloads,
-                        onHome = { navigator.resetTo(Route.Home) },
-                        onDownloads = { navigator.resetTo(Route.Downloads) },
-                        onSignOut = graph::signOut, // outlives the window; desktop waits for it at exit
-                    ) {
-                        for (library in libraries) {
-                            SidebarItem(
-                                icon = if (library.collectionType == "tvshows") AppIcons.Tv else AppIcons.Movie,
-                                label = library.name,
-                                selected = (route as? Route.Library)?.id == library.id,
-                                onClick = { navigator.resetTo(Route.Library(library.id, library.name, library.collectionType)) },
-                                tag = "nav.library.${library.name}",
-                            )
-                        }
-                    }
-                }
-                Column(Modifier.weight(1f).fillMaxSize()) {
+            val screen: @Composable (Boolean) -> Unit = { compact ->
+                Column(Modifier.fillMaxSize()) {
                     // A bar of its own, so nothing overlaps the button (accessibility hit-tests ignore z-order).
-                    // Not on the player, which has its own way out.
-                    if (navigator.canGoBack && route !is Route.Player) {
+                    // Not on the player, which has its own way out; in the narrow bar it sits by the hamburger.
+                    if (navigator.canGoBack && route !is Route.Player && !compact) {
                         BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp, top = 4.dp))
                     }
                     Box(Modifier.weight(1f).fillMaxSize()) {
@@ -217,6 +197,38 @@ fun App(graph: AppGraph) {
                         }
                         DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))
                     }
+                }
+            }
+            // Clear of the status and navigation bars and the keyboard on Android and iOS; nothing on desktop.
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                if (route == Route.Login || route is Route.Player) {
+                    screen(false)
+                } else {
+                    NavShell(
+                        navigation = { modifier, close ->
+                            Sidebar(
+                                homeSelected = route == Route.Home,
+                                downloadsSelected = route == Route.Downloads,
+                                downloadsBadge = activeDownloads,
+                                onHome = { close(); navigator.resetTo(Route.Home) },
+                                onDownloads = { close(); navigator.resetTo(Route.Downloads) },
+                                onSignOut = { close(); graph.signOut() }, // outlives the window; desktop waits for it at exit
+                                modifier = modifier,
+                            ) {
+                                for (library in libraries) {
+                                    SidebarItem(
+                                        icon = if (library.collectionType == "tvshows") AppIcons.Tv else AppIcons.Movie,
+                                        label = library.name,
+                                        selected = (route as? Route.Library)?.id == library.id,
+                                        onClick = { close(); navigator.resetTo(Route.Library(library.id, library.name, library.collectionType)) },
+                                        tag = "nav.library.${library.name}",
+                                    )
+                                }
+                            }
+                        },
+                        barExtra = { if (navigator.canGoBack) BackButton({ navigator.pop() }) },
+                        content = screen,
+                    )
                 }
             }
         }

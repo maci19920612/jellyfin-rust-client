@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import dev.jellyfinrust.client.ui.navigation.isCompactWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -98,9 +100,13 @@ fun DownloadsContent(
             onDelete = { onDelete(row.itemId) }, actionsOnly = true,
         )
     }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // On a phone the seasons and episodes indent less and the page margin shrinks, or the titles get a few letters.
+    val compact = isCompactWidth(maxWidth)
+    val indent = if (compact) 16.dp else 72.dp
     LazyColumn(
         Modifier.fillMaxSize().testTag("screen.downloads"),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(horizontal = if (compact) 16.dp else 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(key = "title") { Text("Downloads", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp)) }
@@ -129,17 +135,18 @@ fun DownloadsContent(
                             season.title,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 72.dp, top = 8.dp, bottom = 4.dp).testTag("downloads.season.$seasonKey"),
+                            modifier = Modifier.padding(start = indent, top = 8.dp, bottom = 4.dp).testTag("downloads.season.$seasonKey"),
                         )
                     }
                     items(season.episodes, key = { "episode-${it.itemId}" }) { row ->
-                        Box(Modifier.padding(start = 72.dp)) {
+                        Box(Modifier.padding(start = indent)) {
                             ItemRow(episodeLabel(row, withSeason = false), formatBytes(row.downloadedBytes), poster(row.itemId), "downloads.episode.${row.itemId}", { onPlay(row.itemId) }, wide = true) { button(row) }
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 

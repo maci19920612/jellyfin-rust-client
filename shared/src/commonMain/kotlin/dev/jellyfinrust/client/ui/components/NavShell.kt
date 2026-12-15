@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
  * The navigation around a screen. Wide windows keep [navigation] as a permanent column on the left;
  * narrow ones (phones) show a bar with a hamburger that opens it as a modal drawer. [navigation]
  * gets the modifier to size itself with and a function that closes the drawer (a no-op when it is
- * permanent). [barExtra] sits in the narrow bar after the hamburger, for the screen's back button.
+ * permanent). [content] is told whether the window is narrow. [barExtra] sits in the narrow bar after the hamburger, for the screen's back button.
  */
 @Composable
 fun NavShell(
@@ -46,13 +46,13 @@ fun NavShell(
     barExtra: @Composable () -> Unit = {},
     /** Takes Back while the drawer is open; the platform's own unless a test supplies one. */
     backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { enabled, onBack -> SystemBackHandler(enabled, onBack) },
-    content: @Composable () -> Unit,
+    content: @Composable (compact: Boolean) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         if (!isCompactWidth(maxWidth)) {
             Row(Modifier.fillMaxSize()) {
                 navigation(Modifier.width(220.dp).fillMaxHeight()) {}
-                Box(Modifier.weight(1f).fillMaxSize()) { content() }
+                Box(Modifier.weight(1f).fillMaxSize()) { content(false) }
             }
             return@BoxWithConstraints
         }
@@ -87,7 +87,7 @@ fun NavShell(
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                Box(Modifier.weight(1f).fillMaxWidth()) { content(true) }
             }
         }
     }
