@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.DpSize
 import dev.jellyfinrust.client.ui.navigation.CompactEpisodeRowBelow
@@ -172,14 +174,15 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, comp
         }
     }
     if (compact) {
-        // The download button ends the title row, so the row stays as tall as the still and the title keeps its width.
+        // An icon-sized download control ends the title row, so the row stays as tall as the still; a wider one
+        // (a status with its buttons) goes on a line of its own, or it would squeeze the title to a few letters.
         Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             still()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { EpisodeTitleAndRuntime(episode) }
-                    Box(contentAlignment = Alignment.TopEnd) { downloadSlot() }
-                }
+                TitleWithAction(
+                    title = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { EpisodeTitleAndRuntime(episode) } },
+                    action = downloadSlot,
+                )
                 episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
             }
         }
@@ -188,6 +191,35 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, comp
             still()
             text(Modifier.weight(1f))
             Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
+        }
+    }
+}
+
+/** Controls up to this wide stay beside the title; wider ones go below it. */
+private val InlineActionMaxWidth = 72.dp
+
+@Composable
+private fun TitleWithAction(title: @Composable () -> Unit, action: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    Layout(content = { Box(Modifier.layoutId("title")) { title() }; Box(Modifier.layoutId("action")) { action() } }, modifier = modifier) { measurables, constraints ->
+        val titleMeasurable = measurables.first { it.layoutId == "title" }
+        val actionMeasurable = measurables.first { it.layoutId == "action" }
+        val width = constraints.maxWidth
+        val unconstrained = constraints.copy(minWidth = 0, minHeight = 0)
+        val inline = actionMeasurable.maxIntrinsicWidth(constraints.maxHeight) <= InlineActionMaxWidth.roundToPx()
+        if (inline) {
+            val action = actionMeasurable.measure(unconstrained)
+            val title = titleMeasurable.measure(unconstrained.copy(maxWidth = (width - action.width).coerceAtLeast(0)))
+            layout(width, maxOf(title.height, action.height)) {
+                title.placeRelative(0, 0)
+                action.placeRelative(width - action.width, 0)
+            }
+        } else {
+            val title = titleMeasurable.measure(unconstrained.copy(maxWidth = width))
+            val action = actionMeasurable.measure(unconstrained.copy(maxWidth = width))
+            layout(width, title.height + action.height) {
+                title.placeRelative(0, 0)
+                action.placeRelative(width - action.width, title.height)
+            }
         }
     }
 }

@@ -17,6 +17,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Text
+import androidx.compose.ui.test.ComposeUiTest
+import dev.jellyfinrust.client.data.db.DownloadEntity
+import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.testing.downloadRow
+import dev.jellyfinrust.client.ui.components.DownloadButton
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -234,5 +239,58 @@ class SeriesDetailsUiTest {
         assertTrue(slot.top < row.top + 72.dp, "the download is on its own line: ${slot.top}")
         assertTrue(slot.right <= 400.dp - 16.dp + 0.5.dp, "the download ends at ${slot.right}")
         assertTrue(slot.height >= 48.dp)
+    }
+
+    private fun ComposeUiTest.phoneRowWith(entity: DownloadEntity?, width: Int = 411) {
+        val rows = SeriesData(series("s1"), seasons, "season-1", Loadable.Ready(listOf(episode("e1", name = "A Fairly Long Episode Title Here"))))
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(width.dp, 800.dp)) {
+                    SeriesDetailsContent(rows, { null }, {}, {}, episodeDownloadSlot = {
+                        DownloadButton(it.id, entity, {}, {}, {}, {}, compact = true)
+                    })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun onAPhoneTheEpisodeTitleKeepsItsWidthInEveryDownloadState() = runComposeUiTest {
+        // The title's width in each state of the real control; the wider ones go on a line of their own.
+        val states = mapOf(
+            "none" to null,
+            "queued" to downloadRow("e1", DownloadState.Queued),
+            "downloading" to downloadRow("e1", DownloadState.Downloading, done = 400),
+            "downloading, size unknown" to downloadRow("e1", DownloadState.Downloading, done = 400, total = 0),
+            "paused" to downloadRow("e1", DownloadState.Paused, done = 400),
+            "done" to downloadRow("e1", DownloadState.Done, done = 1000),
+            "failed" to downloadRow("e1", DownloadState.Failed, error = "No space"),
+        )
+        for ((name, entity) in states) {
+            runComposeUiTest {
+                phoneRowWith(entity, width = 411)
+                val title = onNodeWithText("A Fairly Long Episode Title Here", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertTrue(title.width >= 150.dp, "$name: the title is ${title.width} wide")
+            }
+            runComposeUiTest {
+                phoneRowWith(entity, width = 360)
+                val control = onNodeWithTag("download.e1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertTrue(control.right <= 360.dp, "$name: the control ends at ${control.right} on a 360 dp phone")
+            }
+        }
+    }
+
+    @Test
+    fun onAPhoneAnIconOnlyControlSitsOnTheTitleRow() = runComposeUiTest {
+        for (entity in listOf(null, downloadRow("e1", DownloadState.Done, done = 1000))) {
+            runComposeUiTest {
+                phoneRowWith(entity)
+                val title = onNodeWithText("A Fairly Long Episode Title Here", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                val runtime = onNodeWithText(formatRuntime(200_000_000)!!, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                val control = onNodeWithTag("download.e1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertTrue(control.top < runtime.top, "${entity?.state}: the control (${control.top}) is below the runtime line (${runtime.top})")
+                assertTrue(control.top < title.bottom, "${entity?.state}: the control is below the title")
+            }
+        }
     }
 }
