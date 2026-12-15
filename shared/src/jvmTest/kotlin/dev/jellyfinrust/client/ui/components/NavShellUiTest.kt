@@ -52,11 +52,12 @@ class NavShellUiTest {
 
     private val contentInsets = mutableStateOf(PaddingValues(0.dp))
 
-    private fun ComposeUiTest.shell(width: Int, insets: WindowInsets = WindowInsets(0)) = setContent {
+    private fun ComposeUiTest.shell(width: Int, insets: WindowInsets = WindowInsets(0), topLevel: Boolean = true) = setContent {
         JellyfinTheme {
             Box(Modifier.size(width.dp, 700.dp)) {
                 NavShell(
                     insets = insets,
+                    topLevel = topLevel,
                     backHandler = { enabled, onBack -> backEnabled.value = enabled; back.value = onBack },
                     navigation = { modifier, close, sideInsets ->
                         Sidebar(true, false, 0, { visited += "home"; close() }, { visited += "downloads"; close() }, { visited += "signOut"; close() }, modifier = modifier, insets = sideInsets) {
@@ -234,5 +235,26 @@ class NavShellUiTest {
         onNodeWithTag("nav.menu").performKeyInput { pressKey(Key.Escape) }
         mainClock.advanceTimeBy(1000)
         onNodeWithTag("sidebar").assertDoesNotExist()
+    }
+
+    @Test
+    fun belowATopLevelScreenThereIsNoHamburgerAndNoSwipeDrawer() = runComposeUiTest {
+        shell(400, topLevel = false)
+        onNodeWithTag("nav.menu").assertDoesNotExist()
+        onNodeWithTag("bar.extra").assertExists() // the back arrow still leads the bar
+        onNodeWithTag("content").performTouchInput {
+            down(Offset(2f, 300f))
+            moveTo(Offset(100f, 300f))
+            moveTo(Offset(250f, 300f))
+            up()
+        }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("nav.home").assertDoesNotExist()
+    }
+
+    @Test
+    fun wideWindowsKeepTheSidebarOnEveryScreen() = runComposeUiTest {
+        shell(1000, topLevel = false)
+        onNodeWithTag("sidebar").assertExists()
     }
 }

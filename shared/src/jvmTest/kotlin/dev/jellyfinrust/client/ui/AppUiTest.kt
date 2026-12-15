@@ -1,6 +1,10 @@
 package dev.jellyfinrust.client.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.moveTo
+import androidx.compose.ui.test.up
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -84,19 +88,82 @@ class AppUiTest {
     }
 
     @Test
-    fun onAPhoneTheBackButtonSitsBesideTheHamburger() = runComposeUiTest {
+    fun onAPhoneTheHamburgerIsOnlyOnTheTopLevelScreens() = runComposeUiTest {
         server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
         server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"Test Movie","Type":"Movie"}]""")
         server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","Overview":"A test."}""")
+        server.json("/Users/u1/Items", """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie"}],"TotalRecordCount":1}""")
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
         setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
         waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithTag("poster.Test Movie").performClick()
-        waitUntil { onAllNodes(hasText("A test.")).fetchSemanticsNodes().isNotEmpty() }
+        // Home: the hamburger, no back arrow.
         onNodeWithTag("nav.menu").assertExists()
-        onNodeWithTag("nav.back").performClick()
-        waitUntil { onAllNodes(hasTestTag("poster.Test Movie")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("nav.back").assertDoesNotExist()
+        // A library grid: the same.
+        runOnIdle { graph.navigator.resetTo(Route.Library("l1", "Movies", "movies")) }
+        waitUntil { onAllNodes(hasTestTag("screen.library")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").assertExists()
+        onNodeWithTag("nav.back").assertDoesNotExist()
+        // A movie below it: the back arrow only, and a swipe from the edge opens nothing.
+        runOnIdle { graph.navigator.push(Route.Movie("m1")) }
+        waitUntil { onAllNodes(hasText("A test.")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.back").assertExists()
+        onNodeWithTag("nav.menu").assertDoesNotExist()
+        onNodeWithTag("screen.movie").performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(2f, 300f))
+            moveTo(androidx.compose.ui.geometry.Offset(100f, 300f))
+            moveTo(androidx.compose.ui.geometry.Offset(250f, 300f))
+            up()
+        }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        // Series details are below the top level as well.
+        runOnIdle { graph.navigator.push(Route.Series("s1")) }
+        waitUntil { onAllNodes(hasTestTag("nav.back")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").assertDoesNotExist()
+        runOnIdle { graph.navigator.pop() }
+        // Back to the movie, then to the library: the hamburger returns.
+        onNodeWithTag("nav.back").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.library")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").assertExists()
+        onNodeWithTag("nav.back").assertDoesNotExist()
+    }
+
+    @Test
+    fun onAPhoneChoosingDownloadsAndHomeFromTheDrawerClosesIt() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").performClick()
+        waitUntil { onAllNodes(hasTestTag("nav.downloads")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.downloads").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.downloads")).fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.menu").performClick()
+        waitUntil { onAllNodes(hasTestTag("nav.home")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.home").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
+    }
+
+    @Test
+    fun crossingTheBreakpointDoesNotReloadHome() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        val width = androidx.compose.runtime.mutableStateOf(400)
+        setContent { Box(Modifier.size(width.value.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        fun resumeRequests() = server.requests.count { it.url.encodedPath == "/Users/u1/Items/Resume" }
+        val before = resumeRequests()
+        width.value = 900
+        waitUntil { onAllNodes(hasTestTag("sidebar")).fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        width.value = 400
+        waitUntil { onAllNodes(hasTestTag("nav.menu")).fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        assertEquals(before, resumeRequests(), "the home screen was reloaded")
     }
 
     @Test

@@ -247,6 +247,7 @@ fun App(graph: AppGraph) {
                             }
                         },
                         barExtra = { if (navigator.canGoBack) BackButton({ navigator.pop() }) },
+                        topLevel = route == Route.Home || route is Route.Library || route == Route.Downloads,
                         content = screen,
                     )
                 }

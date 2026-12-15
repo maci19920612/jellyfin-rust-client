@@ -66,6 +66,8 @@ fun NavShell(
     navigation: @Composable (modifier: Modifier, close: () -> Unit, insets: WindowInsets) -> Unit,
     modifier: Modifier = Modifier,
     barExtra: @Composable () -> Unit = {},
+    /** Whether this is a screen the navigation leads to. Narrow windows show the hamburger, and let the drawer be swiped open, only there. */
+    topLevel: Boolean = true,
     insets: WindowInsets = appInsets(),
     /** Takes Back while the drawer is open; the platform's own unless a test supplies one. */
     backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { enabled, onBack -> SystemBackHandler(enabled, onBack) },
@@ -91,7 +93,7 @@ fun NavShell(
         val scope = rememberCoroutineScope()
         val menuFocus = remember { FocusRequester() }
         // Back, Escape or choosing an entry: focus returns to the button that opened it.
-        val close: () -> Unit = { scope.launch { drawer.close(); menuFocus.requestFocus() } }
+        val close: () -> Unit = { scope.launch { drawer.close(); if (topLevel) runCatching { menuFocus.requestFocus() } } }
         val shown = drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed
         backHandler(shown, close)
         ModalNavigationDrawer(
@@ -112,6 +114,7 @@ fun NavShell(
                 ) { if (shown || dragged) navigation(Modifier.fillMaxSize(), close, insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) }
             },
             drawerState = drawer,
+            gesturesEnabled = topLevel,
         ) {
             Column(Modifier.fillMaxSize()) {
                 Row(
@@ -119,20 +122,25 @@ fun NavShell(
                         .height(48.dp).padding(horizontal = 4.dp).testTag("nav.bar"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
-                        { scope.launch { drawer.open() } },
-                        Modifier.focusRequester(menuFocus).semantics { stateDescription = if (shown) "Expanded" else "Collapsed" }.testTag("nav.menu"),
-                    ) {
-                        Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu")
+                    if (topLevel) {
+                        IconButton(
+                            { scope.launch { drawer.open() } },
+                            Modifier.focusRequester(menuFocus).semantics { stateDescription = if (shown) "Expanded" else "Collapsed" }.testTag("nav.menu"),
+                        ) {
+                            Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu")
+                        }
                     }
                     barExtra()
-                    Text(
-                        AppInfo.NAME,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
+                    // Deeper screens show only the way back.
+                    if (topLevel) {
+                        Text(
+                            AppInfo.NAME,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     CompositionLocalProvider(LocalContentInsets provides insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).asPaddingValues()) {
