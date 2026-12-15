@@ -8,7 +8,11 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsEndWidth
@@ -30,6 +34,18 @@ val LocalAppInsets = staticCompositionLocalOf<WindowInsets?> { null }
 
 @Composable
 fun appInsets(): WindowInsets = LocalAppInsets.current ?: WindowInsets.safeDrawing
+
+/** The keyboard on its own, which a screen with a text field keeps clear of outside its scroll area. Tests supply their own. */
+val LocalImeInsets = staticCompositionLocalOf<WindowInsets?> { null }
+
+@Composable
+fun imeInsets(): WindowInsets = LocalImeInsets.current ?: WindowInsets.ime
+
+/** The system bars alone (not the keyboard or a cutout): what the scrims cover. Tests supply their own. */
+val LocalBarInsets = staticCompositionLocalOf<WindowInsets?> { null }
+
+@Composable
+fun barInsets(): WindowInsets = LocalBarInsets.current ?: WindowInsets.systemBars
 
 /**
  * What a screen's scrolling content must keep clear of, as content padding: the app is drawn behind
@@ -54,15 +70,6 @@ fun PaddingValues.withoutTop(): PaddingValues = object : PaddingValues {
     override fun calculateBottomPadding(): Dp = this@withoutTop.calculateBottomPadding()
 }
 
-fun PaddingValues.withoutStart(): PaddingValues = object : PaddingValues {
-    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
-        if (layoutDirection == LayoutDirection.Ltr) 0.dp else this@withoutStart.calculateLeftPadding(layoutDirection)
-    override fun calculateTopPadding(): Dp = this@withoutStart.calculateTopPadding()
-    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp =
-        if (layoutDirection == LayoutDirection.Rtl) 0.dp else this@withoutStart.calculateRightPadding(layoutDirection)
-    override fun calculateBottomPadding(): Dp = this@withoutStart.calculateBottomPadding()
-}
-
 /** The padding of [LocalContentInsets] plus the screen's own [padding]. */
 @Composable
 fun contentPadding(padding: PaddingValues = PaddingValues(0.dp)): PaddingValues = LocalContentInsets.current + padding
@@ -75,11 +82,12 @@ val SystemBarScrim = Color.Black.copy(alpha = 0.45f)
  * sides when a bar sits there). Takes no touches. Zero-sized while the bars are hidden.
  */
 @Composable
-fun SystemBarScrims(insets: WindowInsets = WindowInsets.systemBars) {
+fun SystemBarScrims(insets: WindowInsets = barInsets()) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().windowInsetsTopHeight(insets).background(SystemBarScrim).testTag("scrim.top"))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsBottomHeight(insets).background(SystemBarScrim).testTag("scrim.bottom"))
-        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().windowInsetsStartWidth(insets).background(SystemBarScrim).testTag("scrim.start"))
-        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().windowInsetsEndWidth(insets).background(SystemBarScrim).testTag("scrim.end"))
+        // Between the top and bottom bands, so the corners are not darkened twice.
+        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().windowInsetsPadding(insets.only(WindowInsetsSides.Vertical)).fillMaxHeight().windowInsetsStartWidth(insets).background(SystemBarScrim).testTag("scrim.start"))
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().windowInsetsPadding(insets.only(WindowInsetsSides.Vertical)).fillMaxHeight().windowInsetsEndWidth(insets).background(SystemBarScrim).testTag("scrim.end"))
     }
 }

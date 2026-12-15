@@ -38,20 +38,23 @@ class InsetsTest {
     }
 
     @Test
-    fun withoutStartDropsTheLeadingSideInBothDirections() {
-        assertEquals(0.dp, values.withoutStart().calculateLeftPadding(LayoutDirection.Ltr))
-        assertEquals(3.dp, values.withoutStart().calculateRightPadding(LayoutDirection.Ltr))
-        assertEquals(0.dp, values.withoutStart().calculateRightPadding(LayoutDirection.Rtl))
-        assertEquals(3.dp, values.withoutStart().calculateLeftPadding(LayoutDirection.Rtl))
-    }
-
-    @Test
     fun scrimsCoverExactlyTheBars() = runComposeUiTest {
         setContent { Box(Modifier.size(400.dp, 800.dp)) { SystemBarScrims(WindowInsets(left = 5.dp, top = 24.dp, right = 6.dp, bottom = 48.dp)) } }
         assertEquals(24.dp, onNodeWithTag("scrim.top").getUnclippedBoundsInRoot().height)
         assertEquals(48.dp, onNodeWithTag("scrim.bottom").getUnclippedBoundsInRoot().height)
         assertEquals(5.dp, onNodeWithTag("scrim.start").getUnclippedBoundsInRoot().width)
         assertEquals(6.dp, onNodeWithTag("scrim.end").getUnclippedBoundsInRoot().width)
+    }
+
+    @Test
+    fun theSideScrimsStopAtTheTopAndBottomBandsSoCornersAreNotDarkenedTwice() = runComposeUiTest {
+        setContent { Box(Modifier.size(400.dp, 700.dp)) { SystemBarScrims(WindowInsets(left = 5.dp, top = 24.dp, right = 6.dp, bottom = 48.dp)) } }
+        val start = onNodeWithTag("scrim.start").getUnclippedBoundsInRoot()
+        assertEquals(24.dp, start.top)
+        assertEquals(700.dp - 48.dp, start.bottom)
+        val end = onNodeWithTag("scrim.end").getUnclippedBoundsInRoot()
+        assertEquals(24.dp, end.top)
+        assertEquals(700.dp - 48.dp, end.bottom)
     }
 
     @Test

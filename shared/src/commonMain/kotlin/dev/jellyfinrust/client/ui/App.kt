@@ -60,7 +60,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import dev.jellyfinrust.client.ui.components.LocalContentInsets
 import dev.jellyfinrust.client.ui.components.SystemBarScrims
+import androidx.compose.foundation.layout.exclude
 import dev.jellyfinrust.client.ui.components.appInsets
+import dev.jellyfinrust.client.ui.components.imeInsets
 import dev.jellyfinrust.client.ui.components.withoutTop
 import dev.jellyfinrust.client.ui.components.NavShell
 import dev.jellyfinrust.client.ui.components.Sidebar
@@ -209,7 +211,7 @@ fun App(graph: AppGraph) {
                                 onClose = { navigator.pop() },
                             )
                         }
-                        DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalContentInsets.current.calculateBottomPadding()))
+                        DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))
                     }
                     }
                 }
@@ -218,10 +220,12 @@ fun App(graph: AppGraph) {
             // semi-transparent scrim, and what must stay reachable keeps clear through [LocalContentInsets].
             Box(Modifier.fillMaxSize()) {
                 if (route is Route.Player) {
-                    // Fullscreen: the bars are hidden, so only a display cutout is left to keep clear of.
+                    // The bars are hidden while it plays, leaving only a display cutout to keep clear of; the
+                    // transient bars and the title bar of an error screen keep clear of the bars through the same insets.
                     Box(Modifier.fillMaxSize().windowInsetsPadding(appInsets())) { screen(false) }
                 } else if (route == Route.Login) {
-                    CompositionLocalProvider(LocalContentInsets provides appInsets().asPaddingValues()) { screen(false) }
+                    // The keyboard is padded by the screen itself, outside its scroll area, so it is left out here.
+                    CompositionLocalProvider(LocalContentInsets provides appInsets().exclude(imeInsets()).asPaddingValues()) { screen(false) }
                 } else {
                     NavShell(
                         navigation = { modifier, close, sideInsets ->

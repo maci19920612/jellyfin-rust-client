@@ -123,4 +123,19 @@ class ScreenInsetsUiTest {
         onNodeWithTag("screen.login").performTouchInput { repeat(4) { swipeUp() } }
         assertTrue(onNodeWithTag("login.submit").getUnclippedBoundsInRoot().bottom <= 560.dp - bottom, "Sign In sits under the bar")
     }
+
+    @Test
+    fun sideInsetsKeepContentOffTheEdges() = runComposeUiTest {
+        // A cutout or a side bar in landscape: content keeps 40 dp off the left and 30 dp off the right.
+        val items = (1..6).map { movie("m$it") }
+        setContent {
+            JellyfinTheme {
+                CompositionLocalProvider(LocalContentInsets provides PaddingValues(start = 40.dp, end = 30.dp)) {
+                    Box(Modifier.size(400.dp, 700.dp)) { LibraryContent("Movies", LibraryState(items, endReached = true), rememberLazyGridState(), { null }, {}, {}, {}) }
+                }
+            }
+        }
+        assertTrue(onNodeWithText("Movies").getUnclippedBoundsInRoot().left >= 40.dp, "the title starts under the cutout")
+        assertTrue(onNodeWithTag("poster.Movie m1").getUnclippedBoundsInRoot().left >= 40.dp, "the first poster starts under the cutout")
+    }
 }

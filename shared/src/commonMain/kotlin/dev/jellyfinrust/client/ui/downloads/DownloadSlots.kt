@@ -2,7 +2,10 @@ package dev.jellyfinrust.client.ui.downloads
 
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import dev.jellyfinrust.client.ui.components.LocalContentInsets
+import dev.jellyfinrust.client.ui.components.withoutTop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -115,5 +118,6 @@ private fun rememberEpisodeTotal(key: String, entities: List<DownloadEntity>, co
 fun DownloadErrors(actions: DownloadActions, modifier: Modifier = Modifier) {
     val host = remember { SnackbarHostState() }
     LaunchedEffect(actions) { actions.errors.collect { host.showSnackbar(it) } }
-    SnackbarHost(host, modifier)
+    // Above the bottom bar and clear of the sides, wherever the screen's content insets say.
+    SnackbarHost(host, modifier.padding(LocalContentInsets.current.withoutTop()))
 }

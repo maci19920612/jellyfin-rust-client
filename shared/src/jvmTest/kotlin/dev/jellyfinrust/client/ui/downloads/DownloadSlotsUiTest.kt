@@ -1,5 +1,11 @@
 package dev.jellyfinrust.client.ui.downloads
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.unit.dp
+import kotlin.test.assertTrue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
@@ -129,5 +135,25 @@ class DownloadSlotsUiTest {
         setContent { JellyfinTheme { SeriesDownloadSlot(data, emptyList(), actions) { error("offline") } } }
         onNodeWithTag("download.series.start").performClick()
         assertEquals(listOf("series s1"), controls.calls)
+    }
+
+    @Test
+    fun theErrorMessageKeepsClearOfTheBottomAndSideInsets() = runComposeUiTest {
+        controls.fail = RuntimeException("no room")
+        setContent {
+            JellyfinTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    dev.jellyfinrust.client.ui.components.LocalContentInsets provides androidx.compose.foundation.layout.PaddingValues(start = 40.dp, top = 30.dp, end = 30.dp, bottom = 48.dp),
+                ) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 700.dp)) { DownloadErrors(actions, Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) }
+                }
+            }
+        }
+        waitForIdle()
+        actions.download("x")
+        waitUntil { onAllNodes(hasText("Couldn't start the download", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        val bar = onNodeWithText("Couldn't start the download", substring = true).getUnclippedBoundsInRoot()
+        assertTrue(bar.bottom <= 700.dp - 48.dp, "the message ends at ${bar.bottom}, under the navigation bar")
+        assertTrue(bar.left >= 40.dp && bar.right <= 400.dp - 30.dp, "the message spans ${bar.left} to ${bar.right}")
     }
 }

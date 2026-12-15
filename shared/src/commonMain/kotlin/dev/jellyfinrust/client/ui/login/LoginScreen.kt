@@ -1,6 +1,8 @@
 package dev.jellyfinrust.client.ui.login
 
 import dev.jellyfinrust.client.ui.components.contentPadding
+import dev.jellyfinrust.client.ui.components.imeInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -162,7 +164,9 @@ fun LoginContent(
     // Left out while an attempt runs, so the message coming back is a change screen readers hear.
     fun messageFor(field: LoginField) = state.error?.takeIf { !state.busy && state.errorField == field }
     val submitOnEnter = onEnter(onSubmit)
-    Box(Modifier.fillMaxSize().testTag("screen.login"), contentAlignment = Alignment.Center) {
+    // The keyboard's room is taken outside the scroll area, so the viewport shrinks to what is above it and
+    // the focused field is scrolled into that; as padding inside the scroll it would leave the viewport full height.
+    Box(Modifier.fillMaxSize().windowInsetsPadding(imeInsets()).testTag("screen.login"), contentAlignment = Alignment.Center) {
         // Scrolls when the keyboard leaves too little room; the focused field is brought into view.
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(contentPadding(PaddingValues(horizontal = 16.dp, vertical = 24.dp))),
