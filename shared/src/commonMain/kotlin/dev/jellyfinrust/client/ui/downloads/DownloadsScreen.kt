@@ -6,7 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import dev.jellyfinrust.client.ui.navigation.isCompactWidth
+import dev.jellyfinrust.client.ui.navigation.CompactDownloadsBelow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -103,7 +103,7 @@ fun DownloadsContent(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // On a phone the seasons and episodes indent less and the page margin shrinks, or the titles get a few letters.
-    val compact = isCompactWidth(maxWidth)
+    val compact = maxWidth < CompactDownloadsBelow
     val indent = if (compact) 16.dp else 72.dp
     LazyColumn(
         Modifier.fillMaxSize().testTag("screen.downloads"),

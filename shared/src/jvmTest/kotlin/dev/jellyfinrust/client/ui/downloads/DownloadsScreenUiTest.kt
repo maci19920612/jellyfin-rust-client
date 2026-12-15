@@ -84,6 +84,15 @@ class DownloadsScreenUiTest {
     }
 
     @Test
+    fun aTabletInPortraitKeepsTheEpisodeIndent() = runComposeUiTest {
+        val long = DownloadsState(series = listOf(SeriesGroup(container("s1", "Series", "Test Show"), listOf(SeasonGroup(container("s1-season-1", "Season", "Season 1", "s1", 1), listOf(episodeRow("e1", "s1", 1, 1, title = "An Episode With A Rather Long Title")))))))
+        show(long, width = 580)
+        onNodeWithTag("downloads.series.s1").performClick()
+        val title = onNodeWithText("An Episode With A Rather Long Title", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(title.left >= 24.dp + 72.dp + 96.dp, "the episode is indented only to ${title.left}")
+    }
+
+    @Test
     fun seasonsWithoutTheirOwnRowsStillExpand() = runComposeUiTest {
         val noSeasonId = episodeRow("e8", "s1", 0, 4, title = "Special").copy(seasonId = null)
         val seasonRowMissing = episodeRow("e7", "s1", 3, 1, title = "Third")

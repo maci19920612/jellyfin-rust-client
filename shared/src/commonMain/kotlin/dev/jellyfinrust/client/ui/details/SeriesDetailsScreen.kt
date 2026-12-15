@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.DpSize
-import dev.jellyfinrust.client.ui.navigation.isCompactWidth
+import dev.jellyfinrust.client.ui.navigation.CompactEpisodeRowBelow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -103,7 +103,7 @@ fun SeriesDetailsContent(
     available: (BaseItemDto) -> Boolean = { true },
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val compact = isCompactWidth(maxWidth)
+    val compact = maxWidth < CompactEpisodeRowBelow
     val gutter = if (compact) 16.dp else 32.dp
     LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = contentPadding(PaddingValues(bottom = 32.dp))) {
         item(key = "header") { DetailsHeader(data.series, backdropModel, posterModel) { seriesDownloadSlot() } }
@@ -167,19 +167,21 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, comp
     }
     val text: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(episodeLabel(episode), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            formatRuntime(episode.runTimeTicks)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            EpisodeTitleAndRuntime(episode)
             episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
         }
     }
     if (compact) {
-        // The download controls go under the text: beside it they would leave the title a few letters.
-        Column(rowModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                still()
-                text(Modifier.weight(1f))
+        // The download button ends the title row, so the row stays as tall as the still and the title keeps its width.
+        Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            still()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { EpisodeTitleAndRuntime(episode) }
+                    Box(contentAlignment = Alignment.TopEnd) { downloadSlot() }
+                }
+                episode.overview?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
             }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
         }
     } else {
         Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -188,6 +190,12 @@ private fun EpisodeRow(episode: BaseItemDto, thumb: Any?, enabled: Boolean, comp
             Box(Modifier.width(140.dp), contentAlignment = Alignment.CenterEnd) { downloadSlot() }
         }
     }
+}
+
+@Composable
+private fun EpisodeTitleAndRuntime(episode: BaseItemDto) {
+    Text(episodeLabel(episode), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    formatRuntime(episode.runTimeTicks)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable

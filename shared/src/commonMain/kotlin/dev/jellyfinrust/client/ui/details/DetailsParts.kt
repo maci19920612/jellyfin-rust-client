@@ -3,7 +3,7 @@ package dev.jellyfinrust.client.ui.details
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import dev.jellyfinrust.client.ui.navigation.isCompactWidth
+import dev.jellyfinrust.client.ui.navigation.StackedPosterBelow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +34,7 @@ fun DetailsHeader(
     actions: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = isCompactWidth(maxWidth)
+        val compact = maxWidth < StackedPosterBelow
         if (backdropModel != null) {
             AsyncImage(
                 backdropModel, contentDescription = null, contentScale = ContentScale.Crop,

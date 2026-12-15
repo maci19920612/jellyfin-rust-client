@@ -199,4 +199,40 @@ class SeriesDetailsUiTest {
         val title = onNodeWithTag("details.title").getUnclippedBoundsInRoot()
         assertTrue(title.left >= 200.dp, "title starts at ${title.left}") // right of the 200 dp poster
     }
+
+    @Test
+    fun aTabletInPortraitKeepsThePosterBesideTheTitleAndTheDownloadBesideTheEpisode() = runComposeUiTest {
+        // 800 dp minus the 220 dp sidebar leaves 580 dp: wider than a phone, narrower than the 600 dp window limit.
+        val withOverview = SeriesData(series("s1", "Test Show").copy(overview = long), seasons, "season-1", Loadable.Ready(listOf(episode("e1", name = "Pilot"))))
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(580.dp, 900.dp)) {
+                    SeriesDetailsContent(withOverview, { null }, {}, {}, episodeDownloadSlot = { Box(Modifier.size(48.dp).testTag("slot.${it.id}")) })
+                }
+            }
+        }
+        assertTrue(onNodeWithTag("details.title").getUnclippedBoundsInRoot().left >= 200.dp, "the poster is above the title")
+        val slot = onNodeWithTag("slot.e1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val name = onNodeWithText("Pilot", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(name.left >= 200.dp, "the episode row is the phone's: the title starts at ${name.left}")
+        assertTrue(slot.left > name.right, "the download sits below the title, not beside the row")
+    }
+
+    @Test
+    fun onAPhoneTheDownloadSitsAtTheEndOfTheTitleRowAndTheRowStaysShort() = runComposeUiTest {
+        val rows = SeriesData(series("s1"), seasons, "season-1", Loadable.Ready(listOf(episode("e1", name = "Pilot"))))
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(400.dp, 800.dp)) {
+                    SeriesDetailsContent(rows, { null }, {}, {}, episodeDownloadSlot = { Box(Modifier.size(48.dp).testTag("slot.${it.id}")) })
+                }
+            }
+        }
+        val row = onNodeWithTag("episode.e1").getUnclippedBoundsInRoot()
+        val slot = onNodeWithTag("slot.e1", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(row.height < 110.dp, "the row is ${row.height} tall")
+        assertTrue(slot.top < row.top + 72.dp, "the download is on its own line: ${slot.top}")
+        assertTrue(slot.right <= 400.dp - 16.dp + 0.5.dp, "the download ends at ${slot.right}")
+        assertTrue(slot.height >= 48.dp)
+    }
 }
