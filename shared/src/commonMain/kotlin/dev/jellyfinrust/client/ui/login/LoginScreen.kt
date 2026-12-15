@@ -70,6 +70,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -203,7 +204,7 @@ fun LoginContent(
                 BasicTextField(
                     state = form.server,
                     lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                    keyboardOptions = ServerKeyboard,
                     textStyle = fieldText,
                     cursorBrush = SolidColor(JfColors.Accent),
                     decorator = fieldDecorator("Server", server, messageFor(LoginField.Server), placeholder = "http://192.168.1.10:8096", empty = form.server.text.isEmpty()),
@@ -223,7 +224,7 @@ fun LoginContent(
                 BasicTextField(
                     state = form.username,
                     lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                    keyboardOptions = UsernameKeyboard,
                     textStyle = fieldText,
                     cursorBrush = SolidColor(JfColors.Accent),
                     decorator = fieldDecorator("Username", username, messageFor(LoginField.Username)),
@@ -253,6 +254,15 @@ fun LoginContent(
  * semantics change, so a few frames let it see focus leave before it comes back.
  */
 private const val REFOCUS_FRAMES = 3
+
+internal val ServerKeyboard = KeyboardOptions(
+    capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next,
+)
+
+/** The email variation, which keyboards give no word suggestions: a plain text field turned "admin" into "administration". */
+internal val UsernameKeyboard = KeyboardOptions(
+    capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Email, imeAction = ImeAction.Next,
+)
 
 private val fieldText = TextStyle(color = Color.White, fontSize = 14.sp)
 
