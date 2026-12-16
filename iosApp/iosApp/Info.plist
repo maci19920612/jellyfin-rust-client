@@ -8,6 +8,9 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<!-- Shown when iOS asks whether the app may reach the home network, where the server usually is. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Jellyfin Rust connects to the Jellyfin server on your home network.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
