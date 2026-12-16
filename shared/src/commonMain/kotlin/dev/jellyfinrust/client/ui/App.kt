@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import coil3.compose.setSingletonImageLoaderFactory
 import dev.jellyfinrust.client.AppGraph
@@ -227,7 +229,7 @@ fun App(graph: AppGraph) {
                 if (route is Route.Player) {
                     // The bars are hidden while it plays, leaving only a display cutout to keep clear of; the
                     // transient bars and the title bar of an error screen keep clear of the bars through the same insets.
-                    Box(Modifier.fillMaxSize().windowInsetsPadding(appInsets())) { screen(false) }
+                    Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(appInsets())) { screen(false) }
                 } else if (route == Route.Login) {
                     // The keyboard is padded by the screen itself, outside its scroll area, so it is left out here.
                     CompositionLocalProvider(LocalContentInsets provides appInsets().exclude(imeInsets()).asPaddingValues()) { screen(false) }
