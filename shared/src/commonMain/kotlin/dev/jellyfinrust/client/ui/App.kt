@@ -88,6 +88,11 @@ fun App(graph: AppGraph) {
         if (session != null && onLogin) navigator.resetTo(Route.Home)
     }
 
+    // Screens that failed while the server was away load by themselves once it answers.
+    LaunchedEffect(graph) {
+        graph.connectivity.state.collect { if (it == ConnectionState.Online) navigator.onServerBack() }
+    }
+
     setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
     val libraries by graph.sidebarLibraries.libraries.collectAsState()
     val downloadActions = remember(graph) { DownloadActions(graph.downloadManager, graph.scope) }

@@ -10,6 +10,10 @@ import kotlin.test.assertTrue
 class NavigatorTest {
     private class Model : ScreenModel(Dispatchers.Unconfined) {
         var disposed = false
+        var serverBacks = 0
+        override fun onServerBack() {
+            serverBacks++
+        }
         override fun dispose() {
             disposed = true
             super.dispose()
@@ -23,6 +27,19 @@ class NavigatorTest {
         assertEquals(Route.Movie("m1"), nav.current.route)
         assertTrue(nav.pop())
         assertEquals(Route.Home, nav.current.route)
+    }
+
+    @Test
+    fun theServerComingBackReachesEveryOpenScreenAndNoClosedOne() {
+        val nav = Navigator(Route.Home)
+        val home = nav.model(nav.current) { Model() }
+        nav.push(Route.Movie("m1"))
+        val closed = nav.model(nav.current) { Model() }
+        nav.pop()
+        nav.push(Route.Movie("m2"))
+        val open = nav.model(nav.current) { Model() }
+        nav.onServerBack()
+        assertEquals(listOf(1, 0, 1), listOf(home.serverBacks, closed.serverBacks, open.serverBacks))
     }
 
     @Test

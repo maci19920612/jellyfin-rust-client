@@ -71,6 +71,11 @@ class Navigator(start: Route) {
         models.clear()
     }
 
+    /** Tells every open screen, also those under the current one, that the server can be reached again. */
+    fun onServerBack() {
+        models.values.toList().forEach { it.onServerBack() }
+    }
+
     @Suppress("UNCHECKED_CAST")
     fun <T : ScreenModel> model(entry: Entry, create: () -> T): T =
         models.getOrPut(entry.key, create) as T

@@ -51,6 +51,10 @@ class MovieDetailsModel(
         }
     }
 
+    override fun onServerBack() {
+        if (current.value is Loadable.Failed) reload()
+    }
+
     private var shown = false
 
     /**
@@ -144,6 +148,18 @@ class SeriesDetailsModel(
         ready.value.selectedSeasonId?.let(::selectSeason) ?: run {
             current.value = Loadable.Ready(ready.value.copy(episodes = Loadable.Loading))
             loadEpisodes(seasonId = null)
+        }
+    }
+
+    /** Only what failed: the whole screen, the season's episodes, or their next page. */
+    override fun onServerBack() {
+        when (val state = current.value) {
+            is Loadable.Failed -> reload()
+            is Loadable.Ready -> when {
+                state.value.episodes is Loadable.Failed -> retryEpisodes()
+                state.value.moreEpisodesError != null -> loadMoreEpisodes()
+            }
+            Loadable.Loading -> Unit
         }
     }
 

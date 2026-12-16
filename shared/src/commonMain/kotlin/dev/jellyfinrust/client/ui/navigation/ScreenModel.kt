@@ -10,6 +10,9 @@ import kotlin.coroutines.CoroutineContext
 abstract class ScreenModel(context: CoroutineContext = Dispatchers.Main) {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + context)
 
+    /** The server can be reached again: load again what failed. What is on screen already stays. */
+    open fun onServerBack() {}
+
     open fun dispose() {
         scope.cancel()
     }

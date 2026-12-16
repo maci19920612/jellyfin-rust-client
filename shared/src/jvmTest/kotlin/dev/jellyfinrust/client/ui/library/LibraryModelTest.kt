@@ -275,4 +275,29 @@ class LibraryModelTest {
         assertEquals(100, m.state.value.items.size)
         assertEquals(360_000_000L, m.state.value.items[3].userData?.playbackPositionTicks)
     }
+
+    @Test
+    fun aFailedPageLoadsAgainWhenTheServerIsBack() = runTest {
+        var fail = false
+        val m = model { l, c, start, limit -> if (fail) throw ApiException.Network(IOException("x")) else fake.page(l, c, start, limit) }
+        runCurrent()
+        fail = true
+        m.loadMoreIfNeeded(lastVisibleIndex = 49)
+        runCurrent()
+        assertEquals("Can't reach the server", m.state.value.error)
+        fail = false
+        m.onServerBack()
+        runCurrent()
+        assertNull(m.state.value.error)
+        assertEquals(100, m.state.value.items.size)
+    }
+
+    @Test
+    fun aLoadedLibraryFetchesNothingWhenTheServerIsBack() = runTest {
+        val m = model(fake)
+        runCurrent()
+        m.onServerBack()
+        runCurrent()
+        assertEquals(listOf(0), starts)
+    }
 }

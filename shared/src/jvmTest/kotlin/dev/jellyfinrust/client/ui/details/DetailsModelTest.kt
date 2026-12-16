@@ -404,6 +404,75 @@ class DetailsModelTest {
         runCurrent()
         assertEquals(50_000_000L, m.episodes()[0].userData?.playbackPositionTicks)
     }
+
+    @Test
+    fun aFailedMovieLoadsAgainWhenTheServerIsBack() = runTest {
+        var fail = true
+        var fetches = 0
+        val m = MovieDetailsModel(
+            ItemSource { fetches++; if (fail) throw ApiException.Network(IOException("x")) else movie(it, "Test Movie") },
+            "m1", StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        assertIs<Loadable.Failed>(m.state.value)
+        fail = false
+        m.onServerBack()
+        runCurrent()
+        assertEquals("Test Movie", (m.state.value as Loadable.Ready).value.name)
+        m.onServerBack() // loaded: nothing to fetch
+        runCurrent()
+        assertEquals(2, fetches)
+    }
+
+    @Test
+    fun aFailedSeriesLoadsAgainWhenTheServerIsBack() = runTest {
+        var fail = true
+        val flaky = object : SeriesSource by source {
+            override suspend fun item(id: String) = if (fail) throw ApiException.Network(IOException("x")) else source.item(id)
+        }
+        val m = SeriesDetailsModel(flaky, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertIs<Loadable.Failed>(m.state.value)
+        fail = false
+        m.onServerBack()
+        runCurrent()
+        assertEquals(listOf("e1", "e2"), m.episodes().map { it.id })
+    }
+
+    @Test
+    fun onlyTheFailedEpisodesLoadAgainWhenTheServerIsBack() = runTest {
+        failEpisodes = true
+        val m = SeriesDetailsModel(source, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.selectSeason("season-2")
+        runCurrent()
+        assertIs<Loadable.Failed>((m.state.value as Loadable.Ready).value.episodes)
+        failEpisodes = false
+        m.onServerBack()
+        assertIs<Loadable.Ready<*>>(m.state.value) // the header and the season chips stay
+        runCurrent()
+        assertEquals(listOf("e3"), m.episodes().map { it.id })
+    }
+
+    @Test
+    fun aFailedNextPageOfEpisodesLoadsAgainWhenTheServerIsBack() = runTest {
+        var fail = false
+        val all = (1..150).map { episode("e$it", number = it) }
+        val long = object : SeriesSource by source {
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int) =
+                if (fail) throw ApiException.Network(IOException("x")) else pageOf(all, startIndex, limit)
+        }
+        val m = SeriesDetailsModel(long, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        fail = true
+        m.loadMoreEpisodes()
+        runCurrent()
+        assertEquals("Can't reach the server", (m.state.value as Loadable.Ready).value.moreEpisodesError)
+        fail = false
+        m.onServerBack()
+        runCurrent()
+        assertEquals(150, m.episodes().size)
+    }
 }
 
 private fun pageOf(all: List<BaseItemDto>, start: Int, limit: Int) = ItemsResult(all.drop(start).take(limit), all.size, start)

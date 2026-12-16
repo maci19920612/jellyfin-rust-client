@@ -34,6 +34,11 @@ class HomeModel(
         load()
     }
 
+    /** The sidebar listens for the server itself, so only the rows are loaded here. */
+    override fun onServerBack() {
+        if (current.value is Loadable.Failed) load()
+    }
+
     private fun load() {
         loading?.cancel()
         current.value = Loadable.Loading

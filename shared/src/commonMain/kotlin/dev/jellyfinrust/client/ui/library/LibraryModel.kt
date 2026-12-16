@@ -92,6 +92,10 @@ class LibraryModel(
         loadNext()
     }
 
+    override fun onServerBack() {
+        if (current.value.error != null) retry()
+    }
+
     /** The server offset of the next page; it differs from items.size once repeats are dropped. */
     private var nextStart = 0
 

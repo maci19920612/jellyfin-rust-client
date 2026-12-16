@@ -106,4 +106,27 @@ class HomeModelTest {
         runCurrent()
         assertEquals(Loadable.Ready(data), model.state.value)
     }
+
+    @Test
+    fun aFailedHomeLoadsAgainWhenTheServerIsBack() = runTest {
+        var fail = true
+        val data = HomeData(listOf(movie("m1")), emptyList())
+        val model = HomeModel(HomeSource { if (fail) throw ApiException.Network(IOException("x")) else data }, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertIs<Loadable.Failed>(model.state.value)
+        fail = false
+        model.onServerBack()
+        runCurrent()
+        assertEquals(Loadable.Ready(data), model.state.value)
+    }
+
+    @Test
+    fun aLoadedHomeIsNotFetchedAgainWhenTheServerIsBack() = runTest {
+        var fetches = 0
+        val model = HomeModel(HomeSource { fetches++; HomeData(listOf(movie("m1")), emptyList()) }, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        model.onServerBack()
+        runCurrent()
+        assertEquals(1, fetches)
+    }
 }

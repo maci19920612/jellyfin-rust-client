@@ -25,6 +25,7 @@ import dev.jellyfinrust.client.testing.RangeServer
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
@@ -522,5 +523,22 @@ class AppUiTest {
         waitUntil(timeoutMillis = 10_000) { player.opened != null }
         val source = player.opened!!.first
         assertTrue(source is PlaybackSource.Local, "played $source")
+    }
+
+    @Test
+    fun homeLoadsByItselfWhenTheServerComesBack() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        runBlocking { graph.start() } // watches the connection
+        // As on an iPhone's first launch, before local network access is allowed.
+        for (path in listOf("/System/Info/Public", "/UserViews", "/Users/u1/Items/Resume")) server.on(path) { throw java.io.IOException("offline") }
+        setContent { App(graph) }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Retry")).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { graph.connectivity.state.value == ConnectionState.Offline }
+        server.publicInfo()
+        server.json("/UserViews", """{"Items":[],"TotalRecordCount":0}""")
+        server.json("/Users/u1/Items/Resume", """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie"}],"TotalRecordCount":1}""")
+        graph.connectivity.reportFailure() // the next periodic check, without the 30 s wait
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Test Movie")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Retry").assertDoesNotExist()
     }
 }
