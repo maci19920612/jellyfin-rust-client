@@ -110,8 +110,8 @@ fun SeriesDetailsContent(
     LazyColumn(Modifier.fillMaxSize().testTag("screen.series"), contentPadding = contentPadding(PaddingValues(bottom = 32.dp))) {
         item(key = "header") { DetailsHeader(data.series, backdropModel, posterModel) { seriesDownloadSlot() } }
         item(key = "seasons") {
-            Row(Modifier.padding(horizontal = gutter), verticalAlignment = Alignment.CenterVertically) {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LazyRow(Modifier.weight(1f).testTag("series.seasons"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(data.seasons, key = { it.id }) { season ->
                         FilterChip(
                             selected = season.id == data.selectedSeasonId,

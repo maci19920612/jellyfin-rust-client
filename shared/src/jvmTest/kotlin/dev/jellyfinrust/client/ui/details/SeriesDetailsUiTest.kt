@@ -281,6 +281,21 @@ class SeriesDetailsUiTest {
     }
 
     @Test
+    fun onAPhoneTheSeasonsKeepAGapFromTheSeasonDownload() = runComposeUiTest {
+        val many = data.copy(seasons = (1..8).map { BaseItemDto(id = "season-$it", name = "Season $it", type = "Season") })
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.size(402.dp, 874.dp)) {
+                    SeriesDetailsContent(many, { null }, {}, {}, seasonDownloadSlot = { Box(Modifier.size(150.dp, 40.dp).testTag("slot")) })
+                }
+            }
+        }
+        val list = onNodeWithTag("series.seasons").getUnclippedBoundsInRoot()
+        val slot = onNodeWithTag("slot").getUnclippedBoundsInRoot()
+        assertEquals(8f, (slot.left - list.right).value, 0.5f)
+    }
+
+    @Test
     fun onAPhoneAnIconOnlyControlSitsOnTheTitleRow() = runComposeUiTest {
         for (entity in listOf(null, downloadRow("e1", DownloadState.Done, done = 1000))) {
             runComposeUiTest {
