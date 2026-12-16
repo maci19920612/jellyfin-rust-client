@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.details
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -281,18 +282,22 @@ class SeriesDetailsUiTest {
     }
 
     @Test
-    fun onAPhoneTheSeasonsKeepAGapFromTheSeasonDownload() = runComposeUiTest {
-        val many = data.copy(seasons = (1..8).map { BaseItemDto(id = "season-$it", name = "Season $it", type = "Season") })
-        setContent {
-            JellyfinTheme {
-                Box(Modifier.size(402.dp, 874.dp)) {
-                    SeriesDetailsContent(many, { null }, {}, {}, seasonDownloadSlot = { Box(Modifier.size(150.dp, 40.dp).testTag("slot")) })
+    fun theSeasonDownloadSitsBelowTheSeasonsWhichHaveTheWholeWidth() {
+        for ((width, gutter) in listOf(402 to 16, 1200 to 32)) runComposeUiTest {
+            val many = data.copy(seasons = (1..20).map { BaseItemDto(id = "season-$it", name = "Season $it", type = "Season") })
+            setContent {
+                JellyfinTheme {
+                    Box(Modifier.requiredSize(width.dp, 874.dp)) {
+                        SeriesDetailsContent(many, { null }, {}, {}, seasonDownloadSlot = { Box(Modifier.size(150.dp, 40.dp).testTag("slot")) })
+                    }
                 }
             }
+            val list = onNodeWithTag("series.seasons").getUnclippedBoundsInRoot()
+            val slot = onNodeWithTag("slot").getUnclippedBoundsInRoot()
+            assertTrue(slot.top >= list.bottom, "$width: the download (${slot.top}) is below the seasons (${list.bottom})")
+            assertEquals(list.left.value, slot.left.value, 0.5f, "$width: both start at the same edge")
+            assertEquals((width - 2 * gutter).toFloat(), (list.right - list.left).value, 0.5f, "$width: the seasons' width")
         }
-        val list = onNodeWithTag("series.seasons").getUnclippedBoundsInRoot()
-        val slot = onNodeWithTag("slot").getUnclippedBoundsInRoot()
-        assertEquals(8f, (slot.left - list.right).value, 0.5f)
     }
 
     @Test
