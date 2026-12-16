@@ -27,6 +27,13 @@ class MpvOptionsTest {
     }
 
     @Test
+    fun aPlatformChoosesItsHardwareDecodingAndNothingElseChanges() {
+        val ios = mpvOptions(hwdec = "videotoolbox")
+        assertEquals("videotoolbox", ios.toMap()["hwdec"])
+        assertEquals(mpvOptions().filter { it.first != "hwdec" }, ios.filter { it.first != "hwdec" })
+    }
+
+    @Test
     fun mpvRunsNoScriptsAndNoYoutubeDl() {
         // Lua builds (Windows, Linux) would otherwise run a yt-dlp found on PATH with a URL that
         // failed to open, its ApiKey included, as a command-line argument anyone can read in ps.
