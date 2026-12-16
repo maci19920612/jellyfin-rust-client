@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A Kotlin Multiplatform + Compose Multiplatform client for the Jellyfin-compatible server in
 `../rust-impl` (it speaks the Jellyfin API, so upstream Jellyfin should work too). Targets:
 Desktop (macOS, Windows, Linux), Android and iOS. **The current goal is the desktop client.**
-Android is tested on a connected device (see below); iOS must keep compiling but can't be run here yet.
+Android and iOS are tested on a connected device or a simulator (see below).
 
 ## Working rules
 
@@ -42,7 +42,7 @@ Android is tested on a connected device (see below); iOS must keep compiling but
 ./gradlew :desktopApp:run                     # run the desktop app
 ./gradlew :androidApp:assembleDebug           # Android debug APK
 xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
-  -configuration Debug build CODE_SIGNING_ALLOWED=NO SYMROOT=$PWD/iosApp/build   # iOS: compile only
+  -configuration Debug build CODE_SIGNING_ALLOWED=NO SYMROOT=$PWD/iosApp/build   # iOS simulator
 ```
 
 - Gradle runs on any JDK 17+ (`JAVA_HOME`); the build compiles with a JDK 21 toolchain that
@@ -55,3 +55,12 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - Android on a device: `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`, then
   `adb reverse tcp:8150 tcp:8150` so the device reaches the dev server at `http://127.0.0.1:8150`.
   Check screens with `adb exec-out screencap -p` and drive them with `adb shell input`.
+- iOS simulator: `xcrun simctl boot <udid>` (iOS 18.5 or newer), then `xcrun simctl install booted "iosApp/build/Debug-iphonesimulator/Jellyfin Rust.app"`
+  and `xcrun simctl launch booted dev.jellyfinrust.client`. It reaches the dev server on `127.0.0.1` directly.
+  Compose test tags are accessibility identifiers, so an XCUITest can drive the app.
+- iOS on a device: build from `iosApp/` with `-sdk iphoneos`, `TEAM_ID=<your team>` and `SYMROOT=$PWD/build` instead of
+  `CODE_SIGNING_ALLOWED=NO` (never commit the team ID; it is appended to the bundle ID), then
+  `xcrun devicectl device install app --device <name> "build/Debug-iphoneos/Jellyfin Rust.app"` and
+  `xcrun devicectl device process launch --console --terminate-existing --device <name> <bundle id>`.
+  `xcrun devicectl device capture screenshot` takes screenshots. The device can't use the Mac's `127.0.0.1`: bind the
+  dev server to the Mac's LAN address. Playback isn't implemented on iOS yet.
