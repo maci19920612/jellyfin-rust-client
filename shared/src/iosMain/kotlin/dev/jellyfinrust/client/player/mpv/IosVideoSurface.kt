@@ -48,8 +48,7 @@ internal class MpvView(private val renderer: MpvGlRenderer) : UIView(frame = CGR
         super.layoutSubviews()
         val size = layer.bounds.useContents { CGSizeMake(size.width, size.height) }
         if (drawnSize?.let { CGSizeEqualToSize(it, size) } == true) return
-        drawnSize = size
-        renderer.setLayer(layer as CAEAGLLayer)
+        drawnSize = if (renderer.setLayer(layer as CAEAGLLayer)) size else null // tried again at the next layout
     }
 
     fun detach() = renderer.clearLayer(layer as CAEAGLLayer)

@@ -4,6 +4,7 @@
 package dev.jellyfinrust.client.player.mpv
 
 import cnames.structs.mpv_handle
+import dev.jellyfinrust.client.platform.IosAppState
 import dev.jellyfinrust.client.player.mpv.native.mpv_opengl_fbo
 import dev.jellyfinrust.client.player.mpv.native.mpv_opengl_init_params
 import cnames.structs.mpv_render_context
@@ -47,12 +48,17 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_queue_create
 import platform.darwin.dispatch_sync
 import platform.gles2.GL_COLOR_ATTACHMENT0
+import platform.gles2.GL_COLOR_BUFFER_BIT
 import platform.gles2.GL_FRAMEBUFFER
+import platform.gles2.GL_FRAMEBUFFER_COMPLETE
 import platform.gles2.GL_RENDERBUFFER
 import platform.gles2.GL_RENDERBUFFER_HEIGHT
 import platform.gles2.GL_RENDERBUFFER_WIDTH
 import platform.gles2.glBindFramebuffer
 import platform.gles2.glBindRenderbuffer
+import platform.gles2.glCheckFramebufferStatus
+import platform.gles2.glClear
+import platform.gles2.glClearColor
 import platform.gles2.glDeleteFramebuffers
 import platform.gles2.glDeleteRenderbuffers
 import platform.gles2.glFinish
@@ -66,8 +72,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 /**
  * Draws mpv's frames with the GPU into the layer of the player's view. Everything that touches
  * OpenGL or the render context runs on [queue], one step at a time, woken by mpv's update callback.
- * Without a layer, or while the app is in the background (where iOS forbids GPU work), frames are
- * taken from mpv and dropped, so playback never waits.
+ * Without a layer, or while the app is in the background (where iOS forbids GPU work), nothing is
+ * drawn; frames that still arrive without a layer are dropped, so playback never waits.
  */
 internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
     private val queue = dispatch_queue_create("dev.jellyfinrust.mpv.render", null)
@@ -82,12 +88,16 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
     private var renderbuffer = 0u
     private var width = 0
     private var height = 0
-    private var background = false
+    private var background = !IosAppState.inForeground
+
+    /** No frame of the current file was drawn yet. */
+    private var black = true
     private var drawn = 0
 
-    /** The size frames are drawn at, in pixels, and how many were: for tests. */
+    /** The size frames are drawn at, in pixels, how many were, and whether the last one is gone: for tests. */
     internal val drawSize: Pair<Int, Int> get() = onQueue { width to height }
     internal val framesDrawn: Int get() = onQueue { drawn }
+    internal val showsBlack: Boolean get() = onQueue { black }
 
     private fun <T : Any> onQueue(read: () -> T): T {
         lateinit var value: T
@@ -119,29 +129,21 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
         mpv_render_context_set_update_callback(context, staticCFunction(::onMpvUpdate), self.asCPointer())
     }
 
-    /** The view has (or has resized) [target]; call it on the main thread, which waits for the frame being drawn. */
-    fun setLayer(target: CAEAGLLayer) = dispatch_sync(queue) {
-        if (context == null) return@dispatch_sync
-        onGl {
-            layer = target
-            if (framebuffer == 0u) createBuffers()
-            glBindRenderbuffer(GL_RENDERBUFFER.toUInt(), renderbuffer)
-            gl.renderbufferStorage(GL_RENDERBUFFER.toULong(), fromDrawable = target)
-            glBindFramebuffer(GL_FRAMEBUFFER.toUInt(), framebuffer)
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER.toUInt(), GL_COLOR_ATTACHMENT0.toUInt(), GL_RENDERBUFFER.toUInt(), renderbuffer)
-            memScoped {
-                val size = alloc<IntVar>()
-                glGetRenderbufferParameteriv(GL_RENDERBUFFER.toUInt(), GL_RENDERBUFFER_WIDTH.toUInt(), size.ptr)
-                width = size.value
-                glGetRenderbufferParameteriv(GL_RENDERBUFFER.toUInt(), GL_RENDERBUFFER_HEIGHT.toUInt(), size.ptr)
-                height = size.value
-            }
-            step(redraw = true) // a paused picture is drawn again at the new size
+    /**
+     * The view has (or has resized) [target]; call it on the main thread. False when no buffer could
+     * be made for it, so the view should try again. In the background it only remembers the layer.
+     */
+    fun setLayer(target: CAEAGLLayer): Boolean = onQueue {
+        layer = target
+        when {
+            context == null -> true
+            background -> true
+            else -> drawInLayer(target)
         }
     }
 
-    /** The view is gone: nothing may draw into its layer any more. A later view's layer stays. */
-    fun clearLayer(target: CAEAGLLayer) = dispatch_sync(queue) {
+    /** The view is gone: nothing may draw into its layer any more. A later view's layer stays. Doesn't wait. */
+    fun clearLayer(target: CAEAGLLayer) = dispatch_async(queue) {
         if (layer == target) { // not ===: Kotlin may wrap the same object twice
             layer = null
             width = 0
@@ -151,9 +153,38 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
 
     /** iOS ends apps that use the GPU in the background, so this returns only once the last frame is done. */
     fun setInBackground(inBackground: Boolean) = dispatch_sync(queue) {
+        if (background == inBackground) return@dispatch_sync
+        if (inBackground && context != null) onGl { glFinish() }
         background = inBackground
-        if (context == null) return@dispatch_sync
-        onGl { if (inBackground) glFinish() else step(redraw = true) }
+        if (!inBackground && context != null) layer?.let { drawInLayer(it) } ?: onGl { step(redraw = false) }
+    }
+
+    /** Takes the last file's picture off the screen; mpv doesn't ask for that itself. Black until the next frame. */
+    fun blank() = dispatch_async(queue) {
+        black = true
+        if (context != null && !background && layer != null && width > 0) onGl { presentBlack() }
+    }
+
+    /** Makes the buffer for [target]'s current size and draws the current picture into it. */
+    private fun drawInLayer(target: CAEAGLLayer): Boolean {
+        var ready = false
+        onGl {
+            if (framebuffer == 0u) createBuffers()
+            glBindRenderbuffer(GL_RENDERBUFFER.toUInt(), renderbuffer)
+            val stored = gl.renderbufferStorage(GL_RENDERBUFFER.toULong(), fromDrawable = target)
+            glBindFramebuffer(GL_FRAMEBUFFER.toUInt(), framebuffer)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER.toUInt(), GL_COLOR_ATTACHMENT0.toUInt(), GL_RENDERBUFFER.toUInt(), renderbuffer)
+            ready = stored && glCheckFramebufferStatus(GL_FRAMEBUFFER.toUInt()) == GL_FRAMEBUFFER_COMPLETE.toUInt()
+            memScoped {
+                val size = alloc<IntVar>()
+                glGetRenderbufferParameteriv(GL_RENDERBUFFER.toUInt(), GL_RENDERBUFFER_WIDTH.toUInt(), size.ptr)
+                width = if (ready) size.value else 0
+                glGetRenderbufferParameteriv(GL_RENDERBUFFER.toUInt(), GL_RENDERBUFFER_HEIGHT.toUInt(), size.ptr)
+                height = if (ready) size.value else 0
+            }
+            if (ready) step(redraw = true) // a paused picture is drawn again at the new size
+        }
+        return ready
     }
 
     /** Frees the render context. Call it once, before destroying the mpv handle, and not from mpv's threads. */
@@ -183,10 +214,13 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
 
     private fun step(redraw: Boolean) {
         val c = context ?: return
+        if (background) return // mpv may use the GPU even for a frame it is told to skip; nothing plays here anyway
         val newFrame = mpv_render_context_update(c) and MpvConstants.RENDER_UPDATE_FRAME.toULong() != 0uL
         if (!newFrame && !redraw) return
-        val draw = layer != null && !background && width > 0 && height > 0
+        val draw = layer != null && width > 0 && height > 0
         if (!draw && !newFrame) return
+        if (newFrame) black = false
+        if (draw && black) return presentBlack()
         memScoped {
             if (!draw) {
                 val skip = alloc<IntVar>().apply { value = 1 }
@@ -200,8 +234,22 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
             target.h = height
             target.internal_format = 0
             val flip = alloc<IntVar>().apply { value = 1 }
-            if (mpv_render_context_render(c, params(PARAM_OPENGL_FBO to target.ptr, PARAM_FLIP_Y to flip.ptr)) < 0) return
+            // mpv holds a new frame until it is due; a redraw is wanted now, with the main thread waiting.
+            val wait = alloc<IntVar>().apply { value = if (redraw) 0 else 1 }
+            val params = params(PARAM_OPENGL_FBO to target.ptr, PARAM_FLIP_Y to flip.ptr, PARAM_BLOCK_FOR_TARGET_TIME to wait.ptr)
+            if (mpv_render_context_render(c, params) < 0) return
         }
+        present()
+    }
+
+    private fun presentBlack() {
+        glBindFramebuffer(GL_FRAMEBUFFER.toUInt(), framebuffer)
+        glClearColor(0f, 0f, 0f, 1f)
+        glClear(GL_COLOR_BUFFER_BIT.toUInt())
+        present()
+    }
+
+    private fun present() {
         glBindRenderbuffer(GL_RENDERBUFFER.toUInt(), renderbuffer)
         gl.presentRenderbuffer(GL_RENDERBUFFER.toULong())
         drawn++
@@ -242,6 +290,7 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
         const val PARAM_OPENGL_INIT = 2u
         const val PARAM_OPENGL_FBO = 3u
         const val PARAM_FLIP_Y = 4u
+        const val PARAM_BLOCK_FOR_TARGET_TIME = 12u
         const val PARAM_SKIP_RENDERING = 13u
     }
 }

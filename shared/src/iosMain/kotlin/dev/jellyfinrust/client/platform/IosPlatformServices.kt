@@ -35,6 +35,7 @@ class IosPlatformServices : PlatformServices {
 
     init {
         excludeFromBackup(dirs.root)
+        IosAppState // starts listening
     }
 
     override val deviceName: String = UIDevice.currentDevice.name
@@ -48,7 +49,11 @@ class IosPlatformServices : PlatformServices {
     /** ContentView.swift hides the status bar and the home indicator while it says so ([observeFullscreen]). */
     override val windowController: WindowController = IosFullscreen
 
-    override fun createVideoPlayer(): VideoPlayer = IosMpvPlayer(iosMpvOptions(isSimulator))
+    /** The player sets up the GPU, which iOS forbids in the background: an app left meanwhile makes it on return. */
+    override fun createVideoPlayer(): VideoPlayer {
+        IosAppState.awaitForeground()
+        return IosMpvPlayer(iosMpvOptions(isSimulator))
+    }
 
     override fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Permissive
 

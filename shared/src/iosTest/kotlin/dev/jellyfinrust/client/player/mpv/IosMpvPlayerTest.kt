@@ -13,6 +13,7 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -20,9 +21,17 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
+import platform.AVFAudio.AVAudioSessionInterruptionNotification
+import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
+import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
+import platform.AVFAudio.AVAudioSessionRouteChangeNotification
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSTemporaryDirectory
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.posix.AF_INET
 import platform.posix.SOCK_STREAM
 import platform.posix.bind
@@ -117,8 +126,67 @@ class IosMpvPlayerTest {
         val p = newPlayer()
         p.open(PlaybackSource.Local(clip), emptyList(), 0)
         p.awaitState { it.status == PlayerStatus.Playing }
-        NSNotificationCenter.defaultCenter.postNotificationName(UIApplicationDidEnterBackgroundNotification, null)
+        post(UIApplicationDidEnterBackgroundNotification)
         p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Paused }
+        post(UIApplicationWillEnterForegroundNotification)
+    }
+
+    private fun post(name: String?, info: Map<Any?, *>? = null) =
+        NSNotificationCenter.defaultCenter.postNotificationName(name, null, info)
+
+    @Test
+    fun aCallPauses() = runBlocking<Unit> {
+        val p = playing()
+        post(AVAudioSessionInterruptionNotification, mapOf(AVAudioSessionInterruptionTypeKey to NSNumber(unsignedInteger = AVAudioSessionInterruptionTypeBegan)))
+        p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Paused }
+    }
+
+    @Test
+    fun unpluggedHeadphonesPause() = runBlocking<Unit> {
+        val p = playing()
+        post(AVAudioSessionRouteChangeNotification, mapOf(AVAudioSessionRouteChangeReasonKey to NSNumber(unsignedInteger = AVAudioSessionRouteChangeReasonOldDeviceUnavailable)))
+        p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Paused }
+    }
+
+    @Test
+    fun nothingStartsWhileTheAppIsInTheBackground() = runBlocking<Unit> {
+        // The next episode was being looked up when the user left the app.
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            p.setPaused(false)
+            p.open(PlaybackSource.Local(clip), emptyList(), 0)
+            p.awaitState { it.status == PlayerStatus.Paused && it.durationMs > 0 }
+            delay(500)
+            assertEquals(PlayerStatus.Paused, p.state.value.status)
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        delay(300)
+        assertEquals(PlayerStatus.Paused, p.state.value.status, "coming back doesn't play by itself")
+        p.setPaused(false)
+        p.awaitState { it.status == PlayerStatus.Playing }
+    }
+
+    @Test
+    fun aClosingPlayerLeavesTheSoundToTheOneThatReplacedIt() {
+        val calls = mutableListOf<Boolean>()
+        val users = AudioUsers { calls += it }
+        val old = Any()
+        val new = Any()
+        users.add(old)
+        users.add(new)
+        users.add(new) // playing again after a pause
+        users.remove(old)
+        assertEquals(listOf(true, true, true), calls, "still in use")
+        users.remove(new)
+        users.remove(new)
+        assertEquals(listOf(true, true, true, false), calls)
+    }
+
+    private suspend fun playing(): IosMpvPlayer = newPlayer().also { p ->
+        p.open(PlaybackSource.Local(clip), emptyList(), 0)
+        p.awaitState { it.status == PlayerStatus.Playing }
     }
 
     @Test

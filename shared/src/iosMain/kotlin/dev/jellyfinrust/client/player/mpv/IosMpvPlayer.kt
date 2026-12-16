@@ -7,6 +7,7 @@ import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.platform.IosAppState
 import dev.jellyfinrust.client.playback.externalSubtitleIndex
 import dev.jellyfinrust.client.player.mpv.native.mpv_command
 import dev.jellyfinrust.client.player.mpv.native.mpv_command_async
@@ -119,7 +120,7 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
         if (released.load()) return
         update { reducer.onOpen(it, startPositionMs) }
         submit {
-            session.activate()
+            if (!mayPlay()) setProperty("pause", flag(true))
             pendingSubtitles = subtitles
             for ((name, value) in fileOptions(startPositionMs)) setProperty(name, value)
             command(
@@ -132,10 +133,13 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
         }
     }
 
-    override fun setPaused(paused: Boolean) = submit {
-        if (!paused) session.activate() // a call or another app may have taken the sound meanwhile
-        setProperty("pause", flag(paused))
-    }
+    override fun setPaused(paused: Boolean) = submit { setProperty("pause", flag(paused || !mayPlay())) }
+
+    /**
+     * Takes the sound, which a call or another app may have taken meanwhile. False during a call
+     * and while the app is in the background: the player then stays paused until it is played again.
+     */
+    private fun mayPlay(): Boolean = IosAppState.inForeground && session.activate()
 
     override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
 
@@ -157,11 +161,11 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
      */
     override fun release() {
         if (!released.compareAndSet(expectedValue = false, newValue = true)) return
-        session.close()
         dispatch_sync(commands) {} // the command that is running; the ones behind it do nothing now
         mpv_wakeup(handle)
         dispatch_semaphore_wait(eventsEnded, DISPATCH_TIME_FOREVER)
         renderer.release()
+        session.close() // until now, as the renderer must know when the app leaves the screen
         mpv_terminate_destroy(handle)
         session.deactivate()
     }
@@ -176,7 +180,10 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
                     mpvLog("[${it.prefix?.toKString()}] ${it.level?.toKString()}: ${it.text?.toKString()?.trimEnd()}")
                 }
                 MpvConstants.EVENT_COMMAND_REPLY -> if (event.error < 0) mpvLog("sub-add failed: ${mpvError(event.error)}")
-                MpvConstants.EVENT_START_FILE -> update { reducer.onStartFile(it) }
+                MpvConstants.EVENT_START_FILE -> {
+                    renderer.blank()
+                    update { reducer.onStartFile(it) }
+                }
                 MpvConstants.EVENT_FILE_LOADED -> {
                     update { reducer.onFileLoaded(it) }
                     addPendingSubtitles()
@@ -202,6 +209,8 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
                 val (audio, subtitles) = readTracks()
                 update { reducer.onTracks(it, audio, subtitles) }
             }
+            // mpv opened its sound output, and with it made the session one that mixes with other apps' sound: take it back.
+            "current-ao" -> submit { if (IosAppState.inForeground) session.activate() }
             else -> update { reducer.onProperty(it, name, value) }
         }
     }
@@ -299,6 +308,7 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
             "dwidth" to MpvConstants.FORMAT_INT64,
             "dheight" to MpvConstants.FORMAT_INT64,
             "track-list" to MpvConstants.FORMAT_NONE,
+            "current-ao" to MpvConstants.FORMAT_NONE,
         )
 
         fun flag(value: Boolean) = if (value) "yes" else "no"
