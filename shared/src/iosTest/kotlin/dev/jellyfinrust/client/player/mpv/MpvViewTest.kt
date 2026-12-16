@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 class MpvViewTest {
     @Test
     fun drawsAtTheViewsSizeAndFollowsIt() = runBlocking<Unit> {
-        val player = IosMpvPlayer(mpvOptions(hwdec = "no") + ("ao" to "null"))
+        val player = IosMpvPlayer(iosMpvOptions(simulator = true))
         val view = MpvView(player.renderer)
         view.contentScaleFactor = 2.0
         view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))

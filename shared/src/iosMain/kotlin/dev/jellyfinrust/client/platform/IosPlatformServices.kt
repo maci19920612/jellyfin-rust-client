@@ -10,7 +10,7 @@ import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.player.mpv.IosMpvPlayer
 import dev.jellyfinrust.client.player.mpv.IosVideoSurface
-import dev.jellyfinrust.client.player.mpv.mpvOptions
+import dev.jellyfinrust.client.player.mpv.iosMpvOptions
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
@@ -48,8 +48,7 @@ class IosPlatformServices : PlatformServices {
     /** ContentView.swift hides the status bar and the home indicator while it says so ([observeFullscreen]). */
     override val windowController: WindowController = IosFullscreen
 
-    /** Decoded by the chip and drawn from where it lies; the simulator has no such decoder. */
-    override fun createVideoPlayer(): VideoPlayer = IosMpvPlayer(mpvOptions(hwdec = if (isSimulator) "no" else "videotoolbox"))
+    override fun createVideoPlayer(): VideoPlayer = IosMpvPlayer(iosMpvOptions(isSimulator))
 
     override fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Permissive
 

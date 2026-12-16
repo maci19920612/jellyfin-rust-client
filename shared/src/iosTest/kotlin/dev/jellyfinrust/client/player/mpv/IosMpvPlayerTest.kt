@@ -5,7 +5,14 @@ import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UIntVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -16,11 +23,21 @@ import kotlinx.io.writeString
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSTemporaryDirectory
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.posix.AF_INET
+import platform.posix.SOCK_STREAM
+import platform.posix.bind
 import platform.posix.getenv
+import platform.posix.getsockname
+import platform.posix.listen
+import platform.posix.sockaddr_in
+import platform.posix.socket
+import platform.posix.usleep
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 /** Plays the 2 s test clip on the simulator through the bundled libmpv, without sound and with no view. */
 @OptIn(ExperimentalForeignApi::class)
@@ -28,7 +45,7 @@ class IosMpvPlayerTest {
     private val clip = getenv("JFR_TEST_CLIP")?.toKString() ?: error("JFR_TEST_CLIP isn't set")
     private var player: IosMpvPlayer? = null
 
-    private fun newPlayer() = IosMpvPlayer(mpvOptions(hwdec = "no") + ("ao" to "null")).also { player = it }
+    private fun newPlayer() = IosMpvPlayer(iosMpvOptions(simulator = true)).also { player = it }
 
     @AfterTest
     fun release() {
@@ -113,5 +130,53 @@ class IosMpvPlayerTest {
         p.release()
         p.setPaused(true)
         p.open(PlaybackSource.Local(clip), emptyList(), 0)
+    }
+
+    @Test
+    fun closingDoesntWaitForAServerThatNeverAnswers() {
+        val server = SilentServer()
+        try {
+            val p = newPlayer()
+            p.open(PlaybackSource.Remote("http://127.0.0.1:${server.port}/Videos/1/stream"), emptyList(), 0)
+            usleep(500_000u) // mpv is waiting for the answer
+            p.setPaused(true)
+            val took = measureTime { p.release() }
+            assertTrue(took < 3.seconds, "closing took $took")
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun closingAtAnyMomentOfTheStartIsSafe() {
+        for (wait in 0..20) {
+            val p = IosMpvPlayer(iosMpvOptions(simulator = true))
+            p.open(PlaybackSource.Local(clip), emptyList(), 0)
+            p.seekTo(500)
+            usleep((wait * 10_000).toUInt())
+            p.release()
+        }
+    }
+}
+
+/** Takes connections and never says anything. */
+@OptIn(ExperimentalForeignApi::class)
+private class SilentServer {
+    private val socket = socket(AF_INET, SOCK_STREAM, 0)
+    val port: Int = memScoped {
+        val address = alloc<sockaddr_in>()
+        address.sin_len = sizeOf<sockaddr_in>().toUByte()
+        address.sin_family = AF_INET.toUByte()
+        address.sin_addr.s_addr = 0x0100007Fu // 127.0.0.1
+        check(bind(socket, address.ptr.reinterpret(), sizeOf<sockaddr_in>().toUInt()) == 0)
+        check(listen(socket, 8) == 0)
+        val size = alloc<UIntVar>().apply { value = sizeOf<sockaddr_in>().toUInt() }
+        check(getsockname(socket, address.ptr.reinterpret(), size.ptr) == 0)
+        val p = address.sin_port.toInt()
+        ((p and 0xff) shl 8) or (p shr 8)
+    }
+
+    fun close() {
+        platform.posix.close(socket)
     }
 }
