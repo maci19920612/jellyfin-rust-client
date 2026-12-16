@@ -120,7 +120,8 @@ class PlaybackInfoApiTest {
     }
 
     @Test
-    fun theBitrateTestCountsTheBytesWithoutKeepingThem() = runTest {
+    // Real time: in runTest the read's time budget is virtual and can run out before the bytes arrive.
+    fun theBitrateTestCountsTheBytesWithoutKeepingThem() = runBlocking {
         server.on("/Playback/BitrateTest") { respond(ByteArray(300_000), HttpStatusCode.OK) }
         assertEquals(300_000L, api.bitrateTestDownload(300_000))
         assertEquals("300000", server.requests.single().url.parameters["Size"])
