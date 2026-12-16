@@ -9,6 +9,8 @@ import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.data.appendPage
 import dev.jellyfinrust.client.data.fetchUntilNew
 import dev.jellyfinrust.client.ui.components.Loadable
+import dev.jellyfinrust.client.ui.components.status
+import dev.jellyfinrust.client.ui.navigation.LoadStatus
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
@@ -51,9 +54,8 @@ class MovieDetailsModel(
         }
     }
 
-    override fun onServerBack() {
-        if (current.value is Loadable.Failed) reload()
-    }
+    override fun retryFailed() = reload()
+    override val loadStatus get() = current.map { it.status() }
 
     private var shown = false
 
@@ -92,6 +94,7 @@ data class SeriesData(
     val moreEpisodes: Boolean = false,
     /** Why the last page failed; the list shows Retry. */
     val moreEpisodesError: String? = null,
+    val loadingMoreEpisodes: Boolean = false,
 )
 
 class SeriesDetailsModel(
@@ -151,15 +154,24 @@ class SeriesDetailsModel(
         }
     }
 
-    /** Only what failed: the whole screen, the season's episodes, or their next page. */
-    override fun onServerBack() {
-        when (val state = current.value) {
-            is Loadable.Failed -> reload()
-            is Loadable.Ready -> when {
-                state.value.episodes is Loadable.Failed -> retryEpisodes()
-                state.value.moreEpisodesError != null -> loadMoreEpisodes()
-            }
-            Loadable.Loading -> Unit
+    /** The whole screen, the season's episodes, or their next page. */
+    override fun retryFailed() {
+        val data = (current.value as? Loadable.Ready)?.value
+        when {
+            data == null -> reload()
+            data.episodes is Loadable.Failed -> retryEpisodes()
+            else -> loadMoreEpisodes()
+        }
+    }
+
+    override val loadStatus get() = current.map { state ->
+        val data = (state as? Loadable.Ready)?.value
+        when {
+            data == null -> state.status()
+            data.episodes !is Loadable.Ready -> data.episodes.status()
+            data.loadingMoreEpisodes -> LoadStatus.Loading
+            data.moreEpisodesError != null -> LoadStatus.Failed
+            else -> LoadStatus.Loaded
         }
     }
 
@@ -175,11 +187,11 @@ class SeriesDetailsModel(
                 val page = source.episodePage(seriesId, seasonId, 0, LibraryRepository.EPISODE_PAGE_SIZE)
                 val paged = appendPage(emptyList(), page, 0, LibraryRepository.EPISODE_PAGE_SIZE)
                 nextEpisodeStart = paged.nextStart
-                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached, moreEpisodesError = null) }
+                updateData { it.copy(episodes = Loadable.Ready(paged.items), moreEpisodes = !paged.endReached, moreEpisodesError = null, loadingMoreEpisodes = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updateData { it.copy(episodes = failure(e), moreEpisodes = false) }
+                updateData { it.copy(episodes = failure(e), moreEpisodes = false, loadingMoreEpisodes = false) }
             }
         }
     }
@@ -191,7 +203,7 @@ class SeriesDetailsModel(
         if (!data.moreEpisodes || episodesJob?.isActive == true) return
         val start = nextEpisodeStart
         val seasonId = episodesSeasonId
-        updateData { it.copy(moreEpisodesError = null) }
+        updateData { it.copy(moreEpisodesError = null, loadingMoreEpisodes = true) }
         episodesJob = scope.launch {
             try {
                 val paged = fetchUntilNew(shown, start, LibraryRepository.EPISODE_PAGE_SIZE) { from ->
@@ -203,12 +215,12 @@ class SeriesDetailsModel(
                 updateData { d ->
                     val now = (d.episodes as? Loadable.Ready)?.value ?: shown
                     val have = now.mapTo(HashSet()) { it.id }
-                    d.copy(episodes = Loadable.Ready(now + added.filter { it.id !in have }), moreEpisodes = !paged.endReached)
+                    d.copy(episodes = Loadable.Ready(now + added.filter { it.id !in have }), moreEpisodes = !paged.endReached, loadingMoreEpisodes = false)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updateData { it.copy(moreEpisodesError = e.message ?: "Couldn't load more episodes") }
+                updateData { it.copy(moreEpisodesError = e.message ?: "Couldn't load more episodes", loadingMoreEpisodes = false) }
             }
         }
     }

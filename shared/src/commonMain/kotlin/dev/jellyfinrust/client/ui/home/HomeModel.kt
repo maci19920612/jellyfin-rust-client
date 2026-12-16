@@ -3,6 +3,8 @@ package dev.jellyfinrust.client.ui.home
 import dev.jellyfinrust.client.data.HomeData
 import dev.jellyfinrust.client.data.HomeSource
 import dev.jellyfinrust.client.ui.components.Loadable
+import dev.jellyfinrust.client.ui.components.status
+import dev.jellyfinrust.client.ui.navigation.LoadStatus
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
 
@@ -35,9 +38,8 @@ class HomeModel(
     }
 
     /** The sidebar listens for the server itself, so only the rows are loaded here. */
-    override fun onServerBack() {
-        if (current.value is Loadable.Failed) load()
-    }
+    override fun retryFailed() = load()
+    override val loadStatus get() = current.map { it.status() }
 
     private fun load() {
         loading?.cancel()

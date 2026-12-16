@@ -11,6 +11,7 @@ import dev.jellyfinrust.client.ui.components.Loadable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -128,5 +129,43 @@ class HomeModelTest {
         model.onServerBack()
         runCurrent()
         assertEquals(1, fetches)
+    }
+
+    @Test
+    fun aLoadInFlightWhenTheServerIsBackLoadsAgainIfItFails() = runTest {
+        val data = HomeData(listOf(movie("m1")), emptyList())
+        val stale = CompletableDeferred<Unit>()
+        var fetches = 0
+        val model = HomeModel(
+            HomeSource { if (++fetches == 1) { stale.await(); throw ApiException.Network(IOException("x")) } else data },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        model.onServerBack() // the first request still hangs on the dead connection
+        runCurrent()
+        assertEquals(1, fetches)
+        stale.complete(Unit)
+        runCurrent()
+        assertEquals(Loadable.Ready(data), model.state.value)
+    }
+
+    @Test
+    fun aServerThatKeepsComingBackBrokenIsAskedLessAndLess() = runTest {
+        var fetches = 0
+        var broken = true
+        val data = HomeData(listOf(movie("m1")), emptyList())
+        lateinit var model: HomeModel
+        model = HomeModel(
+            // Some of its calls work, so every load reports the server back and then fails.
+            HomeSource { fetches++; if (broken) { model.onServerBack(); throw ApiException.Http(500) } else data },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        assertEquals(2, fetches) // the first load and one immediate retry
+        advanceTimeBy(60_000)
+        assertEquals(5, fetches) // then after 5, 10 and 20 s
+        broken = false
+        advanceTimeBy(60_000)
+        assertEquals(Loadable.Ready(data), model.state.value)
     }
 }

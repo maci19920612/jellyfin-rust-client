@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.navigation
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,8 +12,11 @@ class NavigatorTest {
     private class Model : ScreenModel(Dispatchers.Unconfined) {
         var disposed = false
         var serverBacks = 0
-        override fun onServerBack() {
+        private val status = MutableStateFlow(LoadStatus.Failed)
+        override val loadStatus get() = status
+        override fun retryFailed() {
             serverBacks++
+            status.value = LoadStatus.Loaded
         }
         override fun dispose() {
             disposed = true

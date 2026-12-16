@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import dev.jellyfinrust.client.ui.navigation.LoadStatus
 import dev.jellyfinrust.client.ui.theme.JfColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,12 @@ sealed interface Loadable<out T> {
     data object Loading : Loadable<Nothing>
     data class Ready<T>(val value: T) : Loadable<T>
     data class Failed(val message: String) : Loadable<Nothing>
+}
+
+fun Loadable<*>.status(): LoadStatus = when (this) {
+    Loadable.Loading -> LoadStatus.Loading
+    is Loadable.Failed -> LoadStatus.Failed
+    is Loadable.Ready -> LoadStatus.Loaded
 }
 
 @Composable

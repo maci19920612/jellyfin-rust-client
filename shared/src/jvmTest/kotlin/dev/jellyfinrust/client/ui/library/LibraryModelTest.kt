@@ -300,4 +300,21 @@ class LibraryModelTest {
         runCurrent()
         assertEquals(listOf(0), starts)
     }
+
+    @Test
+    fun aPageInFlightWhenTheServerIsBackLoadsAgainIfItFails() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        var calls = 0
+        val m = model { l, c, start, limit ->
+            if (++calls == 1) { stale.await(); throw ApiException.Network(IOException("x")) }
+            fake.page(l, c, start, limit)
+        }
+        runCurrent()
+        m.onServerBack()
+        runCurrent()
+        stale.complete(Unit)
+        runCurrent()
+        assertNull(m.state.value.error)
+        assertEquals(50, m.state.value.items.size)
+    }
 }

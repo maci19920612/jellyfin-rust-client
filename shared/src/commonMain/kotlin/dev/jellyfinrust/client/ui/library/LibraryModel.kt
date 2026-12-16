@@ -7,6 +7,7 @@ import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.PageSource
 import dev.jellyfinrust.client.data.fetchUntilNew
 import dev.jellyfinrust.client.playback.WatchStateChanges
+import dev.jellyfinrust.client.ui.navigation.LoadStatus
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
@@ -92,8 +94,13 @@ class LibraryModel(
         loadNext()
     }
 
-    override fun onServerBack() {
-        if (current.value.error != null) retry()
+    override fun retryFailed() = retry()
+    override val loadStatus get() = current.map {
+        when {
+            it.loadingMore -> LoadStatus.Loading
+            it.error != null -> LoadStatus.Failed
+            else -> LoadStatus.Loaded
+        }
     }
 
     /** The server offset of the next page; it differs from items.size once repeats are dropped. */

@@ -473,6 +473,73 @@ class DetailsModelTest {
         runCurrent()
         assertEquals(150, m.episodes().size)
     }
+
+    @Test
+    fun aMovieInFlightWhenTheServerIsBackLoadsAgainIfItFails() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        var calls = 0
+        val m = MovieDetailsModel(
+            ItemSource { if (++calls == 1) { stale.await(); throw ApiException.Network(IOException("x")) } else movie(it, "Test Movie") },
+            "m1", StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        m.onServerBack()
+        runCurrent()
+        stale.complete(Unit)
+        runCurrent()
+        assertEquals("Test Movie", (m.state.value as Loadable.Ready).value.name)
+    }
+
+    /** Fails the [failing]th page request, once [stale] completes. */
+    private fun pagesWithAStaleOne(failing: Int, stale: CompletableDeferred<Unit>) = object : SeriesSource by source {
+        private val all = (1..150).map { episode("e$it", number = it) }
+        private var calls = 0
+        override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int): ItemsResult {
+            if (++calls == failing) { stale.await(); throw ApiException.Network(IOException("x")) }
+            return pageOf(all, startIndex, limit)
+        }
+    }
+
+    @Test
+    fun episodesInFlightWhenTheServerIsBackLoadAgainIfTheyFail() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        val m = SeriesDetailsModel(pagesWithAStaleOne(1, stale), "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.onServerBack()
+        runCurrent()
+        stale.complete(Unit)
+        runCurrent()
+        assertEquals(100, m.episodes().size)
+    }
+
+    @Test
+    fun aNextPageInFlightWhenTheServerIsBackLoadsAgainIfItFails() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        val m = SeriesDetailsModel(pagesWithAStaleOne(2, stale), "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.loadMoreEpisodes()
+        runCurrent()
+        m.onServerBack()
+        runCurrent()
+        stale.complete(Unit)
+        runCurrent()
+        assertEquals(150, m.episodes().size)
+    }
+
+    @Test
+    fun aLoadedSeriesFetchesNothingWhenTheServerIsBack() = runTest {
+        var fetches = 0
+        val counting = object : SeriesSource by source {
+            override suspend fun item(id: String) = source.item(id).also { fetches++ }
+            override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int) =
+                source.episodePage(seriesId, seasonId, startIndex, limit).also { fetches++ }
+        }
+        val m = SeriesDetailsModel(counting, "s1", StandardTestDispatcher(testScheduler))
+        runCurrent()
+        m.onServerBack()
+        runCurrent()
+        assertEquals(2, fetches) // the first load's
+    }
 }
 
 private fun pageOf(all: List<BaseItemDto>, start: Int, limit: Int) = ItemsResult(all.drop(start).take(limit), all.size, start)
