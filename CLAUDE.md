@@ -63,4 +63,8 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   `xcrun devicectl device install app --device <name> "iosApp/build/Debug-iphoneos/Jellyfin Rust.app"` and
   `xcrun devicectl device process launch --console --terminate-existing --device <name> <bundle id>`.
   `xcrun devicectl device capture screenshot --device <name> --destination <file>.png` takes screenshots. The device can't use the Mac's `127.0.0.1`: bind the
-  dev server to the Mac's LAN address. Playback isn't implemented on iOS yet.
+  dev server to the Mac's LAN address.
+- iOS playback uses libmpv like desktop (`shared/src/iosMain/.../player/mpv`), drawn with OpenGL ES. `:shared:prepareIosMpv`
+  stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
+  copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
+  sound and no hardware decoding: check both on a device.

@@ -64,7 +64,7 @@ The icon is the server's logo, copied from `../rust-impl/assets/logo.svg` to `br
 
 The app itself has no licence chosen yet.
 
-The desktop packages bundle libmpv and the FFmpeg libraries it uses, which are licensed under
+The desktop packages and the iOS app bundle libmpv and the FFmpeg libraries it uses, which are licensed under
 the LGPL (version 2.1 or later), and a few libraries they depend on, each under its own licence.
 They are linked dynamically and ship as separate files, so they can be replaced. Where each
 build comes from is listed in `desktopApp/mpv/README.md`.
