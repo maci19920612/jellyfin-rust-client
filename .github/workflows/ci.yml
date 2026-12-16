@@ -28,6 +28,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Unit and UI tests, Android and iOS compile
         run: ./gradlew :shared:jvmTest :androidApp:assembleDebug :shared:compileKotlinIosSimulatorArm64
+      # Plays a clip through the bundled libmpv on a simulator, then links the app with it.
+      - name: iOS player tests and simulator app
+        run: |
+          ./gradlew :shared:iosSimulatorArm64Test
+          xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/iosApp/build"
       - name: Keep test reports
         if: failure()
         uses: actions/upload-artifact@v7
