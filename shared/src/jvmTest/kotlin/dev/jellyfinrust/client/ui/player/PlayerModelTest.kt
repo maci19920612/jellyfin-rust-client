@@ -317,6 +317,71 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aSeekShowsItsTargetUntilThePlayerGetsThere() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 10_000)
+        runCurrent()
+        m.seekTo(40_000)
+        assertEquals(40_000, m.ui.value.player.positionMs)
+        play(PlayerStatus.Playing, positionMs = 10_250) // the player hasn't seeked yet
+        runCurrent()
+        assertEquals(40_000, m.ui.value.player.positionMs)
+        play(PlayerStatus.Playing, positionMs = 40_100)
+        runCurrent()
+        assertEquals(40_100, m.ui.value.player.positionMs)
+        play(PlayerStatus.Playing, positionMs = 40_350)
+        runCurrent()
+        assertEquals(40_350, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun aShortSeekBackIsNotTakenAsDoneBeforeThePlayerMoved() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 10_000)
+        runCurrent()
+        m.seekTo(8_000)
+        play(PlayerStatus.Playing, positionMs = 10_250)
+        runCurrent()
+        assertEquals(8_000, m.ui.value.player.positionMs)
+        play(PlayerStatus.Playing, positionMs = 8_100)
+        runCurrent()
+        assertEquals(8_100, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun aSecondSeekShowsItsOwnTargetWhileTheFirstArrives() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        runCurrent()
+        m.seekTo(20_000)
+        m.seekTo(50_000)
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        runCurrent()
+        assertEquals(50_000, m.ui.value.player.positionMs)
+        m.seekBy(-30_000) // the player steps from 50 s once it is there
+        assertEquals(20_000, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun aSeekThatNeverHappensStopsHidingWhereThePlayerIs() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 10_000)
+        runCurrent()
+        m.seekTo(40_000)
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals(10_000, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
     fun disposeReleasesThePlayer() = runTest {
         val m = model()
         runCurrent()

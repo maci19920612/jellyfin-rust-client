@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.abs
 import kotlin.time.Clock
 
 data class PlayerUi(
@@ -246,6 +247,7 @@ class PlayerModel(
         reopenJob?.cancel()
         pendingChoice = null
         reopenTargetMs = null
+        forgetSeek()
         carryingSubtitle = false // the other episode's subtitle comes from the preferences, not from this one's choice
         carriedSubtitle = null
         endReport(latestPlayerState(), ended = false)
@@ -305,18 +307,64 @@ class PlayerModel(
         return raw.copy(positionMs = raw.positionMs + p.streamOffsetMs, durationMs = if (length > 0) length else raw.durationMs + p.streamOffsetMs)
     }
 
+    /** A seek the player was asked for and hasn't made yet: from where (null: a stream just opened there) to where in the file. */
+    private class PendingSeek(val fromMs: Long?, val targetMs: Long) {
+        /** [positionMs] is past the seek: near the target, and nearer to it than to where the seek began. */
+        fun reachedBy(positionMs: Long): Boolean {
+            val off = abs(positionMs - targetMs)
+            return off <= SEEK_ARRIVED_MS && (fromMs == null || off <= abs(positionMs - fromMs))
+        }
+    }
+
+    private var pendingSeek: PendingSeek? = null
+    private var pendingSeekTimeout: Job? = null
+
+    /** Shows [targetMs] from now on, until the player reports a position there: until then it still reports the old one, and the seek bar would jump back. */
+    private fun showSeek(fromMs: Long?, targetMs: Long) {
+        pendingSeek = PendingSeek(fromMs, targetMs)
+        pendingSeekTimeout?.cancel()
+        pendingSeekTimeout = scope.launch {
+            delay(SEEK_TIMEOUT_MS)
+            pendingSeek = null // it failed, or landed far away
+            showPosition()
+        }
+        showPosition()
+    }
+
+    private fun forgetSeek() {
+        pendingSeek = null
+        pendingSeekTimeout?.cancel()
+    }
+
+    private fun showPosition() {
+        val shown = withSeekTarget(latestPlayerState())
+        current.update { it.copy(player = it.player.copy(positionMs = shown.positionMs, durationMs = shown.durationMs)) }
+    }
+
+    /** [state] with the position a seek is going to, while the player isn't there yet; a restarting stream's player doesn't know the file's length either. */
+    private fun withSeekTarget(state: PlayerState): PlayerState {
+        reopenTargetMs?.let { return state.copy(positionMs = it, durationMs = reopenLengthMs ?: state.durationMs) }
+        return pendingSeek?.let { state.copy(positionMs = it.targetMs) } ?: state
+    }
+
+    /** Seeks the player to [playerMs] of what it plays, which is [targetMs] of the file. */
+    private fun seekPlayer(player: VideoPlayer, playerMs: Long, targetMs: Long) {
+        showSeek(latestPlayerState().positionMs, targetMs.coerceAtLeast(0))
+        player.seekTo(playerMs)
+    }
+
     /** Seeks to [ms] of the file. A transcode only has a part of it: the player seeks inside that, and beyond it the server is asked to start there. */
     private fun seekInFile(ms: Long) {
         val player = created.value ?: return
         // A restart is on its way: the seek moves it (the player is stopped, and a seek made to it would be lost).
         if (reopenJob?.isActive == true) return reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
         val p = playing
-        if (p == null || p.playMethod != PlayMethod.Transcode) return player.seekTo(ms)
+        if (p == null || p.playMethod != PlayMethod.Transcode) return seekPlayer(player, ms, ms)
         val rel = ms - p.streamOffsetMs
         val sent = player.state.value.durationMs
         // Media3 drops a side-loaded subtitle's cue once it has seeked inside the stream: with one on, the stream is started afresh.
         val subtitleOn = player.losesSideloadedCuesOnSeek && subtitleInUse(p, current.value.player)?.index != null
-        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS && !subtitleOn) player.seekTo(rel) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
+        if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS && !subtitleOn) seekPlayer(player, rel, ms) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
     }
 
     private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
@@ -458,6 +506,8 @@ class PlayerModel(
         carriedSubtitle = choice.subtitleStreamIndex
         pendingChoice = choice
         reopenTargetMs = atMs
+        forgetSeek() // the restart's target is shown instead
+        showPosition()
         val keepNeighbours = pendingNeighbours
         reopenJob = scope.launch {
             if (debounceMs > 0) delay(debounceMs)
@@ -473,6 +523,7 @@ class PlayerModel(
             pendingChoice = null
             reopenTargetMs = null
             present(player, resolved.copy(startPositionMs = atMs), openAtMs = atMs)
+            showSeek(fromMs = null, targetMs = atMs)
             if (keepNeighbours != null) current.update { it.copy(previous = keepNeighbours.previous, next = keepNeighbours.next) }
         }
     }
@@ -484,8 +535,10 @@ class PlayerModel(
         // While switching ([playing] is null) a loaded state is the old file's: it is no position of the next.
         if (state.status.isLoaded() && playing != null) lastLoadedPositionMs = state.positionMs
         val previous = current.value.player.status
+        if (pendingSeek?.reachedBy(state.positionMs) == true || state.status == PlayerStatus.Error) forgetSeek()
+        val shown = withSeekTarget(state)
         current.update {
-            it.copy(player = state, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
+            it.copy(player = shown, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
         }
         if (state.status == previous) return
         when (state.status) {
@@ -600,6 +653,8 @@ class PlayerModel(
             val now = latestPlayerState()
             seekInFile((now.positionMs + ms).coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
         } else {
+            // Made after a seek that is still on its way, so it steps from that one's target.
+            pendingSeek?.let { showSeek(it.fromMs, (it.targetMs + ms).coerceIn(0, current.value.player.durationMs.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)) }
             created.value?.seekBy(ms)
         }
         onUserActivity()
@@ -699,6 +754,12 @@ class PlayerModel(
 
         /** A burst of seeks (a held key) restarts a transcode once, after it ends. */
         private const val SEEK_DEBOUNCE_MS = 300L
+
+        /** A position this close to a seek's target is the seek's: it may land on a keyframe nearby, and playback goes on from it. */
+        private const val SEEK_ARRIVED_MS = 10_000L
+
+        /** How long a seek's target is shown when the player never gets there. */
+        private const val SEEK_TIMEOUT_MS = 5_000L
 
         /** A seek this close to the end of what a transcode has sent restarts it there instead: the player would stop at the edge. */
         private const val TRANSCODE_EDGE_MS = 3_000L

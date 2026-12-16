@@ -276,6 +276,32 @@ class PlayerModelPlayMethodTest {
     }
 
     @Test
+    fun aSeekThatRestartsTheStreamShowsItsTargetAndTheFilesLengthThroughout() = runTest {
+        val film = movie("m1", "Test Movie").copy(runTimeTicks = 6_000_000_000) // 10 minutes
+        val now = resumedTranscode.copy(item = film)
+        val later = now.copy(streamOffsetMs = 300_000, startPositionMs = 300_000)
+        val resolver = Recorder().also { it.first = now; it.onChoice = { later } }
+        val m = model(resolver)
+        fun shown() = m.ui.value.player.run { positionMs to durationMs }
+        runCurrent()
+        rawState(positionMs = 5_000, durationMs = 40_000)
+        runCurrent()
+        m.seekTo(300_000)
+        assertEquals(300_000L to 600_000L, shown())
+        fake.state.value = PlayerState(status = PlayerStatus.Idle, positionMs = 5_000, durationMs = 0) // stopped
+        runCurrent()
+        assertEquals(300_000L to 600_000L, shown())
+        settle()
+        fake.state.value = PlayerState(status = PlayerStatus.Loading, positionMs = 0, durationMs = 0)
+        runCurrent()
+        assertEquals(300_000L to 600_000L, shown())
+        rawState(positionMs = 1_000, durationMs = 40_000)
+        runCurrent()
+        assertEquals(301_000L to 600_000L, shown())
+        m.dispose()
+    }
+
+    @Test
     fun theFallbackAndAnAudioSwitchStartWhereThePlaybackIs() = runTest {
         val resolver = Recorder().also { it.first = resumedTranscode; it.onChoice = { resumedTranscode } }
         val m = model(resolver)
