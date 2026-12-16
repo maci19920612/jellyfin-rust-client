@@ -10,6 +10,9 @@ plugins {
     alias(libs.plugins.room)
 }
 
+/** Where [prepareIosMpv] puts libmpv's frameworks: one folder per SDK, as Xcode names them. Git-ignored. */
+val iosMpvDist = rootProject.layout.projectDirectory.dir("iosApp/mpv-dist")
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -23,8 +26,13 @@ kotlin {
     ).forEach { iosTarget ->
         iosTarget.binaries.framework {
             baseName = "Shared"
-            isStatic = true
+            isStatic = true // so the app's own link step links Mpv.framework (iosApp.xcodeproj)
         }
+        val mpvFrameworks = iosMpvDist.dir(if (iosTarget.name == "iosArm64") "iphoneos" else "iphonesimulator").asFile
+        iosTarget.compilations.getByName("main").cinterops.create("mpv") {
+            includeDirs(File(mpvFrameworks, "Mpv.framework/Headers"))
+        }
+        iosTarget.binaries.getTest("DEBUG").linkerOpts("-F", mpvFrameworks.path, "-framework", "Mpv", "-rpath", mpvFrameworks.path)
     }
 
     jvm()
@@ -96,6 +104,17 @@ dependencies {
         add(it, libs.room.compiler)
     }
 }
+
+// Downloads libmpv for iOS (SHA-256 checked); the cinterop reads its headers, Xcode links and embeds it.
+val prepareIosMpv = tasks.register<Exec>("prepareIosMpv") {
+    group = "build"
+    description = "Stages the bundled libmpv frameworks for iOS into iosApp/mpv-dist/."
+    val script = rootProject.layout.projectDirectory.file("iosApp/mpv/prepare-ios-mpv.sh")
+    inputs.file(script)
+    outputs.dir(iosMpvDist)
+    commandLine("bash", script.asFile.absolutePath, iosMpvDist.asFile.absolutePath, layout.buildDirectory.dir("mpv-downloads").get().asFile.absolutePath)
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.CInteropProcess>().configureEach { dependsOn(prepareIosMpv) }
 
 // The libmpv tests load the copy :desktopApp:prepareMpv stages for this machine (mpv-dist/<os>-<arch>).
 // :shared:jvmTest doesn't stage it (that downloads archives, or needs Docker on Linux and bash on

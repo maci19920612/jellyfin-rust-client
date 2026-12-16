@@ -23,6 +23,7 @@ iosApp/Pods/
 
 # Native libraries fetched by the build (never committed)
 desktopApp/mpv-dist/
+iosApp/mpv-dist/
 
 # Logs and scratch
 *.log

@@ -1,0 +1,4 @@
+package = dev.jellyfinrust.client.player.mpv.native
+headers = client.h render.h render_gl.h
+headerFilter = client.h render.h render_gl.h
+nonStrictEnums = mpv_error mpv_format mpv_event_id mpv_log_level mpv_end_file_reason mpv_render_param_type mpv_render_update_flag
