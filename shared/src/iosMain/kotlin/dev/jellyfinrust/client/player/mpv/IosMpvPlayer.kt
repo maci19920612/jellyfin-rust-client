@@ -61,7 +61,7 @@ import kotlin.time.TimeSource
  * [state], and one command queue, so no call ever blocks the caller), drawing with the GPU through
  * [renderer] and following the phone's audio session ([IosPlaybackSession]).
  */
-class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
+class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlayer {
     private val handle: CPointer<mpv_handle> = run {
         setlocale(LC_NUMERIC, "C") // mpv refuses to start unless numbers are formatted the C way
         mpv_create() ?: throw IllegalStateException("The video player couldn't start.")
@@ -87,7 +87,10 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
     private val eventsEnded = dispatch_semaphore_create(0)
     private val session: IosPlaybackSession = IosPlaybackSession(
         pause = { setPaused(true) },
-        onBackground = renderer::setInBackground,
+        onBackground = { inBackground ->
+            renderer.setInBackground(inBackground)
+            if (!inBackground) restartHardwareDecoding()
+        },
     )
 
     init {
@@ -140,6 +143,19 @@ class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
      * and while the app is in the background: the player then stays paused until it is played again.
      */
     private fun mayPlay(): Boolean = IosAppState.inForeground && session.activate()
+
+    /**
+     * iOS ends the decoder's session while the app is away. mpv would fail on the next frames and
+     * decode in software for the rest of the file; changing `hwdec` makes it start a new decoder,
+     * at the same position. The value must change to count, hence the way over "no".
+     */
+    private fun restartHardwareDecoding() {
+        val hwdec = options.toMap()["hwdec"]?.takeIf { it != "no" } ?: return
+        submit {
+            setProperty("hwdec", "no")
+            setProperty("hwdec", hwdec)
+        }
+    }
 
     override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
 
