@@ -14,6 +14,7 @@ either task at a copy staged elsewhere and skips `prepareMpv`.
 | Platform | Source | Staging |
 | --- | --- | --- |
 | macOS arm64, x64 | media-kit `libmpv-darwin-build` v0.7.3 `video-default` (mpv 0.36.0, LGPL, macOS 11+) | rpaths replaced by `@loader_path`, ad-hoc signed |
+| iOS device, simulator | media-kit `libmpv-darwin-build` v0.7.3 `ios-universal-video-default` xcframeworks (mpv 0.36.0, LGPL) | by `iosApp/mpv/prepare-ios-mpv.sh` into `iosApp/mpv-dist/`: rpaths removed, signed again with the app |
 | Windows x64, arm64 | official mpv v0.42.0 `libmpv-*-lgpl.zip` | `libmpv-2.dll` and `LICENSE.LGPL` |
 | Linux x64, arm64 | Ubuntu 22.04 `libmpv1` (mpv 0.34.1) in `linux/Dockerfile` (pinned `ubuntu:jammy` digest) | `linux/bundle-libmpv.sh`: copied as `libmpv.so` with its libraries, libstdc++ and libgcc_s included, minus glibc, graphics, X11 and audio; `RUNPATH=$ORIGIN` |
 
