@@ -58,9 +58,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - iOS simulator: `xcrun simctl boot <udid>` (iOS 18.5 or newer), then `xcrun simctl install booted "iosApp/build/Debug-iphonesimulator/Jellyfin Rust.app"`
   and `xcrun simctl launch booted dev.jellyfinrust.client`. It reaches the dev server on `127.0.0.1` directly.
   Compose test tags are accessibility identifiers, so an XCUITest can drive the app.
-- iOS on a device: build from `iosApp/` with `-sdk iphoneos`, `TEAM_ID=<your team>` and `SYMROOT=$PWD/build` instead of
+- iOS on a device: run the command above from the repo root with `-sdk iphoneos` and `TEAM_ID=<your team>` instead of
   `CODE_SIGNING_ALLOWED=NO` (never commit the team ID; it is appended to the bundle ID), then
-  `xcrun devicectl device install app --device <name> "build/Debug-iphoneos/Jellyfin Rust.app"` and
+  `xcrun devicectl device install app --device <name> "iosApp/build/Debug-iphoneos/Jellyfin Rust.app"` and
   `xcrun devicectl device process launch --console --terminate-existing --device <name> <bundle id>`.
-  `xcrun devicectl device capture screenshot` takes screenshots. The device can't use the Mac's `127.0.0.1`: bind the
+  `xcrun devicectl device capture screenshot --device <name> --destination <file>.png` takes screenshots. The device can't use the Mac's `127.0.0.1`: bind the
   dev server to the Mac's LAN address. Playback isn't implemented on iOS yet.
