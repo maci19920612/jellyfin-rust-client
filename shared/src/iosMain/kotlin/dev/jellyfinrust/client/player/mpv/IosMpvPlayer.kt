@@ -1,0 +1,306 @@
+@file:OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
+
+package dev.jellyfinrust.client.player.mpv
+
+import dev.jellyfinrust.client.playback.ExternalSubtitle
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.Track
+import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.playback.externalSubtitleIndex
+import dev.jellyfinrust.client.player.mpv.native.mpv_command
+import dev.jellyfinrust.client.player.mpv.native.mpv_command_async
+import dev.jellyfinrust.client.player.mpv.native.mpv_create
+import dev.jellyfinrust.client.player.mpv.native.mpv_event_end_file
+import dev.jellyfinrust.client.player.mpv.native.mpv_event_log_message
+import dev.jellyfinrust.client.player.mpv.native.mpv_event_property
+import cnames.structs.mpv_handle
+import dev.jellyfinrust.client.player.mpv.native.mpv_initialize
+import dev.jellyfinrust.client.player.mpv.native.mpv_observe_property
+import dev.jellyfinrust.client.player.mpv.native.mpv_request_log_messages
+import dev.jellyfinrust.client.player.mpv.native.mpv_set_option_string
+import dev.jellyfinrust.client.player.mpv.native.mpv_set_property_string
+import dev.jellyfinrust.client.player.mpv.native.mpv_terminate_destroy
+import dev.jellyfinrust.client.player.mpv.native.mpv_wait_event
+import dev.jellyfinrust.client.player.mpv.native.mpv_wakeup
+import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.DoubleVar
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.LongVar
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import platform.Foundation.NSLock
+import platform.Foundation.NSThread
+import platform.darwin.DISPATCH_TIME_FOREVER
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_queue_create
+import platform.darwin.dispatch_semaphore_create
+import platform.darwin.dispatch_semaphore_signal
+import platform.darwin.dispatch_semaphore_wait
+import platform.darwin.dispatch_sync
+import platform.posix.LC_NUMERIC
+import platform.posix.setlocale
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/**
+ * The iOS player: libmpv as on desktop (one handle, one event thread that turns mpv's events into
+ * [state], and one command queue, so no call ever blocks the caller), drawing with the GPU through
+ * [renderer] and following the phone's audio session ([IosPlaybackSession]).
+ */
+class IosMpvPlayer(options: List<Pair<String, String>>) : VideoPlayer {
+    private val handle: CPointer<mpv_handle> = run {
+        setlocale(LC_NUMERIC, "C") // mpv refuses to start unless numbers are formatted the C way
+        mpv_create() ?: throw IllegalStateException("The video player couldn't start.")
+    }
+    private val reducer = MpvStateReducer()
+    private val reducerLock = NSLock()
+    private val current = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = current.asStateFlow()
+    private val released = AtomicBoolean(false)
+    private val commands = dispatch_queue_create("dev.jellyfinrust.mpv.commands", null)
+
+    /** Subtitles to add once the file being opened has loaded. */
+    @Volatile
+    private var pendingSubtitles: List<ExternalSubtitle> = emptyList()
+
+    // Position throttling; used only on the event thread (declared before it starts).
+    private var latestPosition: Double? = null
+    private var positionDirty = false
+    private var lastPositionPublish: TimeMark? = null
+
+    /** The render context exists before any file plays, as `vo=libmpv` requires. */
+    internal val renderer: MpvGlRenderer = initialize(options)
+    private val eventsEnded = dispatch_semaphore_create(0)
+    private val session: IosPlaybackSession = IosPlaybackSession(
+        pause = { setPaused(true) },
+        onBackground = renderer::setInBackground,
+    )
+
+    init {
+        NSThread {
+            runEvents()
+            dispatch_semaphore_signal(eventsEnded)
+        }.apply {
+            name = "mpv-events"
+            start()
+        }
+    }
+
+    private fun initialize(options: List<Pair<String, String>>): MpvGlRenderer = try {
+        for ((name, value) in options) {
+            val result = mpv_set_option_string(handle, name, value)
+            // Some options don't exist in every build (osc needs Lua); none of them is essential but vo.
+            if (result < 0) mpvLog("option $name=$value: ${mpvError(result)}")
+        }
+        mpv_request_log_messages(handle, "warn")
+        val result = mpv_initialize(handle)
+        if (result < 0) throw IllegalStateException("The video player couldn't start: ${mpvError(result)}")
+        for ((name, format) in OBSERVED) mpv_observe_property(handle, 0uL, name, format.toUInt())
+        MpvGlRenderer(handle)
+    } catch (e: Throwable) {
+        mpv_terminate_destroy(handle)
+        throw e
+    }
+
+    override fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long) {
+        if (released.load()) return
+        update { reducer.onOpen(it, startPositionMs) }
+        submit {
+            session.activate()
+            pendingSubtitles = subtitles
+            for ((name, value) in fileOptions(startPositionMs)) setProperty(name, value)
+            command(
+                "loadfile",
+                when (source) {
+                    is PlaybackSource.Local -> source.path
+                    is PlaybackSource.Remote -> source.url
+                },
+            )
+        }
+    }
+
+    override fun setPaused(paused: Boolean) = submit {
+        if (!paused) session.activate() // a call or another app may have taken the sound meanwhile
+        setProperty("pause", flag(paused))
+    }
+
+    override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
+
+    override fun seekBy(deltaMs: Long) = submit { command("seek", mpvSeconds(deltaMs), "relative") }
+
+    override fun setVolume(percent: Int) = submit { setProperty("volume", percent.coerceIn(0, 100).toString()) }
+
+    override fun setMuted(muted: Boolean) = submit { setProperty("mute", flag(muted)) }
+
+    override fun selectAudio(id: Int) = submit { setProperty("aid", id.toString()) }
+
+    override fun selectSubtitle(id: Int?) = submit { setProperty("sid", id?.toString() ?: "no") }
+
+    override fun stop() = submit { command("stop") }
+
+    /**
+     * Stops rendering, ends the commands and the event thread and destroys the handle, once nothing
+     * can use it any more. It waits for all of that: call it off the main thread.
+     */
+    override fun release() {
+        if (!released.compareAndSet(expectedValue = false, newValue = true)) return
+        session.close()
+        dispatch_sync(commands) {} // the command that is running; the ones behind it do nothing now
+        mpv_wakeup(handle)
+        dispatch_semaphore_wait(eventsEnded, DISPATCH_TIME_FOREVER)
+        renderer.release()
+        mpv_terminate_destroy(handle)
+        session.deactivate()
+    }
+
+    private fun runEvents() {
+        while (!released.load()) {
+            val event = mpv_wait_event(handle, if (positionDirty) POSITION_INTERVAL_S else -1.0)?.pointed ?: continue
+            val data = event.data
+            when (event.event_id.toInt()) {
+                MpvConstants.EVENT_SHUTDOWN -> return
+                MpvConstants.EVENT_LOG_MESSAGE -> data?.reinterpret<mpv_event_log_message>()?.pointed?.let {
+                    mpvLog("[${it.prefix?.toKString()}] ${it.level?.toKString()}: ${it.text?.toKString()?.trimEnd()}")
+                }
+                MpvConstants.EVENT_COMMAND_REPLY -> if (event.error < 0) mpvLog("sub-add failed: ${mpvError(event.error)}")
+                MpvConstants.EVENT_START_FILE -> update { reducer.onStartFile(it) }
+                MpvConstants.EVENT_FILE_LOADED -> {
+                    update { reducer.onFileLoaded(it) }
+                    addPendingSubtitles()
+                }
+                MpvConstants.EVENT_END_FILE -> data?.reinterpret<mpv_event_end_file>()?.pointed?.let { end ->
+                    update { reducer.onEndFile(it, end.reason.toInt(), end.error) }
+                }
+                MpvConstants.EVENT_PROPERTY_CHANGE -> data?.reinterpret<mpv_event_property>()?.pointed?.let {
+                    onPropertyChange(it.name?.toKString().orEmpty(), value(it.format.toInt(), it.data))
+                }
+            }
+            publishPosition()
+        }
+    }
+
+    private fun onPropertyChange(name: String, value: Any?) {
+        when (name) {
+            "time-pos" -> {
+                latestPosition = value as? Double
+                positionDirty = true
+            }
+            "track-list" -> {
+                val (audio, subtitles) = readTracks()
+                update { reducer.onTracks(it, audio, subtitles) }
+            }
+            else -> update { reducer.onProperty(it, name, value) }
+        }
+    }
+
+    /** Position changes reach [state] at most every 250 ms; the latest one is never lost. */
+    private fun publishPosition() {
+        if (!positionDirty) return
+        if ((lastPositionPublish?.elapsedNow() ?: POSITION_INTERVAL) < POSITION_INTERVAL) return
+        positionDirty = false
+        lastPositionPublish = TimeSource.Monotonic.markNow()
+        val position = latestPosition
+        update { reducer.onProperty(it, "time-pos", position) }
+    }
+
+    private fun readTracks(): Pair<List<Track>, List<Track>> {
+        val audio = mutableListOf<Track>()
+        val subtitles = mutableListOf<Track>()
+        val count = handle.property("track-list/count")?.toIntOrNull() ?: 0
+        for (i in 0 until count) {
+            fun field(name: String) = handle.property("track-list/$i/$name")
+            val type = field("type")
+            if (type != "audio" && type != "sub") continue
+            val track = Track(
+                id = field("id")?.toIntOrNull() ?: continue,
+                title = field("title"),
+                language = field("lang"),
+                codec = field("codec"),
+                selected = field("selected") == "yes",
+                external = field("external") == "yes",
+                streamIndex = externalSubtitleIndex(field("external-filename")),
+            )
+            if (type == "audio") audio += track else subtitles += track
+        }
+        return audio to subtitles
+    }
+
+    /** Adds the subtitles without waiting: `sub-add` downloads the file, and other commands must not wait behind a slow server. */
+    private fun addPendingSubtitles() {
+        val subtitles = pendingSubtitles
+        pendingSubtitles = emptyList()
+        for (s in subtitles) memScoped {
+            val args = cArgs(listOf("sub-add", s.uri, "auto", s.title ?: s.language ?: "External", s.language ?: ""))
+            val result = mpv_command_async(handle, SUB_ADD_REPLY, args)
+            if (result < 0) mpvLog("sub-add failed: ${mpvError(result)}")
+        }
+    }
+
+    private fun update(transform: (PlayerState) -> PlayerState) {
+        reducerLock.lock()
+        try {
+            current.value = transform(current.value)
+        } finally {
+            reducerLock.unlock()
+        }
+    }
+
+    private fun submit(action: () -> Unit) {
+        if (released.load()) return
+        dispatch_async(commands) { if (!released.load()) action() }
+    }
+
+    private fun command(vararg args: String) = memScoped {
+        val result = mpv_command(handle, cArgs(args.toList()))
+        if (result < 0) mpvLog("${args.first()} failed: ${mpvError(result)}")
+    }
+
+    private fun setProperty(name: String, value: String) {
+        val result = mpv_set_property_string(handle, name, value)
+        if (result < 0) mpvLog("set $name failed: ${mpvError(result)}")
+    }
+
+    private fun value(format: Int, data: COpaquePointer?): Any? {
+        data ?: return null
+        return when (format) {
+            MpvConstants.FORMAT_DOUBLE -> data.reinterpret<DoubleVar>().pointed.value
+            MpvConstants.FORMAT_FLAG -> data.reinterpret<IntVar>().pointed.value != 0
+            MpvConstants.FORMAT_INT64 -> data.reinterpret<LongVar>().pointed.value
+            else -> null
+        }
+    }
+
+    private companion object {
+        const val POSITION_INTERVAL_S = 0.25
+        val POSITION_INTERVAL = 250.milliseconds
+        const val SUB_ADD_REPLY = 1uL
+
+        val OBSERVED = listOf(
+            "time-pos" to MpvConstants.FORMAT_DOUBLE,
+            "duration" to MpvConstants.FORMAT_DOUBLE,
+            "pause" to MpvConstants.FORMAT_FLAG,
+            "paused-for-cache" to MpvConstants.FORMAT_FLAG,
+            "eof-reached" to MpvConstants.FORMAT_FLAG,
+            "volume" to MpvConstants.FORMAT_DOUBLE,
+            "mute" to MpvConstants.FORMAT_FLAG,
+            "dwidth" to MpvConstants.FORMAT_INT64,
+            "dheight" to MpvConstants.FORMAT_INT64,
+            "track-list" to MpvConstants.FORMAT_NONE,
+        )
+
+        fun flag(value: Boolean) = if (value) "yes" else "no"
+    }
+}

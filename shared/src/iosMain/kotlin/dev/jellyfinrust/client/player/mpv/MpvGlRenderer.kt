@@ -1,0 +1,263 @@
+@file:OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class, BetaInteropApi::class)
+@file:Suppress("DEPRECATION") // OpenGL ES: the only GPU output libmpv's render API has.
+
+package dev.jellyfinrust.client.player.mpv
+
+import cnames.structs.mpv_handle
+import dev.jellyfinrust.client.player.mpv.native.mpv_opengl_fbo
+import dev.jellyfinrust.client.player.mpv.native.mpv_opengl_init_params
+import cnames.structs.mpv_render_context
+import dev.jellyfinrust.client.player.mpv.native.mpv_render_context_create
+import dev.jellyfinrust.client.player.mpv.native.mpv_render_context_free
+import dev.jellyfinrust.client.player.mpv.native.mpv_render_context_render
+import dev.jellyfinrust.client.player.mpv.native.mpv_render_context_set_update_callback
+import dev.jellyfinrust.client.player.mpv.native.mpv_render_context_update
+import dev.jellyfinrust.client.player.mpv.native.mpv_render_param
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.MemScope
+import kotlinx.cinterop.StableRef
+import kotlinx.cinterop.UIntVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.asStableRef
+import kotlinx.cinterop.autoreleasepool
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.get
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.staticCFunction
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
+import platform.CoreFoundation.CFBundleGetBundleWithIdentifier
+import platform.CoreFoundation.CFBundleGetFunctionPointerForName
+import platform.CoreFoundation.CFStringCreateWithCString
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.kCFStringEncodingUTF8
+import platform.EAGL.EAGLContext
+import platform.EAGL.kEAGLRenderingAPIOpenGLES3
+import platform.EAGL.presentRenderbuffer
+import platform.EAGL.renderbufferStorage
+import platform.QuartzCore.CAEAGLLayer
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_queue_create
+import platform.darwin.dispatch_sync
+import platform.gles2.GL_COLOR_ATTACHMENT0
+import platform.gles2.GL_FRAMEBUFFER
+import platform.gles2.GL_RENDERBUFFER
+import platform.gles2.GL_RENDERBUFFER_HEIGHT
+import platform.gles2.GL_RENDERBUFFER_WIDTH
+import platform.gles2.glBindFramebuffer
+import platform.gles2.glBindRenderbuffer
+import platform.gles2.glDeleteFramebuffers
+import platform.gles2.glDeleteRenderbuffers
+import platform.gles2.glFinish
+import platform.gles2.glFramebufferRenderbuffer
+import platform.gles2.glGenFramebuffers
+import platform.gles2.glGenRenderbuffers
+import platform.gles2.glGetRenderbufferParameteriv
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+
+/**
+ * Draws mpv's frames with the GPU into the layer of the player's view. Everything that touches
+ * OpenGL or the render context runs on [queue], one step at a time, woken by mpv's update callback.
+ * Without a layer, or while the app is in the background (where iOS forbids GPU work), frames are
+ * taken from mpv and dropped, so playback never waits.
+ */
+internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
+    private val queue = dispatch_queue_create("dev.jellyfinrust.mpv.render", null)
+    private val gl: EAGLContext = EAGLContext(kEAGLRenderingAPIOpenGLES3) // every device iOS 18 runs on has it
+    private val self = StableRef.create(this)
+    private val stepsQueued = AtomicInt(0)
+
+    // Used only on the queue.
+    private var context: CPointer<mpv_render_context>? = null
+    private var layer: CAEAGLLayer? = null
+    private var framebuffer = 0u
+    private var renderbuffer = 0u
+    private var width = 0
+    private var height = 0
+    private var background = false
+
+    init {
+        var failure: String? = null
+        dispatch_sync(queue) {
+            onGl {
+                memScoped {
+                    val created = alloc<CPointerVar<mpv_render_context>>()
+                    val init = alloc<mpv_opengl_init_params>()
+                    init.get_proc_address = staticCFunction(::glFunction)
+                    init.get_proc_address_ctx = null
+                    val result = mpv_render_context_create(
+                        created.ptr, handle,
+                        params(PARAM_API_TYPE to "opengl".cstr.getPointer(this), PARAM_OPENGL_INIT to init.ptr),
+                    )
+                    if (result < 0) failure = mpvError(result) else context = created.value
+                }
+            }
+        }
+        failure?.let {
+            self.dispose()
+            throw IllegalStateException("The video renderer couldn't start: $it")
+        }
+        mpv_render_context_set_update_callback(context, staticCFunction(::onMpvUpdate), self.asCPointer())
+    }
+
+    /** The view has (or has resized) [target]; call it on the main thread, which waits for the frame being drawn. */
+    fun setLayer(target: CAEAGLLayer) = dispatch_sync(queue) {
+        if (context == null) return@dispatch_sync
+        onGl {
+            layer = target
+            if (framebuffer == 0u) createBuffers()
+            glBindRenderbuffer(GL_RENDERBUFFER.toUInt(), renderbuffer)
+            gl.renderbufferStorage(GL_RENDERBUFFER.toULong(), fromDrawable = target)
+            glBindFramebuffer(GL_FRAMEBUFFER.toUInt(), framebuffer)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER.toUInt(), GL_COLOR_ATTACHMENT0.toUInt(), GL_RENDERBUFFER.toUInt(), renderbuffer)
+            memScoped {
+                val size = alloc<IntVar>()
+                glGetRenderbufferParameteriv(GL_RENDERBUFFER.toUInt(), GL_RENDERBUFFER_WIDTH.toUInt(), size.ptr)
+                width = size.value
+                glGetRenderbufferParameteriv(GL_RENDERBUFFER.toUInt(), GL_RENDERBUFFER_HEIGHT.toUInt(), size.ptr)
+                height = size.value
+            }
+            step(redraw = true) // a paused picture is drawn again at the new size
+        }
+    }
+
+    /** The view is gone: nothing may draw into its layer any more. A later view's layer stays. */
+    fun clearLayer(target: CAEAGLLayer) = dispatch_sync(queue) {
+        if (layer === target) {
+            layer = null
+            width = 0
+            height = 0
+        }
+    }
+
+    /** iOS ends apps that use the GPU in the background, so this returns only once the last frame is done. */
+    fun setInBackground(inBackground: Boolean) = dispatch_sync(queue) {
+        background = inBackground
+        if (context == null) return@dispatch_sync
+        onGl { if (inBackground) glFinish() else step(redraw = true) }
+    }
+
+    /** Frees the render context. Call it once, before destroying the mpv handle, and not from mpv's threads. */
+    fun release() {
+        dispatch_sync(queue) {
+            val c = context ?: return@dispatch_sync
+            context = null
+            layer = null
+            mpv_render_context_set_update_callback(c, null, null)
+            onGl {
+                mpv_render_context_free(c)
+                deleteBuffers()
+            }
+        }
+        // No callback runs after the context is freed; steps still queued hold this object themselves.
+        self.dispose()
+    }
+
+    /** Called on one of mpv's threads, which must not be held up. Wake-ups meanwhile become one step. */
+    fun requestStep() {
+        if (stepsQueued.addAndFetch(1) > 1) return
+        dispatch_async(queue) {
+            stepsQueued.store(0)
+            if (context != null) onGl { step(redraw = false) }
+        }
+    }
+
+    private fun step(redraw: Boolean) {
+        val c = context ?: return
+        val newFrame = mpv_render_context_update(c) and MpvConstants.RENDER_UPDATE_FRAME.toULong() != 0uL
+        if (!newFrame && !redraw) return
+        val draw = layer != null && !background && width > 0 && height > 0
+        if (!draw && !newFrame) return
+        memScoped {
+            if (!draw) {
+                val skip = alloc<IntVar>().apply { value = 1 }
+                mpv_render_context_render(c, params(PARAM_SKIP_RENDERING to skip.ptr))
+                return
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER.toUInt(), framebuffer)
+            val target = alloc<mpv_opengl_fbo>()
+            target.fbo = framebuffer.toInt()
+            target.w = width
+            target.h = height
+            target.internal_format = 0
+            val flip = alloc<IntVar>().apply { value = 1 }
+            if (mpv_render_context_render(c, params(PARAM_OPENGL_FBO to target.ptr, PARAM_FLIP_Y to flip.ptr)) < 0) return
+        }
+        glBindRenderbuffer(GL_RENDERBUFFER.toUInt(), renderbuffer)
+        gl.presentRenderbuffer(GL_RENDERBUFFER.toULong())
+    }
+
+    private fun createBuffers() = memScoped {
+        val id = alloc<UIntVar>()
+        glGenFramebuffers(1, id.ptr)
+        framebuffer = id.value
+        glGenRenderbuffers(1, id.ptr)
+        renderbuffer = id.value
+    }
+
+    private fun deleteBuffers() = memScoped {
+        if (framebuffer == 0u) return@memScoped
+        val id = alloc<UIntVar>()
+        id.value = framebuffer
+        glDeleteFramebuffers(1, id.ptr)
+        id.value = renderbuffer
+        glDeleteRenderbuffers(1, id.ptr)
+        framebuffer = 0u
+        renderbuffer = 0u
+    }
+
+    /** Runs [block] with this renderer's GL context, leaving the thread without one: the queue's threads are shared. */
+    private inline fun onGl(crossinline block: () -> Unit) = autoreleasepool {
+        EAGLContext.setCurrentContext(gl)
+        try {
+            block()
+        } finally {
+            EAGLContext.setCurrentContext(null)
+        }
+    }
+
+    private companion object {
+        // mpv_render_param_type
+        const val PARAM_API_TYPE = 1u
+        const val PARAM_OPENGL_INIT = 2u
+        const val PARAM_OPENGL_FBO = 3u
+        const val PARAM_FLIP_Y = 4u
+        const val PARAM_SKIP_RENDERING = 13u
+    }
+}
+
+/** An `mpv_render_param` array ending with the invalid (zero) one. */
+private fun MemScope.params(vararg params: Pair<UInt, COpaquePointer>): CPointer<mpv_render_param> {
+    val array = allocArray<mpv_render_param>(params.size + 1)
+    params.forEachIndexed { i, (type, data) ->
+        array[i].type = type
+        array[i].data = data
+    }
+    array[params.size].type = 0u
+    array[params.size].data = null
+    return array
+}
+
+private fun onMpvUpdate(renderer: COpaquePointer?) {
+    renderer?.asStableRef<MpvGlRenderer>()?.get()?.requestStep()
+}
+
+@Suppress("UNUSED_PARAMETER")
+private fun glFunction(context: COpaquePointer?, name: CPointer<kotlinx.cinterop.ByteVar>?): COpaquePointer? {
+    val function = CFStringCreateWithCString(null, name?.toKString() ?: return null, kCFStringEncodingUTF8)
+    val id = CFStringCreateWithCString(null, "com.apple.opengles", kCFStringEncodingUTF8)
+    return try {
+        CFBundleGetFunctionPointerForName(CFBundleGetBundleWithIdentifier(id), function)
+    } finally {
+        CFRelease(function)
+        CFRelease(id)
+    }
+}

@@ -116,6 +116,11 @@ val prepareIosMpv = tasks.register<Exec>("prepareIosMpv") {
 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.CInteropProcess>().configureEach { dependsOn(prepareIosMpv) }
 
+// iosTest plays the same clip as the desktop tests, inside the simulator.
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+    environment("SIMCTL_CHILD_JFR_TEST_CLIP", layout.projectDirectory.file("src/jvmTest/resources/clip-2s.mp4").asFile.absolutePath)
+}
+
 // The libmpv tests load the copy :desktopApp:prepareMpv stages for this machine (mpv-dist/<os>-<arch>).
 // :shared:jvmTest doesn't stage it (that downloads archives, or needs Docker on Linux and bash on
 // Windows): its libmpv tests skip when nothing is staged. :shared:mpvTest stages it and runs them,
