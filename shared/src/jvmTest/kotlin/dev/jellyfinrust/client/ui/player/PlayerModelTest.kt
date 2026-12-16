@@ -369,6 +369,52 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aSeekWhileTheNextEpisodeLoadsIsNotCarriedIntoIt() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val m = model(resolver = { id -> if (id == "e2") gate.await(); episodeResolver.resolve(id) }, startId = "e1", episodes = { _, _ -> series })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 10_000)
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        m.seekTo(40_000)
+        gate.complete(Unit)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 100)
+        runCurrent()
+        assertEquals(100, m.ui.value.player.positionMs)
+        assertTrue(fake.calls.none { it.startsWith("seekTo") }, fake.calls.toString())
+        m.dispose()
+    }
+
+    @Test
+    fun progressReportsWhereThePlayerIsNotWhereASeekIsGoing() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 10_000)
+        advanceTimeBy(9_000)
+        runCurrent()
+        m.seekTo(40_000)
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals("progress 10000/60000 paused=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aSeekOfAFractionOfASecondDoesNotHoldTheBar() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 10_000)
+        runCurrent()
+        m.seekTo(9_800)
+        play(PlayerStatus.Playing, positionMs = 10_050) // seeked, and played on for the 250 ms between two positions
+        runCurrent()
+        assertEquals(10_050, m.ui.value.player.positionMs)
+        m.dispose()
+    }
+
+    @Test
     fun aSeekThatNeverHappensStopsHidingWhereThePlayerIs() = runTest {
         val m = model()
         runCurrent()

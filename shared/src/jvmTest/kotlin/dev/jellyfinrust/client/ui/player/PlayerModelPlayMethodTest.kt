@@ -247,9 +247,30 @@ class PlayerModelPlayMethodTest {
         m.seekTo(120_000) // 20 s into the transcode, which has 40 s
         assertTrue("seekTo=20000" in fake.calls)
         assertTrue(resolver.choices.isEmpty())
-        m.seekBy(10_000) // from 105 s
-        assertTrue("seekTo=15000" in fake.calls)
+        m.seekBy(10_000) // from 120 s, though the player still says 105 s
+        assertTrue("seekTo=30000" in fake.calls, fake.calls.toString())
+        assertEquals(130_000, m.ui.value.player.positionMs)
+        rawState(positionMs = 30_100, durationMs = 40_000)
+        runCurrent()
+        assertEquals(130_100, m.ui.value.player.positionMs)
         m.dispose()
+    }
+
+    @Test
+    fun choosingATrackRightAfterASeekKeepsTheSeek() = runTest {
+        for (choose in listOf<(PlayerModel) -> Unit>({ it.selectAudio(1) }, { it.selectSubtitle(-4) })) {
+            fake = FakeVideoPlayer()
+            val resolver = Recorder().also { it.starts(resumedTranscode, resumedTranscode) }
+            val m = model(resolver)
+            runCurrent()
+            rawState(positionMs = 5_000, durationMs = 40_000)
+            runCurrent()
+            m.seekTo(120_000)
+            choose(m)
+            runCurrent()
+            assertEquals(120_000, resolver.choices.single().startPositionMs)
+            m.dispose()
+        }
     }
 
     @Test
