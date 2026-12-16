@@ -83,6 +83,17 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
     private var width = 0
     private var height = 0
     private var background = false
+    private var drawn = 0
+
+    /** The size frames are drawn at, in pixels, and how many were: for tests. */
+    internal val drawSize: Pair<Int, Int> get() = onQueue { width to height }
+    internal val framesDrawn: Int get() = onQueue { drawn }
+
+    private fun <T : Any> onQueue(read: () -> T): T {
+        lateinit var value: T
+        dispatch_sync(queue) { value = read() }
+        return value
+    }
 
     init {
         var failure: String? = null
@@ -131,7 +142,7 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
 
     /** The view is gone: nothing may draw into its layer any more. A later view's layer stays. */
     fun clearLayer(target: CAEAGLLayer) = dispatch_sync(queue) {
-        if (layer === target) {
+        if (layer == target) { // not ===: Kotlin may wrap the same object twice
             layer = null
             width = 0
             height = 0
@@ -193,6 +204,7 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
         }
         glBindRenderbuffer(GL_RENDERBUFFER.toUInt(), renderbuffer)
         gl.presentRenderbuffer(GL_RENDERBUFFER.toULong())
+        drawn++
     }
 
     private fun createBuffers() = memScoped {
