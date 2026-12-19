@@ -220,7 +220,8 @@ class PlayerModel(
             while (true) {
                 delay(PROGRESS_INTERVAL_MS)
                 val state = latestPlayerState()
-                if (reporting && state.status == PlayerStatus.Playing) reporter.progress(state.positionMs, state.durationMs, paused = false)
+                // Not while it waits for the sound (a phone call): that was reported as a pause when it began.
+                if (reporting && state.advances) reporter.progress(state.positionMs, state.durationMs, paused = false)
             }
         }
     }
@@ -622,11 +623,16 @@ class PlayerModel(
         // While switching ([playing] is null) a loaded state is the old file's: it is no position of the next.
         if (state.status.isLoaded() && playing != null) lastLoadedPositionMs = state.positionMs
         val previous = current.value.player.status
+        val waited = current.value.player.let { it.status == PlayerStatus.Playing && it.waitsForSound }
         if (pendingSeek?.reachedBy(state.positionMs) == true || state.status == PlayerStatus.Error) forgetSeek()
         val shown = withSeekTarget(state)
         current.update {
             it.copy(player = shown, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
         }
+        // Something else took the sound for a moment (a phone call), or gave it back: the server is told as of a pause and its
+        // end, so the session doesn't say "playing" for as long as the call lasts. The screen shows what it did before.
+        val waits = state.status == PlayerStatus.Playing && state.waitsForSound
+        if (waits != waited && reporting && state.status == PlayerStatus.Playing) reporter.progress(state.positionMs, state.durationMs, paused = waits)
         if (state.status == previous) return
         when (state.status) {
             PlayerStatus.Ended -> {

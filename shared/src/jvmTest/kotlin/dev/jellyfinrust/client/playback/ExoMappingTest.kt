@@ -57,4 +57,15 @@ class ExoMappingTest {
         assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 1, videoDecodable = true))
         assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 0, videoDecodable = false))
     }
+
+    @Test
+    fun aPlayerHeldBackForACallWaitsForTheSound() {
+        assertTrue(exoWaitsForSound(playbackState = 3, playWhenReady = true, suppressed = true))
+        assertTrue(!exoWaitsForSound(playbackState = 3, playWhenReady = true, suppressed = false))
+        // Paused, buffering or ended, it makes no sound for a reason of its own.
+        assertTrue(!exoWaitsForSound(playbackState = 3, playWhenReady = false, suppressed = true))
+        assertTrue(!exoWaitsForSound(playbackState = 2, playWhenReady = true, suppressed = true))
+        assertTrue(!exoWaitsForSound(playbackState = 4, playWhenReady = true, suppressed = true))
+        assertEquals(PlayerStatus.Playing, exoStatus(3, playWhenReady = true, opened = true, loaded = true)) // the screen shows it as before
+    }
 }

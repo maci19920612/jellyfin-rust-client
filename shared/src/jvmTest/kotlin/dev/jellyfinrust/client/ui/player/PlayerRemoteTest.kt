@@ -62,6 +62,14 @@ class PlayerRemoteTest {
     }
 
     @Test
+    fun aPlayerThatWaitsForTheSoundIsLoadingAndNotPlaying() {
+        // During a phone call the position stands still: "playing" would let the system count it on.
+        fun held(status: PlayerStatus) = nowPlaying(film, null, PlayerState(status = status, waitsForSound = true), failed = false, starting = false, hasPrevious = false, hasNext = false, continues = false).status
+        assertEquals(NowPlayingStatus.Loading, held(PlayerStatus.Playing))
+        assertEquals(NowPlayingStatus.Paused, held(PlayerStatus.Paused)) // paused meanwhile: it waits for the user now
+    }
+
+    @Test
     fun theEndIsAPauseUnlessTheNextEpisodeFollows() {
         assertEquals(NowPlayingStatus.Paused, status(PlayerStatus.Ended))
         assertEquals(NowPlayingStatus.Loading, status(PlayerStatus.Ended, continues = true))

@@ -31,6 +31,12 @@ fun exoStatus(playbackState: Int, playWhenReady: Boolean, opened: Boolean, loade
     }
 
 /**
+ * Whether Media3's player, set to play and ready (state 3), holds back because another app has the sound for a moment
+ * ([suppressed]: its playback suppression reason is not "none"; a phone call). [exoStatus] says Playing of it, as before.
+ */
+fun exoWaitsForSound(playbackState: Int, playWhenReady: Boolean, suppressed: Boolean): Boolean = playbackState == 3 && playWhenReady && suppressed
+
+/**
  * The format id Media3 gets for a sideloaded subtitle: it says which server stream the file is
  * ("ext:7"), as Media3 lists the tracks in the order they loaded, not the order they were given.
  * Without a stream index it still marks the track external.

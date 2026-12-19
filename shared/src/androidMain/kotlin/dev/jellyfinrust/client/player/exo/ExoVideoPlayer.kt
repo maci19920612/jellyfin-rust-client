@@ -26,6 +26,7 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.playback.exoStatus
+import dev.jellyfinrust.client.playback.exoWaitsForSound
 import dev.jellyfinrust.client.playback.externalTrackId
 import dev.jellyfinrust.client.playback.isDecodeFailureCode
 import dev.jellyfinrust.client.playback.externalTrackIndex
@@ -286,6 +287,7 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
             subtitleTracks = list(text),
             videoWidth = player.videoSize.width,
             videoHeight = player.videoSize.height,
+            waitsForSound = exoWaitsForSound(player.playbackState, player.playWhenReady, player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE),
         )
     }
 

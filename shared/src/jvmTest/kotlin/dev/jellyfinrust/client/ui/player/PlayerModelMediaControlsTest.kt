@@ -259,6 +259,45 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
+    fun aPhoneCallIsShownLoadingAndReportedAsAPauseUntilTheSoundIsBack() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        // Another app takes the sound for a moment: the player stays set to play, and stands still.
+        fake.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 21_000, durationMs = 60_000, waitsForSound = true)
+        runCurrent()
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status) // not "playing", which the system would count on; not "paused", which would let it stop the app
+        assertEquals(21_000, controls.shown.last().positionMs)
+        assertEquals("progress 21000 paused=true", reports.last())
+        assertEquals(PlayerStatus.Playing, m.ui.value.player.status) // the screen shows what it did before
+        val during = reports.size
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(during, reports.size, "nothing says it plays while it doesn't")
+        play(PlayerStatus.Playing, positionMs = 21_000)
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        assertEquals("progress 21000 paused=false", reports.last())
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(during + 2, reports.size) // and the usual reports go on
+        m.dispose()
+    }
+
+    @Test
+    fun aPauseDuringAPhoneCallIsReportedOnce() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 20_000, durationMs = 60_000, waitsForSound = true)
+        runCurrent()
+        val before = reports.size
+        play(PlayerStatus.Paused, positionMs = 20_000)
+        assertEquals(listOf("progress 20000 paused=true"), reports.drop(before))
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        m.dispose()
+    }
+
+    @Test
     fun aStopFromTheSystemEndsPlaybackReportsItAndLeavesThePlayer() = runTest {
         val m = model()
         runCurrent()

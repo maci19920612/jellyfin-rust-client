@@ -50,7 +50,15 @@ data class PlayerState(
     /** The picture's display size in pixels; 0 until known. */
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
-)
+    /**
+     * The player is set to play ([status] is [PlayerStatus.Playing]) and makes no sound for now, because something else has
+     * the device's sound for a moment (a phone call): the position stands still, and it plays on by itself when the sound is back.
+     */
+    val waitsForSound: Boolean = false,
+) {
+    /** It plays, and the position moves. */
+    val advances: Boolean get() = status == PlayerStatus.Playing && !waitsForSound
+}
 
 /**
  * A video player on one platform. Every call returns at once (work happens on the player's own

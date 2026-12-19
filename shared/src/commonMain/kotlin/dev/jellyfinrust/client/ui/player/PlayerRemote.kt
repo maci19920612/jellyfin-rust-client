@@ -33,7 +33,8 @@ fun nowPlaying(
     val status = when {
         failed -> NowPlayingStatus.Paused
         starting -> NowPlayingStatus.Loading
-        state.status == PlayerStatus.Playing -> NowPlayingStatus.Playing
+        // Held back for a phone call: the position stands still, and it plays on by itself.
+        state.status == PlayerStatus.Playing -> if (state.waitsForSound) NowPlayingStatus.Loading else NowPlayingStatus.Playing
         state.status == PlayerStatus.Paused || state.status == PlayerStatus.Error -> NowPlayingStatus.Paused
         state.status == PlayerStatus.Ended -> if (continues) NowPlayingStatus.Loading else NowPlayingStatus.Paused
         else -> NowPlayingStatus.Loading
