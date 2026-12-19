@@ -40,6 +40,12 @@ class PlaybackService : MediaSessionService() {
     private var mayOwe = true
     private val promiseDue = Runnable { keepForegroundPromise() }
 
+    /** The last start that arrived here; 0 before the first. */
+    private var lastStartId = 0
+
+    /** Android was told to stop the service, and took it: what arrives after that is nobody's. */
+    private var stopped = false
+
     /** Ends the playback of a task that was removed, if that playback hasn't done so itself by then. */
     private var removedDue = Runnable {}
 
@@ -70,15 +76,22 @@ class PlaybackService : MediaSessionService() {
      * show the empty notification for nothing.
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!finished) {
-            if (inForeground()) {
-                mayOwe = false
-                main.removeCallbacks(promiseDue)
-            } else {
-                mayOwe = true
-                main.removeCallbacks(promiseDue)
-                main.postDelayed(promiseDue, PROMISE_MS)
-            }
+        lastStartId = startId
+        if (stopped) return START_NOT_STICKY
+        if (finished) {
+            // The start that [stop] found on its way. It may be a foreground service's (the play button of a notification
+            // that is gone by now), and it is for a playback that is over: it gets its notification, and nothing else.
+            enterAndLeaveForeground()
+            stop()
+            return START_NOT_STICKY
+        }
+        if (inForeground()) {
+            mayOwe = false
+            main.removeCallbacks(promiseDue)
+        } else {
+            mayOwe = true
+            main.removeCallbacks(promiseDue)
+            main.postDelayed(promiseDue, PROMISE_MS)
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -111,7 +124,25 @@ class PlaybackService : MediaSessionService() {
         main.removeCallbacks(promiseDue)
         release()
         if (owes) enterAndLeaveForeground()
-        stopSelf()
+        stop()
+    }
+
+    /**
+     * Stops the service, unless a start has reached Android that has not arrived here yet (a button of
+     * the notification pressed this instant): that one may have promised a notification that nothing
+     * here knows of, and Android crashes the app when a service stops with the promise open. Android
+     * then leaves the service running, and [onStartCommand] keeps the promise and stops it. A check
+     * that costs nothing; the other way, an empty notification at every stop out of the foreground,
+     * would show at each player closed after its end.
+     */
+    private fun stop() {
+        // No start has arrived yet (Android made the service a moment ago): that one is owed its notification, which [finish] gave it.
+        if (lastStartId == 0) {
+            stopped = true
+            return stopSelf()
+        }
+        stopped = stopSelfResult(lastStartId)
+        if (!stopped) Log.i(TAG, "The playback service is not stopped yet: a start is on its way to it")
     }
 
     /**
