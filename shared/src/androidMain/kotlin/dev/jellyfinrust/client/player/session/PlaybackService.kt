@@ -59,12 +59,26 @@ class PlaybackService : MediaSessionService() {
      * the app's own from the background, and the play button of a notification that Media3 drew for
      * a paused or ended playback. Media3 keeps the promise as soon as it sees the session play. If
      * it doesn't (the play did nothing, or was paused again meanwhile), [keepForegroundPromise] does.
+     *
+     * Most starts are Media3's own, though: while the service is in the foreground it starts it again
+     * as a foreground service for every update of its notification (`MediaNotificationManager.startForeground`),
+     * and enters the foreground right after. Such a start arrives here with the service in the
+     * foreground, and so may any other. Nothing is owed then, for this start or an earlier one: Android
+     * asks nothing of a service that is in the foreground when it is started, and entering it keeps
+     * every promise made before. So only a start that finds the service out of the foreground begins
+     * the wait. Otherwise an item that ends within that wait of an update of the notification would
+     * show the empty notification for nothing.
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!finished) {
-            mayOwe = true
-            main.removeCallbacks(promiseDue)
-            main.postDelayed(promiseDue, PROMISE_MS)
+            if (inForeground()) {
+                mayOwe = false
+                main.removeCallbacks(promiseDue)
+            } else {
+                mayOwe = true
+                main.removeCallbacks(promiseDue)
+                main.postDelayed(promiseDue, PROMISE_MS)
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
