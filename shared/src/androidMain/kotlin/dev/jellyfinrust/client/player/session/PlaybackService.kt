@@ -32,6 +32,12 @@ class PlaybackService : MediaSessionService() {
 
     /** [finish] ran: Android destroys it a moment later. */
     private var finished = false
+
+    /**
+     * A start may have promised Android a notification that it hasn't seen yet: every start may, as
+     * far as is known here, until the service is seen in the foreground or has shown one itself.
+     */
+    private var mayOwe = true
     private val promiseDue = Runnable { keepForegroundPromise() }
 
     /** Ends the playback of a task that was removed, if that playback hasn't done so itself by then. */
@@ -56,6 +62,7 @@ class PlaybackService : MediaSessionService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!finished) {
+            mayOwe = true
             main.removeCallbacks(promiseDue)
             main.postDelayed(promiseDue, PROMISE_MS)
         }
@@ -85,8 +92,11 @@ class PlaybackService : MediaSessionService() {
         if (finished) return
         finished = true
         main.removeCallbacks(removedDue)
+        // Asked before the sessions go, and Media3's notification with them: in the foreground now, it owes nothing.
+        val owes = mayOwe && !inForeground()
+        main.removeCallbacks(promiseDue)
         release()
-        keepForegroundPromise()
+        if (owes) enterAndLeaveForeground()
         stopSelf()
     }
 
@@ -125,13 +135,23 @@ class PlaybackService : MediaSessionService() {
      */
     private fun keepForegroundPromise() {
         main.removeCallbacks(promiseDue)
-        if (inForeground()) return
+        if (mayOwe && !inForeground()) enterAndLeaveForeground()
+        mayOwe = false
+    }
+
+    private fun enterAndLeaveForeground() {
         try {
             val notifications = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
             Util.ensureNotificationChannel(notifications, channel, getString(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID))
+            // As little of a notification as Android takes: it is there for an instant, and says nothing. Android 12 and
+            // later don't show one that is gone so soon; before that, at least it is silent and off the lock screen.
             val notification = NotificationCompat.Builder(this, channel)
                 .setSmallIcon(R.drawable.media3_notification_small_icon)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setSilent(true)
                 .setOnlyAlertOnce(true)
                 .setOngoing(false)
                 .build()
