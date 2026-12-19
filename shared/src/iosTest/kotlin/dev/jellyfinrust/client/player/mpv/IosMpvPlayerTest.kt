@@ -154,13 +154,20 @@ class IosMpvPlayerTest {
         p.open(PlaybackSource.Local(clip), emptyList(), 1_000)
         p.awaitState { it.status == PlayerStatus.Paused && it.positionMs >= 900 }
         post(UIApplicationDidEnterBackgroundNotification)
-        withTimeout(2_000) { while (p.videoTrackOn) delay(10) }
-        post(UIApplicationWillEnterForegroundNotification)
-        withTimeout(2_000) { while (!p.videoTrackOn) delay(10) }
-        delay(300)
-        val back = p.state.value
-        assertEquals(PlayerStatus.Paused, back.status)
-        assertTrue(back.positionMs in 900..1_100, "position ${back.positionMs}")
+        try {
+            withTimeout(WAIT_MS) { while (p.videoTrackOn) delay(10) }
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        withTimeout(WAIT_MS) { while (!p.videoTrackOn) delay(10) }
+        // The picture is decoded again at the place it was left, which may take the player through other states for a moment:
+        // it is waited for, and then the clip is given the time it would need to play to its end if it had started playing.
+        val back = p.awaitState(timeoutMs = WAIT_MS) { it.status == PlayerStatus.Paused && it.positionMs in 900..1_100 }
+        assertTrue(p.pauseOn, "still paused: ${back.status}")
+        delay(1_500)
+        val later = p.state.value
+        assertTrue(p.pauseOn && later.status != PlayerStatus.Playing && later.status != PlayerStatus.Ended, "it never played: ${later.status}")
+        assertTrue(later.positionMs in 900..1_100, "position ${later.positionMs}")
     }
 
     @Test
@@ -208,14 +215,20 @@ class IosMpvPlayerTest {
             p.open(PlaybackSource.Local(clip), emptyList(), 0)
             p.awaitState { it.status == PlayerStatus.Playing && it.positionMs > 0 }
             assertTrue(!p.videoTrackOn, "the new file's video is off too")
+            // Held where it is: the clip is two seconds long, and what follows must not depend on being done before its end.
+            p.setPaused(true)
+            p.awaitState { it.status == PlayerStatus.Paused }
+            assertTrue(!p.videoTrackOn, "and stays off")
             // Time was asked for before the sound stopped, and given back once the next file sounded.
             assertTrue("begin" in backgroundTime.calls)
-            assertEquals("end", backgroundTime.calls.last())
+            withTimeout(WAIT_MS) { while (backgroundTime.calls.lastOrNull() != "end") delay(10) }
         } finally {
             post(UIApplicationWillEnterForegroundNotification)
         }
-        withTimeout(2_000) { while (!p.videoTrackOn) delay(10) }
+        withTimeout(WAIT_MS) { while (!p.videoTrackOn) delay(10) }
         p.awaitState { it.videoWidth == 64 } // decoded again
+        p.setPaused(false)
+        p.awaitState { it.status == PlayerStatus.Ended } // and it plays on to its end with its picture
     }
 
     @Test
@@ -322,6 +335,11 @@ class IosMpvPlayerTest {
         users.remove(new)
         users.remove(new)
         assertEquals(listOf(true, true, true, false), calls)
+    }
+
+    private companion object {
+        /** For what the player does by itself within a moment: long enough for a busy simulator. */
+        const val WAIT_MS = 10_000L
     }
 
     private suspend fun playing(): IosMpvPlayer = newPlayer().also { p ->

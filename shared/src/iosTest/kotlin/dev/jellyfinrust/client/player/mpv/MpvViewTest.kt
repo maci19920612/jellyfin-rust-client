@@ -9,16 +9,32 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSNotificationCenter
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.posix.getenv
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalForeignApi::class)
 class MpvViewTest {
+    private val players = mutableListOf<IosMpvPlayer>()
+
+    private fun newPlayer() = IosMpvPlayer(iosMpvOptions(simulator = true)).also { players += it }
+
+    /** Also after a failed assertion: a player left behind keeps its threads and the GPU's context for the tests that follow. */
+    @AfterTest
+    fun release() {
+        // A test that failed in the background: a release there waits for the return, which also tells each player's renderer.
+        NSNotificationCenter.defaultCenter.postNotificationName(UIApplicationWillEnterForegroundNotification, null)
+        players.forEach { it.release() } // a second release of one the test released itself does nothing
+    }
+
     @Test
     fun drawsAtTheViewsSizeAndFollowsIt() = runBlocking<Unit> {
-        val player = IosMpvPlayer(iosMpvOptions(simulator = true))
+        val player = newPlayer()
         val view = MpvView(player.renderer)
         view.contentScaleFactor = 2.0
         view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
@@ -40,7 +56,7 @@ class MpvViewTest {
 
     @Test
     fun drawsNothingInTheBackgroundAndEverythingAgainAfterIt() = runBlocking<Unit> {
-        val player = IosMpvPlayer(iosMpvOptions(simulator = true))
+        val player = newPlayer()
         val view = MpvView(player.renderer)
         view.contentScaleFactor = 1.0
         view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
@@ -59,22 +75,21 @@ class MpvViewTest {
         player.renderer.setInBackground(false)
         assertTrue(player.renderer.framesDrawn > before)
         assertEquals(100 to 200, player.renderer.drawSize)
-        player.release()
     }
 
     @Test
     fun aPlayingPictureIsNotDrawnWhileTheAppIsAwayAndIsDrawnAgainOnReturn() = runBlocking<Unit> {
-        val player = IosMpvPlayer(iosMpvOptions(simulator = true))
+        val player = newPlayer()
         val view = MpvView(player.renderer)
         view.contentScaleFactor = 1.0
         view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
         view.layoutSubviews()
-        val center = platform.Foundation.NSNotificationCenter.defaultCenter
+        val center = NSNotificationCenter.defaultCenter
         var away = 0
         try {
             player.open(PlaybackSource.Local(getenv("JFR_TEST_CLIP")!!.toKString()), emptyList(), 0)
             withTimeout(10_000) { player.state.first { it.status == PlayerStatus.Playing && it.positionMs > 100 } }
-            center.postNotificationName(platform.UIKit.UIApplicationDidEnterBackgroundNotification, null)
+            center.postNotificationName(UIApplicationDidEnterBackgroundNotification, null)
             // From when the notification returned, nothing touches the GPU, though the file plays on.
             away = player.renderer.framesDrawn
             val leftAt = player.state.value.positionMs
@@ -86,16 +101,15 @@ class MpvViewTest {
             withTimeout(5_000) { player.state.first { it.status == PlayerStatus.Playing && it.positionMs < 500 } }
             assertEquals(away, player.renderer.framesDrawn)
         } finally {
-            center.postNotificationName(platform.UIKit.UIApplicationWillEnterForegroundNotification, null)
+            center.postNotificationName(UIApplicationWillEnterForegroundNotification, null)
         }
         withTimeout(5_000) { while (player.renderer.framesDrawn < away + 3) delay(20) } // the picture is back, and moving
         assertEquals(false, player.renderer.showsBlack)
-        player.release()
     }
 
     @Test
     fun theLastFilesPictureIsGoneWhileTheNextOneLoads() = runBlocking<Unit> {
-        val player = IosMpvPlayer(iosMpvOptions(simulator = true))
+        val player = newPlayer()
         val view = MpvView(player.renderer)
         view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
         view.layoutSubviews()
@@ -105,6 +119,5 @@ class MpvViewTest {
         player.open(PlaybackSource.Local("/does/not/exist.mkv"), emptyList(), 0)
         withTimeout(10_000) { player.state.first { it.status == PlayerStatus.Error } }
         assertEquals(true, player.renderer.showsBlack)
-        player.release()
     }
 }

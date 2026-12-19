@@ -203,6 +203,9 @@ class IosMpvPlayer(
     /** Whether mpv has a video track selected; for tests. */
     internal val videoTrackOn: Boolean get() = handle.property("vid").let { it != null && it != "no" }
 
+    /** Whether mpv is told to pause, whatever it is doing at the moment; for tests. */
+    internal val pauseOn: Boolean get() = handle.property("pause") == "yes"
+
     override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
 
     override fun seekBy(deltaMs: Long) = submit { command("seek", mpvSeconds(deltaMs), "relative") }
