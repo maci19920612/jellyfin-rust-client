@@ -35,7 +35,7 @@ import dev.jellyfinrust.client.playback.playbackServiceStop
 class PlaybackService : MediaSessionService() {
     private val main = Handler(Looper.getMainLooper())
 
-    /** [finish] ran: Android destroys it a moment later. */
+    /** [finish] ran: Android destroys it a moment later, or when a start that is on its way to it has arrived (see [stop]). */
     private var finished = false
 
     /**

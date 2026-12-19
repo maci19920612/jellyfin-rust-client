@@ -144,7 +144,7 @@ class AndroidMediaControls(context: Context) : MediaControls {
         private val main = Handler(Looper.getMainLooper())
         private var current: Playback? = null
 
-        /** The service that runs; not one that was told to stop, which Android destroys a moment later. */
+        /** The service that runs; not one that has ended, which Android destroys a moment later, or when a start that is on its way to it has arrived. */
         private var service: PlaybackService? = null
 
         var session: MediaSession? = null
