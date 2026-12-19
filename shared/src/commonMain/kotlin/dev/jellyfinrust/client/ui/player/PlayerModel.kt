@@ -735,7 +735,11 @@ class PlayerModel(
             PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
             // Played again after the end, or by itself after an error, which took the media controls away.
             PlayerStatus.Playing -> if (!reporting && !asleep) {
-                playing?.let { showInControls(it.item) }
+                playing?.let {
+                    // The failure is over with it: its error would stay over the picture, and the controls would say "paused".
+                    current.update { ui -> ui.copy(error = null) }
+                    showInControls(it.item)
+                }
                 beginReport(state.positionMs)
             }
             else -> Unit

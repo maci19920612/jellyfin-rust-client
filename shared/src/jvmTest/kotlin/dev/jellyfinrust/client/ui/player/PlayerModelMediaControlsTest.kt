@@ -649,6 +649,9 @@ class PlayerModelMediaControlsTest {
         assertEquals(listOf("begin m1", "end 20000 ended=false", "begin m1"), reports)
         assertEquals(2, controls.opened) // the controls are back with it
         assertEquals(21_000, controls.shown.last().positionMs)
+        // The failure is over: the controls say that it plays, and the error is off the playing picture.
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        assertNull(m.ui.value.error)
         m.close()
         m.dispose()
         assertEquals("end 21000 ended=false", reports.last())
