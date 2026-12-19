@@ -91,13 +91,20 @@ class IosMpvPlayer(
     /** The render context exists before any file plays, as `vo=libmpv` requires. */
     internal val renderer: MpvGlRenderer = initialize(options)
     private val eventsEnded = dispatch_semaphore_create(0)
-    private val session: IosPlaybackSession = IosPlaybackSession(pause = { setPaused(true) }, onBackground = ::setInBackground)
 
-    /** The app is not on screen; the video track is off then. */
+    /** The app is not on screen; the video track is off then. Before [session], whose notifications set it. */
     @Volatile
     private var inBackground = !IosAppState.inForeground
+    private val backgroundLock = NSLock()
+    private val session: IosPlaybackSession = IosPlaybackSession(pause = { setPaused(true) }, onBackground = ::setInBackground)
 
     init {
+        // The app may have left the screen (or come back) while this was being made, before [session] listened: nobody heard
+        // of it then. Under the lock, so that a notification that comes right now is not overwritten with what was true before it.
+        locked {
+            inBackground = !IosAppState.inForeground
+            renderer.setInBackground(inBackground)
+        }
         NSThread {
             runEvents()
             dispatch_semaphore_signal(eventsEnded)
@@ -168,7 +175,7 @@ class IosMpvPlayer(
      * which only costs mpv a few frames nobody draws. Coming back: the renderer draws again before
      * the track is on, so the first new frame has somewhere to go.
      */
-    private fun setInBackground(background: Boolean) {
+    private fun setInBackground(background: Boolean) = locked {
         inBackground = background
         if (background) {
             submit { setProperty("vid", videoTrack()) }
@@ -177,6 +184,15 @@ class IosMpvPlayer(
             renderer.setInBackground(false)
             submit { setProperty("vid", videoTrack()) }
             backgroundTime.end()
+        }
+    }
+
+    private inline fun locked(block: () -> Unit) {
+        backgroundLock.lock()
+        try {
+            block()
+        } finally {
+            backgroundLock.unlock()
         }
     }
 
