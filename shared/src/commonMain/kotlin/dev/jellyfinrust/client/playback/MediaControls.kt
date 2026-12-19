@@ -92,6 +92,33 @@ fun sessionSeekCommand(now: NowPlaying?, itemIndex: Int, positionMs: Long?): Rem
     }
 }
 
+/** How Android's playback service, which keeps the app playing in the background, is started. */
+enum class ServiceStart {
+    /** Not at all. */
+    None,
+
+    /** As any service: Android lets an app that is on screen (or was a moment ago) do that. */
+    Plain,
+
+    /** As a foreground service, the one kind an app in the background may start; it then has seconds to show its notification. */
+    Foreground,
+}
+
+/**
+ * How to start the playback service for a playback in [status]. [running]: one runs already.
+ * [refused]: Android refused a plain start just now, which it does to an app in the background.
+ *
+ * Only what plays, or is about to, needs the service. What waits for the user gets by without:
+ * Android ends the service of an app that sits in the background not playing, and the user is in
+ * the app, or presses play in the system's controls, when it plays again.
+ */
+fun playbackServiceStart(status: NowPlayingStatus, running: Boolean, refused: Boolean): ServiceStart = when {
+    running -> ServiceStart.None
+    status != NowPlayingStatus.Playing && status != NowPlayingStatus.Loading -> ServiceStart.None
+    refused -> ServiceStart.Foreground
+    else -> ServiceStart.Plain
+}
+
 /**
  * Whether the media controls, which were last shown [shown] [elapsedMs] ago, must be shown [next].
  * They count a playing position on by themselves, so a position is news only when it is somewhere

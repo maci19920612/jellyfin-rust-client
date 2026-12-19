@@ -5,17 +5,23 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaSession
 import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.playback.NowPlaying
 import dev.jellyfinrust.client.playback.NowPlayingStatus
 import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.ServiceStart
+import dev.jellyfinrust.client.playback.playbackServiceStart
 
 /**
  * The media session of the playback on screen, and the [PlaybackService] that keeps it playing in
- * the background. A session lives from [open] to [MediaControls.Session.close]; the service is
- * started with it (the app is on screen then, which starting a service takes) and stopped with it,
- * so no notification stays behind a closed player.
+ * the background. A session lives from [open] to [MediaControls.Session.close]. The service is
+ * started with it (the app is on screen then) and stopped with it, so no notification stays behind
+ * a closed player. In between Android may end the service, when the app sits in the background not
+ * playing: the session lives on without it, and the service is started again when it plays again
+ * (see [playbackServiceStart]).
  *
  * Everything here runs on the main thread, where Media3's session lives.
  */
@@ -33,6 +39,9 @@ class AndroidMediaControls(context: Context) : MediaControls {
         private var mediaSession: MediaSession? = null
         private var closed = false
 
+        /** What was last shown. A player that opens is about to play. */
+        private var status = NowPlayingStatus.Loading
+
         fun start() {
             if (closed) return
             current?.end() // one playback at a time: a session's id is taken until it is released
@@ -45,7 +54,7 @@ class AndroidMediaControls(context: Context) : MediaControls {
             mediaSession = builder.build()
             current = this
             session = mediaSession
-            startService()
+            ensureService()
         }
 
         /** A command of a session that has ended (a late press) goes nowhere. */
@@ -57,9 +66,9 @@ class AndroidMediaControls(context: Context) : MediaControls {
 
         override fun update(now: NowPlaying) = onMain {
             if (closed) return@onMain
+            status = now.status
             player?.show(now)
-            // The system stops the service of an app that sits paused in the background for long; playing again (on screen) brings it back.
-            if (now.status != NowPlayingStatus.Paused) startService()
+            ensureService()
         }
 
         override fun close() = onMain { end() }
@@ -73,11 +82,8 @@ class AndroidMediaControls(context: Context) : MediaControls {
             }
             val ended = mediaSession ?: return
             try {
-                service?.let {
-                    // Asked first: the service refuses to remove a session it doesn't have (it started a moment ago, or lost it).
-                    if (it.isSessionAdded(ended)) it.removeSession(ended)
-                    it.stopSelf()
-                }
+                // It lets go of the sessions it has (this one, unless it started a moment ago or lost it) and is no longer the service from here on.
+                service?.finish()
             } finally {
                 // Whatever became of the service: a session that is not released keeps its id taken, and its notification.
                 ended.release()
@@ -85,26 +91,48 @@ class AndroidMediaControls(context: Context) : MediaControls {
             }
         }
 
-        private fun startService() {
-            val ended = mediaSession ?: return
+        /** Gives the session to the service that runs, or starts one when the playback needs it. */
+        private fun ensureService() {
+            val mine = mediaSession ?: return
             val running = service
             if (running != null) {
-                if (!running.isSessionAdded(ended)) running.addSession(ended)
+                if (!running.isSessionAdded(mine)) running.addSession(mine)
                 return
             }
-            try {
-                app.startService(Intent(app, PlaybackService::class.java))
-            } catch (_: IllegalStateException) {
-                // Refused: the app is in the background and has no service. The next state tries again.
+            val intent = Intent(app, PlaybackService::class.java)
+            var how = playbackServiceStart(status, running = false, refused = false)
+            if (how == ServiceStart.Plain) {
+                try {
+                    app.startService(intent)
+                } catch (_: IllegalStateException) {
+                    // The app is in the background (play was pressed on a headset, long after a pause).
+                    how = playbackServiceStart(status, running = false, refused = true)
+                }
+            }
+            if (how == ServiceStart.Foreground) {
+                try {
+                    ContextCompat.startForegroundService(app, intent)
+                    foregroundPromised = true
+                } catch (e: IllegalStateException) {
+                    // Android 12 and later say no to that too, unless the play came from the system's own controls. The sound
+                    // plays, with nothing that keeps the app alive; the next change of the state asks again.
+                    Log.w(TAG, "The playback service can't be started from the background; playback goes on without it", e)
+                }
             }
         }
     }
 
     /** The one session and service of the process: Android creates the service itself, which then finds the session here. */
     internal companion object {
+        private const val TAG = "MediaControls"
         private val main = Handler(Looper.getMainLooper())
         private var current: Playback? = null
+
+        /** The service that runs; not one that was told to stop, which Android destroys a moment later. */
         private var service: PlaybackService? = null
+
+        /** A service was started as a foreground one and hasn't been told yet: it must show a notification within seconds. */
+        private var foregroundPromised = false
 
         var session: MediaSession? = null
             private set
@@ -117,12 +145,17 @@ class AndroidMediaControls(context: Context) : MediaControls {
         /** The service has started: it shows the session, or ends at once when the player closed meanwhile (or Android restarted it after the app died). */
         fun attach(started: PlaybackService) {
             service = started
-            session?.let(started::addSession) ?: started.stopSelf()
+            val shown = session ?: return started.finish()
+            if (!started.isSessionAdded(shown)) started.addSession(shown)
         }
 
+        /** [ended] stops or is destroyed: a session that needs a service from now on starts another. */
         fun detach(ended: PlaybackService) {
             if (service === ended) service = null
         }
+
+        /** Whether a service was started as a foreground one since this was last asked. */
+        fun takeForegroundPromise(): Boolean = foregroundPromised.also { foregroundPromised = false }
 
         fun taskRemoved() {
             current?.stopPlayback()

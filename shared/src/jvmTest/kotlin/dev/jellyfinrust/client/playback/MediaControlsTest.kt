@@ -103,6 +103,29 @@ class MediaControlsTest {
     }
 
     @Test
+    fun theServiceIsStartedForWhatPlaysOrIsAboutTo() {
+        assertEquals(ServiceStart.Plain, playbackServiceStart(NowPlayingStatus.Playing, running = false, refused = false))
+        assertEquals(ServiceStart.Plain, playbackServiceStart(NowPlayingStatus.Loading, running = false, refused = false))
+        // What waits for the user needs none: Android has ended it, and may refuse another.
+        assertEquals(ServiceStart.None, playbackServiceStart(NowPlayingStatus.Paused, running = false, refused = false))
+        assertEquals(ServiceStart.None, playbackServiceStart(NowPlayingStatus.Paused, running = false, refused = true))
+    }
+
+    @Test
+    fun aServiceRefusedInTheBackgroundIsStartedAsAForegroundOne() {
+        // Play pressed on a headset long after the pause: the app is in the background, where only a foreground service may start.
+        assertEquals(ServiceStart.Foreground, playbackServiceStart(NowPlayingStatus.Playing, running = false, refused = true))
+        assertEquals(ServiceStart.Foreground, playbackServiceStart(NowPlayingStatus.Loading, running = false, refused = true))
+    }
+
+    @Test
+    fun aRunningServiceIsNotStartedAgain() {
+        for (status in NowPlayingStatus.entries) for (refused in listOf(false, true)) {
+            assertEquals(ServiceStart.None, playbackServiceStart(status, running = true, refused = refused), "$status $refused")
+        }
+    }
+
+    @Test
     fun noControlsTakeEverythingAndDoNothing() {
         val session = NoMediaControls.open { error("no command comes from nowhere") }
         session.update(playing)
