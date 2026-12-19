@@ -113,7 +113,7 @@ class PlayerModel(
     /** Start the first item from 0:00 whatever its resume point (the details screens' "Restart"). */
     private val restart: Boolean = false,
     /** The system's media controls (notification, lock screen, headset buttons). */
-    mediaControls: MediaControls = NoMediaControls,
+    private val mediaControls: MediaControls = NoMediaControls,
     /** The picture the media controls show for an item, or null; a failure is null too. */
     private val artwork: suspend (BaseItemDto) -> Artwork? = { null },
     /** Leaves the player screen when the system ends playback ([RemoteCommand.Stop]) and no screen is there to do it. */
@@ -159,8 +159,13 @@ class PlayerModel(
     private var defaults: DefaultTracks? = null
     private val sleepTimer = SleepTimer(scope, sleepClock, ::fallAsleep)
 
-    /** Opened with the player and not with its first picture: the app is on screen now, and may be left before anything plays. */
-    private val controls = mediaControls.open(::onRemoteCommand)
+    /**
+     * Opened with the player and not with its first picture: the app is on screen now, and may be left before anything plays.
+     * Null while there are none: after a failure, until something plays again, and once the player is closed.
+     */
+    private var controls: MediaControls.Session? = mediaControls.open(::onRemoteCommand)
+
+    /** The player was closed: the media controls don't come back. */
     private var controlsClosed = false
 
     /** The item the media controls show, with its picture once that is loaded. */
@@ -199,11 +204,11 @@ class PlayerModel(
             throw e
         } catch (e: Throwable) {
             resolving.cancel()
-            return failToStart(e.message ?: "The video player couldn't start.")
+            return fail(e.message ?: "The video player couldn't start.")
         }
         if (player == null) {
             resolving.cancel()
-            return failToStart(UNSUPPORTED)
+            return fail(UNSUPPORTED)
         }
         created.value = player
         scope.launch { player.state.collect(::onPlayerState) }
@@ -212,7 +217,7 @@ class PlayerModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return failToStart(e.message ?: "Couldn't load this item.")
+            return fail(e.message ?: "Couldn't load this item.")
         }
         // A restart plays from 0:00 but keeps the resume point in [playing]: that is what is reported until it plays.
         present(player, resolved, openAtMs = if (restart) 0 else resolved.startPositionMs)
@@ -250,10 +255,13 @@ class PlayerModel(
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         loadNeighbours(resolved.item)
+        showNowPlaying() // also when nothing on screen changed with it: controls that came back after a failure show nothing yet
     }
 
     /** The media controls show [item] from now on; its picture follows when it has loaded. A restarted stream's item keeps the one it has. */
     private fun showInControls(item: BaseItemDto) {
+        // A failure took them away, and the user started something from the player screen: they are back with what plays.
+        if (controls == null && !controlsClosed) controls = mediaControls.open(::onRemoteCommand)
         if (shownItem?.id == item.id) return
         shownItem = item
         shownArtwork = null
@@ -267,7 +275,7 @@ class PlayerModel(
     /** Tells the media controls what plays, when that is not what they show already (see [mediaControlsOutdated]). */
     private fun showNowPlaying() {
         val item = shownItem ?: return
-        if (controlsClosed) return
+        val controls = controls ?: return
         val ui = current.value
         val next = nowPlaying(
             item, shownArtwork, ui.player, failed = ui.error != null,
@@ -283,7 +291,7 @@ class PlayerModel(
 
     /** A command from the system's media controls, on the main thread: it does what the same control on screen does. */
     private fun onRemoteCommand(command: RemoteCommand) {
-        if (controlsClosed) return
+        if (controls == null) return
         if (command is RemoteCommand.SeekTo) return seekTo(command.ms)
         val action = remotePlayerAction(command, current.value.player.status) ?: return
         onAction(action)
@@ -292,10 +300,23 @@ class PlayerModel(
     }
 
     private fun closeControls() {
-        if (controlsClosed) return
         controlsClosed = true
+        takeControlsAway()
+    }
+
+    /**
+     * Nothing plays and nothing will by itself (a failure), so the media controls go away now and not
+     * with the screen: the app may be in the background, where they would offer a play button that
+     * does nothing and keep the app alive. [showInControls] brings them back when something plays again.
+     */
+    private fun takeControlsAway() {
+        val open = controls ?: return
+        controls = null
         artworkJob?.cancel()
-        controls.close()
+        shownItem = null // its picture is asked for again if it is shown again
+        shownArtwork = null
+        shown = null
+        open.close()
     }
 
     /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped; [offline] already reports changes only); when the series can't be listed, both buttons stay disabled. */
@@ -629,6 +650,7 @@ class PlayerModel(
         current.update {
             it.copy(player = shown, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
         }
+        if (state.status == PlayerStatus.Error) takeControlsAway()
         // Something else took the sound for a moment (a phone call), or gave it back: the server is told as of a pause and its
         // end, so the session doesn't say "playing" for as long as the call lasts. The screen shows what it did before.
         val waits = state.status == PlayerStatus.Playing && state.waitsForSound
@@ -827,18 +849,14 @@ class PlayerModel(
         }
     }
 
+    /**
+     * There is no player, or nothing to play (at the start, or of the next episode or a restarted
+     * stream): the error stays on screen until the user leaves or starts something else there. The
+     * media controls go away meanwhile (see [takeControlsAway]).
+     */
     private fun fail(message: String) {
         current.update { it.copy(error = message, controlsVisible = true) }
-    }
-
-    /**
-     * There is no player, or nothing to play: the error stays on screen until the user leaves, and
-     * nothing can play from here. The media controls, which were opened for what was to play, go
-     * away now and not with the screen: the app may be in the background, where they would keep it alive.
-     */
-    private fun failToStart(message: String) {
-        fail(message)
-        closeControls()
+        takeControlsAway()
     }
 
     private fun titleOf(item: BaseItemDto): String =

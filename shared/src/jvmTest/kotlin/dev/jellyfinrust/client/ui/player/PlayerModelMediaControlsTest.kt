@@ -374,13 +374,94 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
-    fun aFailureIsShownPaused() = runTest {
+    fun aPlaybackErrorTakesTheControlsAwayAndStaysOnScreen() = runTest {
         val m = model()
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 20_000)
         fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
         runCurrent()
-        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        // Nothing can play from the controls: a paused item there would keep the app alive with a play button that does nothing.
+        assertEquals(1, controls.closed)
+        assertEquals("x", m.ui.value.error)
+        val before = controls.shown.size
+        controls.send(RemoteCommand.Play)
+        runCurrent()
+        assertEquals(before, controls.shown.size)
+        assertEquals("x", m.ui.value.error) // still there when the user comes back
+        m.dispose()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
+    fun aNextEpisodeThatCannotBeLoadedTakesTheControlsAway() = runTest {
+        val m = model("e1", resolver = { id -> if (id == "e2") error("no server") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_000)
+        play(PlayerStatus.Ended, positionMs = 60_000) // in the background: the model goes on to the next episode by itself
+        assertEquals("no server", m.ui.value.error)
+        assertEquals(1, controls.closed)
+        val before = controls.shown.size
+        controls.send(RemoteCommand.Play)
+        runCurrent()
+        assertEquals(before, controls.shown.size)
+        assertEquals("no server", m.ui.value.error)
+        m.dispose()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
+    fun aRestartedStreamThatCannotBeLoadedTakesTheControlsAway() = runTest {
+        var down = false
+        val m = model(resolver = { id -> if (down) error("no server") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        down = true
+        m.selectSubtitle(-1) // a subtitle that isn't loaded: the stream is asked for again
+        runCurrent()
+        assertEquals("no server", m.ui.value.error)
+        assertEquals(1, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun theControlsComeBackWhenSomethingIsStartedFromTheScreenAfterAFailure() = runTest {
+        var down = false
+        val m = model(resolver = { id -> if (down) error("no server") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        down = true
+        m.selectSubtitle(-1)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(1, controls.opened)
+        down = false
+        m.selectSubtitle(-1) // the user is back, and asks again on the player screen
+        runCurrent()
+        assertNull(m.ui.value.error)
+        assertEquals(2, controls.opened)
+        assertEquals("Test Movie", controls.shown.last().title)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        play(PlayerStatus.Playing, positionMs = 20_500) // the new stream's first word
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        controls.send(RemoteCommand.Pause)
+        assertEquals("pause=true", fake.calls.last())
+        m.dispose()
+        assertEquals(2, controls.closed)
+    }
+
+    @Test
+    fun aClosedPlayerDoesNotBringTheControlsBack() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val m = model("e1", resolver = { id -> if (id == "e2") gate.await(); ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        m.close() // while the next episode is still being asked for
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.opened)
+        assertEquals(1, controls.closed)
         m.dispose()
     }
 }
