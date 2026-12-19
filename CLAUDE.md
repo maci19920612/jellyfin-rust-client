@@ -71,15 +71,23 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
+  A failure (the next episode, a restarted stream, a playback error) takes the media controls away at once, with the error
+  left on the player screen; they come back when something is started there again.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)
     and `SessionPlayer`, a stand-in player for the session that mirrors the model. ExoPlayer has its video track off while
-    no activity is started (`AppVisibility`, made in `Application.onCreate`). The session outlives the service: the service
+    no activity is started (`AppVisibility`, made in `Application.onCreate`; an activity made again for a configuration
+    change doesn't count as stopped). The session outlives the service: the service
     enters the foreground when the player opens, leaves it ten minutes into a pause and at once at the end of the last item,
     and Android may end it after that. It then lets go of the session, and another one is started when the session plays
-    again (`playbackServiceStart`). Check with `adb shell dumpsys media_session`, `dumpsys activity services dev.jellyfinrust.client`
+    again (`playbackServiceStart`). Any start of the service may be a foreground service's (the play button of a paused
+    notification is one), which Android crashes the app for if no notification follows: so a service that is not in the
+    foreground 2.5 s after a start, or stops owing one, enters and leaves the foreground with an empty notification, and one
+    that finds no session (the app died) also cancels the notification left behind. When the app is swiped from the recent
+    apps, the service and session stay until the stop report is sent (at most a few seconds). Check with `adb shell dumpsys media_session`, `dumpsys activity services dev.jellyfinrust.client`
     and `dumpsys notification`; send media keys with `adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE` while the screen is
     on. Not with `cmd media_session dispatch`: on Android 11 its empty caller package crashes Media3's session.
   - iOS: the `audio` background mode. `IosMpvPlayer.setInBackground` turns mpv's video track off there (no GPU work and no
     VideoToolbox in the background), and `IosMediaControls` publishes Now Playing and handles the remote commands. A player
     released in the background stops its sound at once and frees its GPU objects and the mpv handle only when the app is
-    back on screen (`IosMpvPlayer.release`). The simulator has no sound and no lock screen: check this on a device.
+    back on screen (`IosMpvPlayer.release`). `IosAppState` is the one listener to iOS's background notifications and tells
+    the players (`observe`); don't add a second observer that reads its state. The simulator has no sound and no lock screen: check this on a device.
