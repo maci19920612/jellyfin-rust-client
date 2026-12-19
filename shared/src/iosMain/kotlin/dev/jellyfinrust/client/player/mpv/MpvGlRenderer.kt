@@ -73,7 +73,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * Draws mpv's frames with the GPU into the layer of the player's view. Everything that touches
  * OpenGL or the render context runs on [queue], one step at a time, woken by mpv's update callback.
  * Without a layer, or while the app is in the background (where iOS forbids GPU work), nothing is
- * drawn; frames that still arrive without a layer are dropped, so playback never waits.
+ * drawn; frames that still arrive without a layer are dropped, so playback never waits. In the
+ * background the player switches the video track off, so no frames arrive there at all.
  */
 internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
     private val queue = dispatch_queue_create("dev.jellyfinrust.mpv.render", null)
@@ -214,7 +215,7 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
 
     private fun step(redraw: Boolean) {
         val c = context ?: return
-        if (background) return // mpv may use the GPU even for a frame it is told to skip; nothing plays here anyway
+        if (background) return // mpv may use the GPU even for a frame it is told to skip; the player has the video track off there
         val newFrame = mpv_render_context_update(c) and MpvConstants.RENDER_UPDATE_FRAME.toULong() != 0uL
         if (!newFrame && !redraw) return
         val draw = layer != null && width > 0 && height > 0

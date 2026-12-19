@@ -68,3 +68,14 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
   sound and no hardware decoding: check both on a device.
+- Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
+  screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
+  `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
+  - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)
+    and `SessionPlayer`, a stand-in player for the session that mirrors the model. ExoPlayer has its video track off while
+    the activity is stopped. Check with `adb shell dumpsys media_session`, `dumpsys activity services dev.jellyfinrust.client`
+    and `dumpsys notification`; send media keys with `adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE` while the screen is
+    on. Not with `cmd media_session dispatch`: on Android 11 its empty caller package crashes Media3's session.
+  - iOS: the `audio` background mode. `IosMpvPlayer.setInBackground` turns mpv's video track off there (no GPU work and no
+    VideoToolbox in the background), and `IosMediaControls` publishes Now Playing and handles the remote commands. The
+    simulator has no sound and no lock screen: check this on a device.

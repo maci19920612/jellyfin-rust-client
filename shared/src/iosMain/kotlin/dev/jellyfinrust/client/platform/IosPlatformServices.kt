@@ -7,6 +7,9 @@ import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.playback.DeviceCapabilities
+import dev.jellyfinrust.client.playback.MediaControls
+import dev.jellyfinrust.client.player.mpv.IosMediaControls
+import dev.jellyfinrust.client.player.mpv.UiBackgroundTime
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.player.mpv.IosMpvPlayer
 import dev.jellyfinrust.client.player.mpv.IosVideoSurface
@@ -52,8 +55,11 @@ class IosPlatformServices : PlatformServices {
     /** The player sets up the GPU, which iOS forbids in the background: an app left meanwhile makes it on return. */
     override fun createVideoPlayer(): VideoPlayer {
         IosAppState.awaitForeground()
-        return IosMpvPlayer(iosMpvOptions(isSimulator))
+        return IosMpvPlayer(iosMpvOptions(isSimulator), UiBackgroundTime())
     }
+
+    /** The lock screen's and Control Centre's Now Playing, and the buttons of a headset. */
+    override val mediaControls: MediaControls = IosMediaControls()
 
     override fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Permissive
 

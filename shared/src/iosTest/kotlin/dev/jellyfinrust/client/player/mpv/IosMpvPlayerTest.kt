@@ -54,7 +54,9 @@ class IosMpvPlayerTest {
     private val clip = getenv("JFR_TEST_CLIP")?.toKString() ?: error("JFR_TEST_CLIP isn't set")
     private var player: IosMpvPlayer? = null
 
-    private fun newPlayer() = IosMpvPlayer(iosMpvOptions(simulator = true)).also { player = it }
+    private val backgroundTime = RecordingBackgroundTime()
+
+    private fun newPlayer() = IosMpvPlayer(iosMpvOptions(simulator = true), backgroundTime).also { player = it }
 
     @AfterTest
     fun release() {
@@ -122,13 +124,53 @@ class IosMpvPlayerTest {
     }
 
     @Test
-    fun leavingTheAppPauses() = runBlocking<Unit> {
+    fun leavingTheAppPlaysOnWithoutThePictureWhichIsBackOnReturn() = runBlocking<Unit> {
         val p = newPlayer()
         p.open(PlaybackSource.Local(clip), emptyList(), 0)
-        p.awaitState { it.status == PlayerStatus.Playing }
+        val left = p.awaitState { it.status == PlayerStatus.Playing && it.positionMs > 0 }
+        assertTrue(p.videoTrackOn)
         post(UIApplicationDidEnterBackgroundNotification)
-        p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Paused }
+        try {
+            withTimeout(2_000) { while (p.videoTrackOn) delay(10) } // no video is decoded from here on
+            // The sound's clock runs on: the position moves, and nothing paused.
+            p.awaitState(timeoutMs = 2_000) { it.status == PlayerStatus.Playing && it.positionMs > left.positionMs + 200 }
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        withTimeout(2_000) { while (!p.videoTrackOn) delay(10) }
+        assertTrue(p.state.value.status == PlayerStatus.Playing || p.state.value.status == PlayerStatus.Ended, "coming back neither pauses nor restarts")
+        p.awaitState { it.status == PlayerStatus.Ended } // and it plays on to the end
+    }
+
+    @Test
+    fun aPausedPlayerStaysPausedThroughTheBackgroundAndKeepsItsPlace() = runBlocking<Unit> {
+        val p = newPlayer()
+        p.setPaused(true)
+        p.open(PlaybackSource.Local(clip), emptyList(), 1_000)
+        p.awaitState { it.status == PlayerStatus.Paused && it.positionMs >= 900 }
+        post(UIApplicationDidEnterBackgroundNotification)
+        withTimeout(2_000) { while (p.videoTrackOn) delay(10) }
         post(UIApplicationWillEnterForegroundNotification)
+        withTimeout(2_000) { while (!p.videoTrackOn) delay(10) }
+        delay(300)
+        val back = p.state.value
+        assertEquals(PlayerStatus.Paused, back.status)
+        assertTrue(back.positionMs in 900..1_100, "position ${back.positionMs}")
+    }
+
+    @Test
+    fun pauseAndPlayWorkInTheBackground() = runBlocking<Unit> {
+        // From the lock screen or a headset.
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            p.setPaused(true)
+            p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Paused }
+            p.setPaused(false)
+            p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Playing || it.status == PlayerStatus.Ended }
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
     }
 
     private fun post(name: String?, info: Map<Any?, *>? = null) =
@@ -149,23 +191,51 @@ class IosMpvPlayerTest {
     }
 
     @Test
-    fun nothingStartsWhileTheAppIsInTheBackground() = runBlocking<Unit> {
-        // The next episode was being looked up when the user left the app.
+    fun theNextFileStartsInTheBackgroundWithoutItsPicture() = runBlocking<Unit> {
+        // The episode ends while the app is away, and the next one follows.
         val p = playing()
         post(UIApplicationDidEnterBackgroundNotification)
         try {
+            p.awaitState { it.status == PlayerStatus.Ended }
+            assertTrue("begin" !in backgroundTime.calls, "while it sounds, iOS keeps the app running by itself")
+            p.stop()
             p.setPaused(false)
             p.open(PlaybackSource.Local(clip), emptyList(), 0)
-            p.awaitState { it.status == PlayerStatus.Paused && it.durationMs > 0 }
-            delay(500)
-            assertEquals(PlayerStatus.Paused, p.state.value.status)
+            p.awaitState { it.status == PlayerStatus.Playing && it.positionMs > 0 }
+            assertTrue(!p.videoTrackOn, "the new file's video is off too")
+            // Time was asked for before the sound stopped, and given back once the next file sounded.
+            assertTrue("begin" in backgroundTime.calls)
+            assertEquals("end", backgroundTime.calls.last())
         } finally {
             post(UIApplicationWillEnterForegroundNotification)
         }
-        delay(300)
-        assertEquals(PlayerStatus.Paused, p.state.value.status, "coming back doesn't play by itself")
-        p.setPaused(false)
-        p.awaitState { it.status == PlayerStatus.Playing }
+        withTimeout(2_000) { while (!p.videoTrackOn) delay(10) }
+        p.awaitState { it.videoWidth == 64 } // decoded again
+    }
+
+    @Test
+    fun aFileOpenedOnScreenAfterTheBackgroundHasItsPicture() = runBlocking<Unit> {
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        post(UIApplicationWillEnterForegroundNotification)
+        p.open(PlaybackSource.Local(clip), emptyList(), 0)
+        p.awaitState { it.status == PlayerStatus.Playing && it.videoWidth == 64 }
+        assertTrue(p.videoTrackOn)
+        assertTrue("begin" !in backgroundTime.calls, "no time is asked for on screen")
+    }
+
+    @Test
+    fun aFileThatFailsInTheBackgroundGivesTheTimeBack() = runBlocking<Unit> {
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            p.stop()
+            p.open(PlaybackSource.Local("/does/not/exist.mkv"), emptyList(), 0)
+            p.awaitState { it.status == PlayerStatus.Error }
+            withTimeout(2_000) { while (backgroundTime.calls.takeLast(2) != listOf("begin", "end")) delay(10) }
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
     }
 
     @Test
@@ -223,6 +293,23 @@ class IosMpvPlayerTest {
             p.seekTo(500)
             usleep((wait * 10_000).toUInt())
             p.release()
+        }
+    }
+}
+
+private class RecordingBackgroundTime : BackgroundTime {
+    private val lock = platform.Foundation.NSLock()
+    private val recorded = mutableListOf<String>()
+    val calls: List<String> get() = locked { recorded.toList() }
+    override fun begin() = locked { recorded += "begin" }
+    override fun end() = locked { recorded += "end" }
+
+    private fun <T> locked(block: () -> T): T {
+        lock.lock()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
         }
     }
 }

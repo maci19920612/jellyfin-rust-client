@@ -31,8 +31,9 @@ import platform.darwin.NSObjectProtocol
 
 /**
  * The player's place among the phone's other sounds: it plays with the mute switch on, as a video
- * app should, and pauses for a call, for unplugged headphones and when the user leaves the app. It
- * stays paused until the user plays again.
+ * app should, and pauses for a call and for unplugged headphones, staying paused until the user
+ * plays again. When the user leaves the app the sound plays on (the app has the `audio` background
+ * mode, and the audio session stays active); [onBackground] says when, for what may not go on there.
  */
 internal class IosPlaybackSession(pause: () -> Unit, onBackground: (Boolean) -> Unit) {
     private val center = NSNotificationCenter.defaultCenter
@@ -44,10 +45,7 @@ internal class IosPlaybackSession(pause: () -> Unit, onBackground: (Boolean) -> 
             if (it.number(AVAudioSessionRouteChangeReasonKey) == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) pause()
         },
         // Handled before the notification returns: the app may not use the GPU after that.
-        observe(UIApplicationDidEnterBackgroundNotification) {
-            pause()
-            onBackground(true)
-        },
+        observe(UIApplicationDidEnterBackgroundNotification) { onBackground(true) },
         observe(UIApplicationWillEnterForegroundNotification) { onBackground(false) },
     )
 

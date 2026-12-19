@@ -20,8 +20,10 @@ must play offline too.
   if needed.
 - *Controls:* the shared player screen. Fullscreen hides the status bar.
 - *iPhone behaviour:* sound in silent mode; the screen stays on while playing; playback pauses for
-  calls, unplugged headphones and leaving the app.
+  calls and unplugged headphones. (At first it also paused when the app was left. Since the
+  background playback feature the sound plays on there, with the video track off and Now Playing
+  controls on the lock screen: see CLAUDE.md.)
 
-**Non-goals:** AirPlay video, picture in picture, background playback, HDR output (HDR is tone mapped).
+**Non-goals:** AirPlay video, picture in picture, HDR output (HDR is tone mapped).
 
 **Stop condition:** if libmpv doesn't run well on a real iPhone, stop and ask before changing player.

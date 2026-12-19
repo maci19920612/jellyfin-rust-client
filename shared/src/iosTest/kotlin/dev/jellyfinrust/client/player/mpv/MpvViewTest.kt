@@ -63,6 +63,37 @@ class MpvViewTest {
     }
 
     @Test
+    fun aPlayingPictureIsNotDrawnWhileTheAppIsAwayAndIsDrawnAgainOnReturn() = runBlocking<Unit> {
+        val player = IosMpvPlayer(iosMpvOptions(simulator = true))
+        val view = MpvView(player.renderer)
+        view.contentScaleFactor = 1.0
+        view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
+        view.layoutSubviews()
+        val center = platform.Foundation.NSNotificationCenter.defaultCenter
+        var away = 0
+        try {
+            player.open(PlaybackSource.Local(getenv("JFR_TEST_CLIP")!!.toKString()), emptyList(), 0)
+            withTimeout(10_000) { player.state.first { it.status == PlayerStatus.Playing && it.positionMs > 100 } }
+            center.postNotificationName(platform.UIKit.UIApplicationDidEnterBackgroundNotification, null)
+            // From when the notification returned, nothing touches the GPU, though the file plays on.
+            away = player.renderer.framesDrawn
+            val leftAt = player.state.value.positionMs
+            withTimeout(5_000) { player.state.first { it.positionMs > leftAt + 300 || it.status == PlayerStatus.Ended } }
+            assertEquals(away, player.renderer.framesDrawn)
+            // Seen again from its start, so that there are frames left to draw after the return.
+            player.seekTo(0)
+            player.setPaused(false)
+            withTimeout(5_000) { player.state.first { it.status == PlayerStatus.Playing && it.positionMs < 500 } }
+            assertEquals(away, player.renderer.framesDrawn)
+        } finally {
+            center.postNotificationName(platform.UIKit.UIApplicationWillEnterForegroundNotification, null)
+        }
+        withTimeout(5_000) { while (player.renderer.framesDrawn < away + 3) delay(20) } // the picture is back, and moving
+        assertEquals(false, player.renderer.showsBlack)
+        player.release()
+    }
+
+    @Test
     fun theLastFilesPictureIsGoneWhileTheNextOneLoads() = runBlocking<Unit> {
         val player = IosMpvPlayer(iosMpvOptions(simulator = true))
         val view = MpvView(player.renderer)

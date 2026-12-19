@@ -60,8 +60,14 @@ import kotlin.time.TimeSource
  * The iOS player: libmpv as on desktop (one handle, one event thread that turns mpv's events into
  * [state], and one command queue, so no call ever blocks the caller), drawing with the GPU through
  * [renderer] and following the phone's audio session ([IosPlaybackSession]).
+ *
+ * In the background the sound plays on and the picture doesn't: see [setInBackground].
  */
-class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlayer {
+class IosMpvPlayer(
+    private val options: List<Pair<String, String>>,
+    /** Keeps the app running in the background while nothing sounds for a moment (see [BackgroundTime]). */
+    private val backgroundTime: BackgroundTime = NoBackgroundTime,
+) : VideoPlayer {
     private val handle: CPointer<mpv_handle> = run {
         setlocale(LC_NUMERIC, "C") // mpv refuses to start unless numbers are formatted the C way
         mpv_create() ?: throw IllegalStateException("The video player couldn't start.")
@@ -85,13 +91,11 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
     /** The render context exists before any file plays, as `vo=libmpv` requires. */
     internal val renderer: MpvGlRenderer = initialize(options)
     private val eventsEnded = dispatch_semaphore_create(0)
-    private val session: IosPlaybackSession = IosPlaybackSession(
-        pause = { setPaused(true) },
-        onBackground = { inBackground ->
-            renderer.setInBackground(inBackground)
-            if (!inBackground) restartHardwareDecoding()
-        },
-    )
+    private val session: IosPlaybackSession = IosPlaybackSession(pause = { setPaused(true) }, onBackground = ::setInBackground)
+
+    /** The app is not on screen; the video track is off then. */
+    @Volatile
+    private var inBackground = !IosAppState.inForeground
 
     init {
         NSThread {
@@ -126,6 +130,9 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
             if (!mayPlay()) setProperty("pause", flag(true))
             pendingSubtitles = subtitles
             for ((name, value) in fileOptions(startPositionMs)) setProperty(name, value)
+            // A file that starts in the background (the next episode) starts without its picture, as one that was playing goes on.
+            setProperty("vid", videoTrack())
+            if (inBackground) backgroundTime.begin()
             command(
                 "loadfile",
                 when (source) {
@@ -139,23 +146,45 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
     override fun setPaused(paused: Boolean) = submit { setProperty("pause", flag(paused || !mayPlay())) }
 
     /**
-     * Takes the sound, which a call or another app may have taken meanwhile. False during a call
-     * and while the app is in the background: the player then stays paused until it is played again.
+     * Takes the sound, which a call or another app may have taken meanwhile. False during a call:
+     * the player then stays paused until it is played again. In the background too (a play from
+     * the lock screen, the next episode): the session is still the app's there.
      */
-    private fun mayPlay(): Boolean = IosAppState.inForeground && session.activate()
+    private fun mayPlay(): Boolean = session.activate()
 
     /**
-     * iOS ends the decoder's session while the app is away. mpv would fail on the next frames and
-     * decode in software for the rest of the file; changing `hwdec` makes it start a new decoder,
-     * at the same position. The value must change to count, hence the way over "no".
+     * The app left the screen ([background]) or is back on it. Called before the notification
+     * returns, on the main thread.
+     *
+     * In the background the sound plays on, and nothing of the picture may: iOS ends an app that
+     * uses the GPU there, and it ends the hardware decoder's session, after which mpv would decode
+     * in software for the rest of the file. So the video track is switched off (`vid=no`): mpv then
+     * decodes no video at all and has nothing to draw. Back on screen the track is switched on
+     * again, and mpv starts a new decoder (in hardware) and picks the picture up at the playing
+     * position; the sound is not interrupted by either.
+     *
+     * The order matters. Leaving: the renderer stops last and waits for its last frame, so no GPU
+     * work is left when this returns; the track goes off on the command queue, a moment later,
+     * which only costs mpv a few frames nobody draws. Coming back: the renderer draws again before
+     * the track is on, so the first new frame has somewhere to go.
      */
-    private fun restartHardwareDecoding() {
-        val hwdec = options.toMap()["hwdec"]?.takeIf { it != "no" } ?: return
-        submit {
-            setProperty("hwdec", "no")
-            setProperty("hwdec", hwdec)
+    private fun setInBackground(background: Boolean) {
+        inBackground = background
+        if (background) {
+            submit { setProperty("vid", videoTrack()) }
+            renderer.setInBackground(true)
+        } else {
+            renderer.setInBackground(false)
+            submit { setProperty("vid", videoTrack()) }
+            backgroundTime.end()
         }
     }
+
+    /** The `vid` for where the app is now; read when the command runs, so a quick leave-and-return ends on the right one. */
+    private fun videoTrack(): String = if (inBackground) "no" else "auto"
+
+    /** Whether mpv has a video track selected; for tests. */
+    internal val videoTrackOn: Boolean get() = handle.property("vid").let { it != null && it != "no" }
 
     override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
 
@@ -169,7 +198,11 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
 
     override fun selectSubtitle(id: Int?) = submit { setProperty("sid", id?.toString() ?: "no") }
 
-    override fun stop() = submit { command("stop") }
+    override fun stop() = submit {
+        // Nothing sounds until the next file plays (the next episode is asked for meanwhile): the app must not be suspended in between.
+        if (inBackground) backgroundTime.begin()
+        command("stop")
+    }
 
     /**
      * Stops rendering, ends the commands and the event thread and destroys the handle, once nothing
@@ -184,6 +217,7 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
         session.close() // until now, as the renderer must know when the app leaves the screen
         mpv_terminate_destroy(handle)
         session.deactivate()
+        backgroundTime.end()
     }
 
     private fun runEvents() {
@@ -203,9 +237,11 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
                 MpvConstants.EVENT_FILE_LOADED -> {
                     update { reducer.onFileLoaded(it) }
                     addPendingSubtitles()
+                    backgroundTime.end() // it sounds again
                 }
                 MpvConstants.EVENT_END_FILE -> data?.reinterpret<mpv_event_end_file>()?.pointed?.let { end ->
                     update { reducer.onEndFile(it, end.reason.toInt(), end.error) }
+                    if (end.error < 0) backgroundTime.end() // it failed: nothing is coming
                 }
                 MpvConstants.EVENT_PROPERTY_CHANGE -> data?.reinterpret<mpv_event_property>()?.pointed?.let {
                     onPropertyChange(it.name?.toKString().orEmpty(), value(it.format.toInt(), it.data))
@@ -225,8 +261,9 @@ class IosMpvPlayer(private val options: List<Pair<String, String>>) : VideoPlaye
                 val (audio, subtitles) = readTracks()
                 update { reducer.onTracks(it, audio, subtitles) }
             }
-            // mpv opened its sound output, and with it made the session one that mixes with other apps' sound: take it back.
-            "current-ao" -> submit { if (IosAppState.inForeground) session.activate() }
+            // mpv opened its sound output, and with it made the session one that mixes with other apps' sound: take it back
+            // (in the background too: a mixing session has no lock-screen controls).
+            "current-ao" -> submit { session.activate() }
             else -> update { reducer.onProperty(it, name, value) }
         }
     }
