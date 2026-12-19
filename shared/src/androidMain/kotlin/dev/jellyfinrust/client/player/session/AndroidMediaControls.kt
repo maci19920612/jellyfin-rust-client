@@ -7,12 +7,16 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
 import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.playback.NowPlaying
 import dev.jellyfinrust.client.playback.NowPlayingStatus
 import dev.jellyfinrust.client.playback.RemoteCommand
 import dev.jellyfinrust.client.playback.ServiceStart
+import dev.jellyfinrust.client.playback.foregroundLingerMs
 import dev.jellyfinrust.client.playback.playbackServiceStart
 
 /**
@@ -67,9 +71,18 @@ class AndroidMediaControls(context: Context) : MediaControls {
         override fun update(now: NowPlaying) = onMain {
             if (closed) return@onMain
             status = now.status
+            service?.let(::setLinger) // before the session shows the state, which Media3 then acts on
             player?.show(now)
             ensureService()
         }
+
+        /**
+         * How long [service] stays in the foreground when this playback stops playing: Media3's ten
+         * minutes for a pause, no time at the end of the last item (see [foregroundLingerMs]).
+         */
+        @OptIn(UnstableApi::class)
+        fun setLinger(service: PlaybackService) =
+            service.setForegroundServiceTimeoutMs(foregroundLingerMs(status, MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS))
 
         override fun close() = onMain { end() }
 
@@ -146,6 +159,7 @@ class AndroidMediaControls(context: Context) : MediaControls {
         fun attach(started: PlaybackService) {
             service = started
             val shown = session ?: return started.finish()
+            current?.setLinger(started)
             if (!started.isSessionAdded(shown)) started.addSession(shown)
         }
 

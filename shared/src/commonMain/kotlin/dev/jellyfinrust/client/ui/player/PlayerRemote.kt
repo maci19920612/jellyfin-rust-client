@@ -17,7 +17,7 @@ fun nowPlayingTitles(item: BaseItemDto): Pair<String, String?> =
  * The player's state as the system's media controls show it. [failed]: the player screen shows an
  * error. [starting]: a stream is being asked for (another episode, or this one again from another
  * place), whatever the player still says of the last one. [continues]: playback goes on by itself
- * after the end (the next episode follows), so the end is no pause.
+ * after the end (the next episode follows), so the end is not the end of the playback.
  */
 fun nowPlaying(
     item: BaseItemDto,
@@ -36,7 +36,7 @@ fun nowPlaying(
         // Held back for a phone call: the position stands still, and it plays on by itself.
         state.status == PlayerStatus.Playing -> if (state.waitsForSound) NowPlayingStatus.Loading else NowPlayingStatus.Playing
         state.status == PlayerStatus.Paused || state.status == PlayerStatus.Error -> NowPlayingStatus.Paused
-        state.status == PlayerStatus.Ended -> if (continues) NowPlayingStatus.Loading else NowPlayingStatus.Paused
+        state.status == PlayerStatus.Ended -> if (continues) NowPlayingStatus.Loading else NowPlayingStatus.Ended
         else -> NowPlayingStatus.Loading
     }
     return NowPlaying(title, subtitle, artwork, status, state.positionMs.coerceAtLeast(0), state.durationMs.coerceAtLeast(0), hasPrevious, hasNext)

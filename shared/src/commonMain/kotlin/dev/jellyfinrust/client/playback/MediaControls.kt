@@ -39,6 +39,9 @@ enum class NowPlayingStatus {
     /** It will play by itself: buffering, a stream being started, the next episode on its way. */
     Loading,
     Paused,
+
+    /** It played to its end and nothing follows: it waits for the user as a pause does, but with nothing left to play on from. */
+    Ended,
 }
 
 /** A picture's encoded bytes (a JPEG or PNG as the server sent it). Two are equal only when they are the same object. */
@@ -118,6 +121,14 @@ fun playbackServiceStart(status: NowPlayingStatus, running: Boolean, refused: Bo
     refused -> ServiceStart.Foreground
     else -> ServiceStart.Plain
 }
+
+/**
+ * How long Android's playback service stays in the foreground (where Android keeps the app alive)
+ * after the playback stopped playing in [status]. A paused one stays for [pausedMs], so that it
+ * plays on from the notification or a headset; one that has ended has nothing to play on, and
+ * leaves at once. Its notification stays, and can be swiped away.
+ */
+fun foregroundLingerMs(status: NowPlayingStatus, pausedMs: Long): Long = if (status == NowPlayingStatus.Ended) 0 else pausedMs
 
 /**
  * Whether the media controls, which were last shown [shown] [elapsedMs] ago, must be shown [next].

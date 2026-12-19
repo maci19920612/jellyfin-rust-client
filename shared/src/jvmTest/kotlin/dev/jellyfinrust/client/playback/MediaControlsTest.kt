@@ -119,6 +119,22 @@ class MediaControlsTest {
     }
 
     @Test
+    fun anEndedPlaybackNeedsNoServiceAndLeavesTheForegroundAtOnce() {
+        assertEquals(ServiceStart.None, playbackServiceStart(NowPlayingStatus.Ended, running = false, refused = false))
+        assertEquals(ServiceStart.None, playbackServiceStart(NowPlayingStatus.Ended, running = false, refused = true))
+        assertEquals(0, foregroundLingerMs(NowPlayingStatus.Ended, pausedMs = 600_000))
+        // A pause stays, to be played on from the notification; so does whatever still plays or loads, should it stop.
+        for (status in NowPlayingStatus.entries - NowPlayingStatus.Ended) assertEquals(600_000, foregroundLingerMs(status, pausedMs = 600_000), "$status")
+    }
+
+    @Test
+    fun theEndStandsStillInTheControlsAsAPauseDoes() {
+        val ended = playing.copy(status = NowPlayingStatus.Ended, positionMs = 60_000)
+        assertTrue(mediaControlsOutdated(playing, 0, ended))
+        assertFalse(mediaControlsOutdated(ended, 30_000, ended))
+    }
+
+    @Test
     fun aRunningServiceIsNotStartedAgain() {
         for (status in NowPlayingStatus.entries) for (refused in listOf(false, true)) {
             assertEquals(ServiceStart.None, playbackServiceStart(status, running = true, refused = refused), "$status $refused")

@@ -235,12 +235,12 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
-    fun theEndOfTheLastItemIsShownPausedAndPlayStartsItAgain() = runTest {
+    fun theEndOfTheLastItemIsShownEndedAndPlayStartsItAgain() = runTest {
         val m = model()
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 59_000)
         play(PlayerStatus.Ended, positionMs = 60_000)
-        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        assertEquals(NowPlayingStatus.Ended, controls.shown.last().status) // nothing follows: nothing keeps the app in the background
         assertEquals("end 60000 ended=true", reports.last())
         controls.send(RemoteCommand.Play)
         assertEquals(listOf("seekTo=0", "pause=false"), fake.calls.takeLast(2))

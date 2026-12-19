@@ -70,9 +70,10 @@ class PlayerRemoteTest {
     }
 
     @Test
-    fun theEndIsAPauseUnlessTheNextEpisodeFollows() {
-        assertEquals(NowPlayingStatus.Paused, status(PlayerStatus.Ended))
-        assertEquals(NowPlayingStatus.Loading, status(PlayerStatus.Ended, continues = true))
+    fun theEndIsTheEndUnlessTheNextEpisodeFollows() {
+        assertEquals(NowPlayingStatus.Ended, status(PlayerStatus.Ended))
+        assertEquals(NowPlayingStatus.Loading, status(PlayerStatus.Ended, continues = true)) // the app must stay alive for it
+        assertEquals(NowPlayingStatus.Paused, status(PlayerStatus.Ended, failed = true))
     }
 
     @Test

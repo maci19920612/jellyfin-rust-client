@@ -83,7 +83,8 @@ internal class SessionPlayer(looper: Looper, private val onCommand: (RemoteComma
         }
         return State.Builder()
             .setAvailableCommands(commands)
-            .setPlayWhenReady(n.status != NowPlayingStatus.Paused, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            // An ended item is shown as a paused one: "play" then asks the player screen, which starts it again.
+            .setPlayWhenReady(n.status == NowPlayingStatus.Playing || n.status == NowPlayingStatus.Loading, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(if (n.status == NowPlayingStatus.Loading) Player.STATE_BUFFERING else Player.STATE_READY)
             .setPlaylist(playlist)
             .setCurrentMediaItemIndex(sessionItemIndex(n))
