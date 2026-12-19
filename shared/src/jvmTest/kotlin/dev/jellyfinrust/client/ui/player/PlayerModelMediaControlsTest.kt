@@ -621,6 +621,36 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
+    fun aDirectPlayThatCannotBeDecodedKeepsTheControlsWhileItsTranscodeStarts() = runTest {
+        var asked = 0
+        val again = CompletableDeferred<Unit>()
+        val m = model(resolver = { id ->
+            if (asked++ > 0) again.await() // the transcode that is asked for after the failure
+            ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id")
+        })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x", decodeFailure = true)
+        runCurrent()
+        // No failure to the user: it plays on by itself, so the controls (and with them the app in the background) stay.
+        assertEquals(2, asked)
+        assertNull(m.ui.value.error)
+        assertEquals(0, controls.closed)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        assertEquals(listOf("begin m1", "end 20000 ended=false"), reports)
+        again.complete(Unit)
+        runCurrent()
+        assertEquals(0, controls.closed)
+        assertEquals(1, controls.opened)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        assertEquals(listOf("begin m1", "end 20000 ended=false", "begin m1"), reports)
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        m.dispose()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
     fun aNextEpisodeThatCannotBeLoadedTakesTheControlsAway() = runTest {
         val m = model("e1", resolver = { id -> if (id == "e2") error("no server") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
         runCurrent()
