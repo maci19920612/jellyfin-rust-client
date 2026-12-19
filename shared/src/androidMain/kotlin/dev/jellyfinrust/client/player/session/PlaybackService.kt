@@ -1,6 +1,8 @@
 package dev.jellyfinrust.client.player.session
 
+import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -28,8 +30,8 @@ import androidx.media3.session.R
 class PlaybackService : MediaSessionService() {
     private val main = Handler(Looper.getMainLooper())
 
-    /** It was started as a foreground service, and hasn't shown a notification yet. */
-    private var promised = false
+    /** [finish] ran: Android destroys it a moment later. */
+    private var finished = false
     private val promiseDue = Runnable { keepForegroundPromise() }
 
     /** Ends the playback of a task that was removed, if that playback hasn't done so itself by then. */
@@ -46,8 +48,17 @@ class PlaybackService : MediaSessionService() {
         AndroidMediaControls.attach(this)
     }
 
+    /**
+     * Any start may be a foreground service's, which promises Android a notification within seconds:
+     * the app's own from the background, and the play button of a notification that Media3 drew for
+     * a paused or ended playback. Media3 keeps the promise as soon as it sees the session play. If
+     * it doesn't (the play did nothing, or was paused again meanwhile), [keepForegroundPromise] does.
+     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        noteForegroundPromise()
+        if (!finished) {
+            main.removeCallbacks(promiseDue)
+            main.postDelayed(promiseDue, PROMISE_MS)
+        }
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -71,13 +82,27 @@ class PlaybackService : MediaSessionService() {
 
     /** Stops the service. From here on it is not the app's playback service: a playback that needs one starts another. */
     fun finish() {
+        if (finished) return
+        finished = true
+        main.removeCallbacks(removedDue)
         release()
         keepForegroundPromise()
         stopSelf()
     }
 
+    /**
+     * There is no playback to serve: Android made the service again after the app died, or the play
+     * button of a notification that outlived the app did. That notification (Media3's, of a paused
+     * or ended playback, no longer the service's own) goes too: nothing is behind it any more.
+     */
+    fun finishWithoutSession() {
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID)
+        finish()
+    }
+
     /** Android ended the service (the app sat in the background not playing), or [finish] did. */
     override fun onDestroy() {
+        main.removeCallbacks(promiseDue)
         main.removeCallbacks(removedDue)
         release()
         super.onDestroy()
@@ -90,26 +115,17 @@ class PlaybackService : MediaSessionService() {
         AndroidMediaControls.detach(this)
     }
 
-    private fun noteForegroundPromise() {
-        if (!AndroidMediaControls.takeForegroundPromise()) return
-        promised = true
-        // Media3 shows the playback's notification as soon as it sees the session play. If it doesn't (paused again meanwhile), this does.
-        main.removeCallbacks(promiseDue)
-        main.postDelayed(promiseDue, PROMISE_MS)
-    }
-
     /**
      * Android ends the app when a service started as a foreground one stops, or lets seconds pass,
-     * without having shown a notification. So one that Media3 hasn't put in the foreground enters
-     * it here with an empty notification and leaves it again at once, as Media3 does for its own
-     * start intents.
+     * without having shown a notification. Who started the service how is not known here (see
+     * [onStartCommand]), so whenever it is not in the foreground, where Media3 puts it while the
+     * session plays, it enters it here with an empty notification and leaves it again at once, as
+     * Media3 does for its own start intents. Android 12 and later refuse that to a service that was
+     * not started as a foreground one while the app is in the background, which then promised nothing.
      */
     private fun keepForegroundPromise() {
-        noteForegroundPromise()
         main.removeCallbacks(promiseDue)
-        if (!promised) return
-        promised = false
-        if (isPlaybackOngoing) return
+        if (inForeground()) return
         try {
             val notifications = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
@@ -122,8 +138,19 @@ class PlaybackService : MediaSessionService() {
             Util.setForegroundServiceNotification(this, PROMISE_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, "mediaPlayback")
             Util.stopForeground(this, true)
         } catch (e: IllegalStateException) {
-            Log.w(TAG, "The playback service couldn't enter the foreground", e)
+            Log.i(TAG, "The playback service did not enter the foreground for a moment: $e")
         }
+    }
+
+    /**
+     * Whether the service is in the foreground at this moment, as Android sees it. Media3's
+     * [isPlaybackOngoing] is no answer: it says whether the service has been there at some time.
+     */
+    private fun inForeground(): Boolean {
+        val me = ComponentName(this, javaClass)
+        @Suppress("DEPRECATION") // it still answers for the app's own services, which is all that is asked
+        val running = (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getRunningServices(Int.MAX_VALUE)
+        return running.any { it.service == me && it.foreground }
     }
 
     private companion object {

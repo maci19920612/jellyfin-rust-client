@@ -129,7 +129,6 @@ class AndroidMediaControls(context: Context) : MediaControls {
             if (how == ServiceStart.Foreground) {
                 try {
                     ContextCompat.startForegroundService(app, intent)
-                    foregroundPromised = true
                 } catch (e: IllegalStateException) {
                     // Android 12 and later say no to that too, unless the play came from the system's own controls. The sound
                     // plays, with nothing that keeps the app alive; the next change of the state asks again.
@@ -148,9 +147,6 @@ class AndroidMediaControls(context: Context) : MediaControls {
         /** The service that runs; not one that was told to stop, which Android destroys a moment later. */
         private var service: PlaybackService? = null
 
-        /** A service was started as a foreground one and hasn't been told yet: it must show a notification within seconds. */
-        private var foregroundPromised = false
-
         var session: MediaSession? = null
             private set
 
@@ -162,7 +158,7 @@ class AndroidMediaControls(context: Context) : MediaControls {
         /** The service has started: it shows the session, or ends at once when the player closed meanwhile (or Android restarted it after the app died). */
         fun attach(started: PlaybackService) {
             service = started
-            val shown = session ?: return started.finish()
+            val shown = session ?: return started.finishWithoutSession()
             current?.setLinger(started)
             if (!started.isSessionAdded(shown)) started.addSession(shown)
         }
@@ -171,9 +167,6 @@ class AndroidMediaControls(context: Context) : MediaControls {
         fun detach(ended: PlaybackService) {
             if (service === ended) service = null
         }
-
-        /** Whether a service was started as a foreground one since this was last asked. */
-        fun takeForegroundPromise(): Boolean = foregroundPromised.also { foregroundPromised = false }
 
         /**
          * The app was removed from the recent apps: the playback is told to stop, and closes its session when its stop
