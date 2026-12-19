@@ -199,11 +199,11 @@ class PlayerModel(
             throw e
         } catch (e: Throwable) {
             resolving.cancel()
-            return fail(e.message ?: "The video player couldn't start.")
+            return failToStart(e.message ?: "The video player couldn't start.")
         }
         if (player == null) {
             resolving.cancel()
-            return fail(UNSUPPORTED)
+            return failToStart(UNSUPPORTED)
         }
         created.value = player
         scope.launch { player.state.collect(::onPlayerState) }
@@ -212,7 +212,7 @@ class PlayerModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return fail(e.message ?: "Couldn't load this item.")
+            return failToStart(e.message ?: "Couldn't load this item.")
         }
         // A restart plays from 0:00 but keeps the resume point in [playing]: that is what is reported until it plays.
         present(player, resolved, openAtMs = if (restart) 0 else resolved.startPositionMs)
@@ -829,6 +829,16 @@ class PlayerModel(
 
     private fun fail(message: String) {
         current.update { it.copy(error = message, controlsVisible = true) }
+    }
+
+    /**
+     * There is no player, or nothing to play: the error stays on screen until the user leaves, and
+     * nothing can play from here. The media controls, which were opened for what was to play, go
+     * away now and not with the screen: the app may be in the background, where they would keep it alive.
+     */
+    private fun failToStart(message: String) {
+        fail(message)
+        closeControls()
     }
 
     private fun titleOf(item: BaseItemDto): String =

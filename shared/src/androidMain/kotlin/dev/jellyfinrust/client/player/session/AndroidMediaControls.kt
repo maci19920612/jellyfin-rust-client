@@ -22,8 +22,8 @@ import dev.jellyfinrust.client.playback.playbackServiceStart
 /**
  * The media session of the playback on screen, and the [PlaybackService] that keeps it playing in
  * the background. A session lives from [open] to [MediaControls.Session.close]. The service is
- * started with it (the app is on screen then) and stopped with it, so no notification stays behind
- * a closed player. In between Android may end the service, when the app sits in the background not
+ * started with it and enters the foreground at once (the app is on screen then, which Android 12
+ * and later want for that), and is stopped with it, so no notification stays behind a closed player. In between Android may end the service, when the app sits in the background not
  * playing: the session lives on without it, and the service is started again when it plays again
  * (see [playbackServiceStart]).
  *
@@ -58,6 +58,10 @@ class AndroidMediaControls(context: Context) : MediaControls {
             mediaSession = builder.build()
             current = this
             session = mediaSession
+            // Loading, under the app's name, until the player screen knows what it plays. Media3 puts the service in the
+            // foreground for a session that loads, and so does it now, while the app is on screen: Android 12 and later
+            // refuse that to an app that was left more than a few seconds ago, as one may be when a slow start is over.
+            player.show(NowPlaying(app.applicationInfo.loadLabel(app.packageManager).toString(), null, null, status, positionMs = 0, durationMs = 0, hasPrevious = false, hasNext = false))
             ensureService()
         }
 

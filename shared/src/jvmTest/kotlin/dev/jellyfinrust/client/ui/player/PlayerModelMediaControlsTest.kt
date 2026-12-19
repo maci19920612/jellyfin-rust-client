@@ -83,6 +83,30 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
+    fun aPlayerThatFindsNothingToPlayTakesTheControlsAway() = runTest {
+        val m = model(resolver = { error("gone") })
+        runCurrent()
+        assertEquals("gone", m.ui.value.error)
+        assertTrue(controls.shown.isEmpty())
+        assertEquals(1, controls.closed) // at once, not when the screen is left: they would keep an app in the background alive for nothing
+        m.dispose()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
+    fun aDeviceWithoutAPlayerTakesTheControlsAway() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val m = PlayerModel(
+            "m1", { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") }, { null }, reporter,
+            context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher, mediaControls = controls,
+        )
+        runCurrent()
+        assertEquals(PlayerModel.UNSUPPORTED, m.ui.value.error)
+        assertEquals(1, controls.closed)
+        m.dispose()
+    }
+
+    @Test
     fun aFilmIsShownLoadingThenPlaying() = runTest {
         val m = model()
         runCurrent()
