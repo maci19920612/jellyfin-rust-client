@@ -104,8 +104,9 @@ class AndroidMediaControls(context: Context) : MediaControls {
         var session: MediaSession? = null
             private set
 
+        /** Always posted, in order: a player is opened while its screen is being composed, which must not wait for a session to be made. */
         private fun onMain(block: () -> Unit) {
-            if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+            main.post(block)
         }
 
         /** The service has started: it shows the session, or ends at once when the player closed meanwhile (or Android restarted it after the app died). */
