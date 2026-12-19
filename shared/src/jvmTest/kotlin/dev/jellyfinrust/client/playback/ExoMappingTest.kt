@@ -48,12 +48,13 @@ class ExoMappingTest {
     }
 
     @Test
-    fun aVideoNoDecoderTookIsAFailureOnlyForAStreamedFile() {
+    fun aVideoNoDecoderTakesIsAFailureOnlyForAStreamedFile() {
         // Media3 plays such a file as sound alone, without an error: a stream is moved to a transcode, a download plays as before.
-        assertTrue(videoWithoutDecoder(remote = true, videoTracks = 1, videoSelected = false))
-        assertTrue(!videoWithoutDecoder(remote = false, videoTracks = 1, videoSelected = false))
-        // Selected, or no video at all (audio, or tracks not listed yet): nothing is wrong. A format only past the decoder's stated limits is still tried.
-        assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 1, videoSelected = true))
-        assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 0, videoSelected = false))
+        assertTrue(videoWithoutDecoder(remote = true, videoTracks = 1, videoDecodable = false))
+        assertTrue(!videoWithoutDecoder(remote = false, videoTracks = 1, videoDecodable = false))
+        // A decoder takes it (a format only past its stated limits is still tried), or there is no video at all (audio, or tracks not listed yet): nothing is wrong.
+        // Whether a track is selected plays no part: none is while the app is in the background.
+        assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 1, videoDecodable = true))
+        assertTrue(!videoWithoutDecoder(remote = true, videoTracks = 0, videoDecodable = false))
     }
 }

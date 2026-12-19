@@ -51,7 +51,11 @@ private val EXTERNAL_ID = Regex("""ext:(\d+)""")
 fun isDecodeFailureCode(errorCode: Int): Boolean = errorCode in 4001..4005 || errorCode == 3003
 
 /**
- * Whether a streamed file has video that no decoder was picked for. Media3 then plays the sound alone and raises no error, so the
- * player reports it as a decode failure. A download is left to play as it did.
+ * Whether a streamed file has video that no decoder of the device takes ([videoDecodable]: one takes a track of it, be it past
+ * its stated limits). Media3 then plays the sound alone and raises no error, so the player reports it as a decode failure. A
+ * download is left to play as it did.
+ *
+ * It goes by what the decoders take and not by whether a video track is selected: none is while the app is in the background,
+ * and the track lists of that time may still arrive after it.
  */
-fun videoWithoutDecoder(remote: Boolean, videoTracks: Int, videoSelected: Boolean): Boolean = remote && videoTracks > 0 && !videoSelected
+fun videoWithoutDecoder(remote: Boolean, videoTracks: Int, videoDecodable: Boolean): Boolean = remote && videoTracks > 0 && !videoDecodable

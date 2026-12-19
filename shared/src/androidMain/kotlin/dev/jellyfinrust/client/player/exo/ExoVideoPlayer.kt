@@ -75,11 +75,12 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = publish()
 
+        @OptIn(UnstableApi::class)
         override fun onTracksChanged(tracks: Tracks) {
             // A video no decoder takes plays as sound alone, without an error: the same as a decode failure to the user (and the sound is stopped).
-            val videoTracks = tracks.groups.count { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
-            // Not while the video is off for the background: whether it decodes is seen when it is back on.
-            if (!inBackground && videoWithoutDecoder(streamed, videoTracks, videoSelected = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))) {
+            val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
+            // By what the decoders take, not by what is selected: the video is off in the background, and that says nothing of them.
+            if (videoWithoutDecoder(streamed, video.size, videoDecodable = video.any { it.isSupported(true) })) {
                 current.update { it.copy(status = PlayerStatus.Error, error = "Playback failed: no decoder for the video", decodeFailure = true) }
                 exo?.stop()
                 return
