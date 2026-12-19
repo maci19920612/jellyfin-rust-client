@@ -541,6 +541,86 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
+    fun aPlaybackErrorIsReportedAtOnceAndOnlyOnce() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        // In the background nobody may come back to close the player before the app is gone: the server hears of the end now.
+        assertEquals(listOf("begin m1", "end 20000 ended=false"), reports)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "y") // the player says it again
+        runCurrent()
+        m.close()
+        m.dispose()
+        assertEquals(listOf("begin m1", "end 20000 ended=false"), reports)
+    }
+
+    @Test
+    fun aPlaybackErrorBeforeAnythingPlayedIsReportedAtTheResumePoint() = runTest {
+        val m = model(resolver = { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 7_000, "ms-$id") })
+        runCurrent()
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        assertEquals(listOf("begin m1", "end 7000 ended=false"), reports) // not at 0: the server's position doesn't move back
+        m.dispose()
+        assertEquals(2, reports.size)
+    }
+
+    @Test
+    fun aPlaybackErrorKeepsTheControlsUntilItsStopReportIsSent() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        assertEquals("end 20000 ended=false", reports.last())
+        assertEquals(0, controls.closed)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun reportingBeginsAgainWhenSomethingIsStartedAfterAPlaybackError() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        assertEquals(1, controls.closed)
+        m.selectSubtitle(-1) // the user is back, and asks for the stream again on the player screen
+        runCurrent()
+        assertEquals(2, controls.opened)
+        assertEquals(listOf("begin m1", "end 20000 ended=false", "begin m1"), reports) // no second end for the one that failed
+        play(PlayerStatus.Playing, positionMs = 20_500)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals("progress 20500 paused=false", reports.last())
+        m.close()
+        assertEquals("end 20500 ended=false", reports.last())
+        m.dispose()
+        assertEquals(listOf("begin m1", "end 20000 ended=false", "begin m1", "progress 20500 paused=false", "end 20500 ended=false"), reports)
+    }
+
+    @Test
+    fun aPlayerThatPlaysOnByItselfAfterAnErrorIsReportedAgain() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 21_000)
+        assertEquals(listOf("begin m1", "end 20000 ended=false", "begin m1"), reports)
+        m.close()
+        m.dispose()
+        assertEquals("end 21000 ended=false", reports.last())
+        assertEquals(4, reports.size)
+    }
+
+    @Test
     fun aNextEpisodeThatCannotBeLoadedTakesTheControlsAway() = runTest {
         val m = model("e1", resolver = { id -> if (id == "e2") error("no server") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
         runCurrent()

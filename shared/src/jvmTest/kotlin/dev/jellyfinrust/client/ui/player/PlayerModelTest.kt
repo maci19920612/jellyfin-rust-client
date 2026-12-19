@@ -114,7 +114,8 @@ class PlayerModelTest {
         fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.")
         runCurrent()
         m.dispose()
-        assertEquals("end 5000/0 ended=false", reporter.events.last())
+        // Reported when it failed, and once.
+        assertEquals(listOf("end 5000/0 ended=false"), reporter.events.filter { it.startsWith("end") })
     }
 
     @Test
@@ -533,7 +534,8 @@ class PlayerModelTest {
         fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.")
         runCurrent()
         m.dispose()
-        assertEquals("end 5000/0 ended=false", reporter.events.last())
+        // Reported when it failed, and once.
+        assertEquals(listOf("end 5000/0 ended=false"), reporter.events.filter { it.startsWith("end") })
     }
 
     @Test
@@ -544,9 +546,10 @@ class PlayerModelTest {
         runCurrent()
         fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Couldn't play this file.") // the network dropped
         runCurrent()
+        assertEquals(listOf("end 50000/0 ended=false"), reporter.events.filter { it.startsWith("end") }) // when it failed
         m.close()
-        assertEquals("end 50000/0 ended=false", reporter.events.last())
         m.dispose()
+        assertEquals(1, reporter.events.count { it.startsWith("end") })
     }
 
     @Test
@@ -936,8 +939,11 @@ class PlayerModelTest {
         runCurrent()
         fake.state.value = PlayerState(status = PlayerStatus.Error, error = "bad file")
         runCurrent()
-        assertEquals("end 0/0 ended=false", run { m.close(); reporter.events.last() })
+        assertEquals("end 0/0 ended=false", reporter.events.last { it.startsWith("end") }) // when it failed
+        val ends = reporter.events.count { it.startsWith("end") }
+        m.close()
         m.dispose()
+        assertEquals(ends, reporter.events.count { it.startsWith("end") })
     }
 
     @Test

@@ -713,7 +713,11 @@ class PlayerModel(
         current.update {
             it.copy(player = shown, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
         }
-        if (state.status == PlayerStatus.Error) takeControlsAway()
+        if (state.status == PlayerStatus.Error) {
+            // Reported now and not when the player is closed: in the background the app may be gone before the user is back.
+            endReport(state, ended = false)
+            takeControlsAway()
+        }
         // Something else took the sound for a moment (a phone call), or gave it back: the server is told as of a pause and its
         // end, so the session doesn't say "playing" for as long as the call lasts. The screen shows what it did before.
         val waits = state.status == PlayerStatus.Playing && state.waitsForSound
