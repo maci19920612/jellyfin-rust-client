@@ -6,26 +6,27 @@ import android.os.Bundle
 
 /**
  * Whether the app is on screen: one of its activities is started. An activity is stopped when the
- * app is left and when the screen goes off.
+ * app is left and when the screen goes off. One that Android makes again for a change of
+ * configuration is stopped too, but the app stays on screen then (see [StartedActivities]).
  *
  * It is made in [Application.onCreate], before any activity exists, so it misses none; from then on
  * everything of it happens on the main thread. It is known whether or not a screen of the app is
  * being drawn, which a player needs: one made while the app is away has nobody to draw for.
  */
 class AppVisibility(app: Application) {
-    private var started = 0
+    private val started = StartedActivities()
     private val listeners = mutableListOf<(Boolean) -> Unit>()
 
-    val visible: Boolean get() = started > 0
+    val visible: Boolean get() = started.any
 
     init {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                if (started++ == 0) tell()
+                if (started.start()) tell()
             }
 
             override fun onActivityStopped(activity: Activity) {
-                if (--started == 0) tell()
+                if (started.stop(toBeRemade = activity.isChangingConfigurations)) tell()
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
