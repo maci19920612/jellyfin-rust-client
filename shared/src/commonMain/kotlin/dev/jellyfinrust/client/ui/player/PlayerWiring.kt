@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.player
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.playback.ARTWORK_MAX_BYTES
 import dev.jellyfinrust.client.playback.Artwork
+import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.artworkUrl
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
@@ -69,7 +70,11 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         },
         restart = restart,
         mediaControls = graph.platform.mediaControls,
-        artwork = { item -> session()?.let { artworkUrl(it.serverUrl, item) }?.let { loadArtwork(graph.imageHttp, it) } },
+        // Only where there are media controls to show it in: the desktop asks for no picture.
+        artwork = { item ->
+            if (graph.platform.mediaControls === NoMediaControls) null
+            else session()?.let { artworkUrl(it.serverUrl, item) }?.let { loadArtwork(graph.imageHttp, it) }
+        },
         // The player is the top screen whenever it plays.
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
     )

@@ -116,6 +116,30 @@ class PlayerWiringTest {
     }
 
     @Test
+    fun aPlatformWithoutMediaControlsAsksForNoPicture() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","ImageTags":{"Primary":"t1"},"MediaSources":[{"Id":"ms1"}]}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Items/m1/Images/Primary") { respond(byteArrayOf(1, 2, 3), HttpStatusCode.OK) }
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine)) // as the desktop
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(5_000) { model.ui.first { it.title == "Test Movie" } }
+        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing" }) delay(10) }
+        delay(200)
+        assertTrue(server.requests.none { it.url.encodedPath == "/Items/m1/Images/Primary" })
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
+
+    @Test
     fun aPictureIsTakenOnlyWhenItIsThereAndSmall() = runBlocking {
         val server = MockServer()
         server.on("/small") { respond(ByteArray(ARTWORK_MAX_BYTES), HttpStatusCode.OK) }
