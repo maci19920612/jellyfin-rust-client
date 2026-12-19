@@ -73,9 +73,13 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)
     and `SessionPlayer`, a stand-in player for the session that mirrors the model. ExoPlayer has its video track off while
-    the activity is stopped. Check with `adb shell dumpsys media_session`, `dumpsys activity services dev.jellyfinrust.client`
+    no activity is started (`AppVisibility`, made in `Application.onCreate`). The session outlives the service: the service
+    enters the foreground when the player opens, leaves it ten minutes into a pause and at once at the end of the last item,
+    and Android may end it after that. It then lets go of the session, and another one is started when the session plays
+    again (`playbackServiceStart`). Check with `adb shell dumpsys media_session`, `dumpsys activity services dev.jellyfinrust.client`
     and `dumpsys notification`; send media keys with `adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE` while the screen is
     on. Not with `cmd media_session dispatch`: on Android 11 its empty caller package crashes Media3's session.
   - iOS: the `audio` background mode. `IosMpvPlayer.setInBackground` turns mpv's video track off there (no GPU work and no
-    VideoToolbox in the background), and `IosMediaControls` publishes Now Playing and handles the remote commands. The
-    simulator has no sound and no lock screen: check this on a device.
+    VideoToolbox in the background), and `IosMediaControls` publishes Now Playing and handles the remote commands. A player
+    released in the background stops its sound at once and frees its GPU objects and the mpv handle only when the app is
+    back on screen (`IosMpvPlayer.release`). The simulator has no sound and no lock screen: check this on a device.
