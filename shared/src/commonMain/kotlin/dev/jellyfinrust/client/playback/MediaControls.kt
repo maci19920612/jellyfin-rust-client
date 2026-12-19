@@ -1,0 +1,107 @@
+package dev.jellyfinrust.client.playback
+
+import dev.jellyfinrust.client.api.ApiUrls
+import dev.jellyfinrust.client.api.BaseItemDto
+import kotlin.math.abs
+
+/**
+ * The system's own controls for what plays: the media notification and lock screen, and the
+ * buttons of a headset. The player shows them its state and takes their commands, so playback can
+ * be followed and steered while the app is not on screen.
+ */
+interface MediaControls {
+    /**
+     * Starts showing a playback. [onCommand] is called on the main thread with what the user asks
+     * for there. Only one playback is shown at a time: a new one takes the place of the last.
+     */
+    fun open(onCommand: (RemoteCommand) -> Unit): Session
+
+    interface Session {
+        /** What plays now; call it on the main thread. */
+        fun update(now: NowPlaying)
+
+        /** Playback is over: the controls go away. Nothing is shown or asked for after it. */
+        fun close()
+    }
+}
+
+/** Where the system has no such controls (desktop), or in tests. */
+object NoMediaControls : MediaControls {
+    override fun open(onCommand: (RemoteCommand) -> Unit): MediaControls.Session = object : MediaControls.Session {
+        override fun update(now: NowPlaying) = Unit
+        override fun close() = Unit
+    }
+}
+
+enum class NowPlayingStatus {
+    Playing,
+
+    /** It will play by itself: buffering, a stream being started, the next episode on its way. */
+    Loading,
+    Paused,
+}
+
+/** A picture's encoded bytes (a JPEG or PNG as the server sent it). Two are equal only when they are the same object. */
+class Artwork(val bytes: ByteArray)
+
+/** What the system's media controls show. */
+data class NowPlaying(
+    val title: String,
+    /** The second line: an episode's series; null for a film. */
+    val subtitle: String?,
+    val artwork: Artwork?,
+    val status: NowPlayingStatus,
+    /** Where playback is in the file; while [NowPlayingStatus.Playing] it runs on from here by itself. */
+    val positionMs: Long,
+    /** 0 when not known. */
+    val durationMs: Long,
+    val hasPrevious: Boolean,
+    val hasNext: Boolean,
+)
+
+/** What the user asks for in the system's media controls. */
+sealed interface RemoteCommand {
+    data object Play : RemoteCommand
+    data object Pause : RemoteCommand
+    data object TogglePause : RemoteCommand
+    data class SeekBy(val ms: Long) : RemoteCommand
+
+    /** To a position in the file. */
+    data class SeekTo(val ms: Long) : RemoteCommand
+    data object Next : RemoteCommand
+    data object Previous : RemoteCommand
+
+    /** End playback and leave the player (the app was removed from the recent apps). */
+    data object Stop : RemoteCommand
+}
+
+/**
+ * Whether the media controls, which were last shown [shown] [elapsedMs] ago, must be shown [next].
+ * They count a playing position on by themselves, so a position is news only when it is somewhere
+ * else than they think (a seek, a stall): the player's twice-a-second positions are not.
+ */
+fun mediaControlsOutdated(shown: NowPlaying?, elapsedMs: Long, next: NowPlaying): Boolean {
+    if (shown == null) return true
+    if (shown.copy(positionMs = 0) != next.copy(positionMs = 0)) return true
+    val expected = shown.positionMs + if (shown.status == NowPlayingStatus.Playing) elapsedMs else 0
+    return abs(next.positionMs - expected) > POSITION_DRIFT_MS
+}
+
+private const val POSITION_DRIFT_MS = 1_500L
+
+/** The picture the media controls show for [item], [widthPx] wide: its own, else its series' poster; null when it has none. */
+fun artworkUrl(serverUrl: String, item: BaseItemDto, widthPx: Int = ARTWORK_WIDTH_PX): String? {
+    val own = item.imageTags["Primary"]
+    val seriesId = item.seriesId
+    return when {
+        own != null -> ApiUrls.image(serverUrl, item.id, tag = own, fillWidth = widthPx)
+        seriesId != null && item.seriesPrimaryImageTag != null -> ApiUrls.image(serverUrl, seriesId, tag = item.seriesPrimaryImageTag, fillWidth = widthPx)
+        else -> null
+    }
+}
+
+/** Enough for a notification and a lock screen; a small download. */
+private const val ARTWORK_WIDTH_PX = 480
+
+/** A picture larger than this is not shown: it is held in memory while the item plays. */
+const val ARTWORK_MAX_BYTES = 512 * 1024

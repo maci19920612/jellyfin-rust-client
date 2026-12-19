@@ -1,0 +1,323 @@
+package dev.jellyfinrust.client.ui.player
+
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.Artwork
+import dev.jellyfinrust.client.playback.NowPlayingStatus
+import dev.jellyfinrust.client.playback.PlayMethod
+import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.testing.FakeMediaControls
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.movie
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The player and the system's media controls: what they are shown, and what their commands do. Nothing here has a screen. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerModelMediaControlsTest {
+    private val fake = FakeVideoPlayer()
+    private val controls = FakeMediaControls()
+    private val reports = mutableListOf<String>()
+    private val reporter = object : PlaybackReporting {
+        override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long, playMethod: PlayMethod, playSessionId: String?) {
+            reports += "begin ${item.id}"
+        }
+        override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
+            reports += "progress $positionMs paused=$paused"
+        }
+        override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
+            reports += "end $positionMs ended=$ended"
+        }
+    }
+    private val film = movie("m1", "Test Movie")
+    private val series = listOf(episode("e1", number = 1, name = "One"), episode("e2", number = 2, name = "Two"), episode("e3", number = 3, name = "Three"))
+    private val items = (series + film).associateBy { it.id }
+    private var left = 0
+
+    private fun TestScope.model(
+        startId: String = "m1",
+        resolver: PlaybackResolver = PlaybackResolver { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") },
+        artwork: suspend (BaseItemDto) -> Artwork? = { null },
+        exitApp: () -> Boolean = { false },
+    ): PlayerModel {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
+        return PlayerModel(
+            startId, resolver, { fake }, reporter, context = context, io = dispatcher, episodes = { _, _ -> series },
+            sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, exitApp = exitApp,
+            mediaControls = controls, artwork = artwork, leave = { left++ },
+        )
+    }
+
+    private fun TestScope.play(status: PlayerStatus, positionMs: Long = 0, durationMs: Long = 60_000) {
+        fake.state.value = PlayerState(status = status, positionMs = positionMs, durationMs = durationMs)
+        runCurrent()
+    }
+
+    @Test
+    fun theControlsOpenWithThePlayerAndShowNothingBeforeAnItemIsKnown() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val m = model(resolver = { gate.await(); error("never") })
+        assertEquals(1, controls.opened) // at once: the app is on screen now, and may not be when the item has loaded
+        runCurrent()
+        assertTrue(controls.shown.isEmpty())
+        m.dispose()
+    }
+
+    @Test
+    fun aFilmIsShownLoadingThenPlaying() = runTest {
+        val m = model()
+        runCurrent()
+        assertEquals("Test Movie", controls.shown.last().title)
+        assertNull(controls.shown.last().subtitle)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        val now = controls.shown.last()
+        assertEquals(NowPlayingStatus.Playing, now.status)
+        assertEquals(1_000, now.positionMs)
+        assertEquals(60_000, now.durationMs)
+        assertFalse(now.hasPrevious || now.hasNext)
+        m.dispose()
+    }
+
+    @Test
+    fun anEpisodeIsShownUnderItsSeriesWithItsNeighbours() = runTest {
+        val m = model("e2")
+        runCurrent()
+        play(PlayerStatus.Playing)
+        val now = controls.shown.last()
+        assertEquals("S1:E2 · Two", now.title)
+        assertEquals("Series s1", now.subtitle)
+        assertTrue(now.hasPrevious && now.hasNext)
+        m.dispose()
+    }
+
+    @Test
+    fun aPositionThatPlaysOnIsNotShownAgainButASeekIs() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        val before = controls.shown.size
+        repeat(20) {
+            advanceTimeBy(500)
+            play(PlayerStatus.Playing, positionMs = 1_500 + it * 500L)
+        }
+        assertEquals(before, controls.shown.size)
+        m.seekTo(40_000)
+        runCurrent()
+        assertEquals(40_000, controls.shown.last().positionMs) // where the seek is going, as the seek bar shows
+        m.dispose()
+    }
+
+    @Test
+    fun aPauseOnScreenIsShown() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        play(PlayerStatus.Paused, positionMs = 5_200)
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        m.dispose()
+    }
+
+    @Test
+    fun thePictureFollowsWhenItHasLoaded() = runTest {
+        val picture = Artwork(byteArrayOf(1, 2, 3))
+        val gate = CompletableDeferred<Unit>()
+        val asked = mutableListOf<String>()
+        val m = model(artwork = { asked += it.id; gate.await(); picture })
+        runCurrent()
+        play(PlayerStatus.Playing)
+        assertNull(controls.shown.last().artwork)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(picture, controls.shown.last().artwork)
+        assertEquals(listOf("m1"), asked)
+        m.dispose()
+    }
+
+    @Test
+    fun anItemWithoutAPictureIsShownWithoutOne() = runTest {
+        val m = model(artwork = { null })
+        runCurrent()
+        play(PlayerStatus.Playing)
+        assertNull(controls.shown.last().artwork)
+        m.dispose()
+    }
+
+    @Test
+    fun pauseAndPlayFromTheControlsPauseAndPlayThePlayerAndAreReported() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        controls.send(RemoteCommand.Pause)
+        assertEquals("pause=true", fake.calls.last())
+        play(PlayerStatus.Paused, positionMs = 5_000)
+        assertEquals(NowPlayingStatus.Paused, m.ui.value.player.status.let { controls.shown.last().status })
+        assertEquals("progress 5000 paused=true", reports.last()) // the server hears of it as of a pause on screen
+        controls.send(RemoteCommand.Pause) // already paused: nothing
+        assertEquals("pause=true", fake.calls.last())
+        controls.send(RemoteCommand.Play)
+        assertEquals("pause=false", fake.calls.last())
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        assertEquals(PlayerStatus.Playing, m.ui.value.player.status) // the screen's button follows
+        controls.send(RemoteCommand.TogglePause)
+        assertEquals("pause=true", fake.calls.last())
+        m.dispose()
+    }
+
+    @Test
+    fun seeksFromTheControlsSeekThePlayer() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        controls.send(RemoteCommand.SeekTo(30_000))
+        assertEquals("seekTo=30000", fake.calls.last())
+        runCurrent()
+        assertEquals(30_000, m.ui.value.player.positionMs) // the screen's seek bar shows it too
+        controls.send(RemoteCommand.SeekBy(-10_000))
+        assertEquals("seekBy=-10000", fake.calls.last())
+        m.dispose()
+    }
+
+    @Test
+    fun nextAndPreviousFromTheControlsChangeTheEpisode() = runTest {
+        val m = model("e2")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        controls.send(RemoteCommand.Next)
+        runCurrent()
+        assertEquals(PlaybackSource.Remote("http://h/e3"), fake.opened?.first)
+        assertEquals("S1:E3 · Three", controls.shown.last().title)
+        assertEquals(listOf("begin e2", "end 5000 ended=false", "begin e3"), reports)
+        play(PlayerStatus.Playing, positionMs = 100)
+        controls.send(RemoteCommand.Previous)
+        runCurrent()
+        assertEquals(PlaybackSource.Remote("http://h/e2"), fake.opened?.first)
+        m.dispose()
+    }
+
+    @Test
+    fun theNextEpisodeFollowsTheEndWithoutAPauseInBetween() = runTest {
+        val m = model("e1")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_000)
+        val before = controls.shown.size
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        // Nothing drew a frame or touched the screen: the model alone went on.
+        assertEquals(PlaybackSource.Remote("http://h/e2"), fake.opened?.first)
+        assertEquals(listOf("begin e1", "end 60000 ended=true", "begin e2"), reports)
+        val since = controls.shown.drop(before)
+        assertTrue(since.none { it.status == NowPlayingStatus.Paused }, since.toString()) // a pause would let the system stop the app
+        assertEquals("S1:E2 · Two", since.last().title)
+        assertEquals(NowPlayingStatus.Loading, since.last().status)
+        play(PlayerStatus.Playing, positionMs = 0)
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        assertEquals(0, controls.shown.last().positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun theEndOfTheLastItemIsShownPausedAndPlayStartsItAgain() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_000)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        assertEquals("end 60000 ended=true", reports.last())
+        controls.send(RemoteCommand.Play)
+        assertEquals(listOf("seekTo=0", "pause=false"), fake.calls.takeLast(2))
+        m.dispose()
+    }
+
+    @Test
+    fun progressIsReportedWithoutAScreen() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals("progress 1000 paused=false", reports.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aStopFromTheSystemEndsPlaybackReportsItAndLeavesThePlayer() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        controls.send(RemoteCommand.Stop)
+        assertEquals("stop", fake.calls.last())
+        assertEquals("end 20000 ended=false", reports.last())
+        assertEquals(1, controls.closed)
+        assertEquals(1, left)
+        m.dispose()
+        assertEquals(1, controls.closed) // once
+    }
+
+    @Test
+    fun closingThePlayerTakesTheControlsAwayAndNothingIsShownAfter() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        m.close()
+        assertEquals(1, controls.closed)
+        val before = controls.shown.size
+        play(PlayerStatus.Idle)
+        controls.send(RemoteCommand.Play) // a late press does nothing
+        assertEquals(before, controls.shown.size)
+        assertEquals("stop", fake.calls.last())
+        assertEquals(0, left) // the screen's own close leaves by itself
+        m.dispose()
+    }
+
+    @Test
+    fun disposingAPlayerThatWasNeverClosedTakesTheControlsAway() = runTest {
+        val m = model()
+        runCurrent()
+        m.dispose()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
+    fun theSleepTimerEndsPlaybackInTheControlsToo() = runTest {
+        val m = model("e1")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        m.setSleepTimer(30)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("stop", fake.calls.last())
+        assertEquals("end 20000 ended=false", reports.last())
+        assertEquals(1, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun aFailureIsShownPaused() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        m.dispose()
+    }
+}

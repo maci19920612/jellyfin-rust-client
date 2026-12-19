@@ -5,6 +5,8 @@ import androidx.compose.ui.Modifier
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.playback.DeviceCapabilities
+import dev.jellyfinrust.client.playback.MediaControls
+import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -28,6 +30,9 @@ interface PlatformServices {
 
     /** What this device's player plays as it is, which decides what the server direct plays and what it transcodes. */
     fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Baseline
+
+    /** The system's media controls for what plays (notification, lock screen, headset buttons); none on desktop. */
+    val mediaControls: MediaControls get() = NoMediaControls
 
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?

@@ -8,9 +8,13 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.pendingWorkShutdownHook
 import kotlinx.serialization.json.jsonObject
+import dev.jellyfinrust.client.playback.ARTWORK_MAX_BYTES
+import dev.jellyfinrust.client.playback.NowPlayingStatus
+import dev.jellyfinrust.client.playback.RemoteCommand
 import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.testing.FakeMediaControls
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.MockServer
@@ -70,6 +74,63 @@ class PlayerWiringTest {
         val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
         assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
         scope.cancel()
+    }
+
+    @Test
+    fun thePlatformsMediaControlsShowTheItemWithItsPictureAndAStopFromThemLeavesThePlayer() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","ImageTags":{"Primary":"t1"},"MediaSources":[{"Id":"ms1"}]}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Items/m1/Images/Primary") { respond(byteArrayOf(1, 2, 3), HttpStatusCode.OK) }
+        val player = FakeVideoPlayer()
+        val controls = FakeMediaControls()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player, mediaControls = controls), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
+        withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Movie("m1"))
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(5_000) { while (controls.shown.lastOrNull()?.artwork == null) delay(10) }
+        assertEquals("Test Movie", controls.shown.last().title)
+        assertEquals(listOf<Byte>(1, 2, 3), controls.shown.last().artwork!!.bytes.toList())
+        val image = server.requests.single { it.url.encodedPath == "/Items/m1/Images/Primary" }
+        assertEquals("t1", image.url.parameters["tag"])
+        assertTrue(image.headers["Authorization"]!!.contains("tok"), "the picture is asked for as the signed-in user")
+        assertTrue("ApiKey" !in image.url.toString() && "tok" !in image.url.toString(), "the token is in no URL")
+
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 30_000, durationMs = 60_000)
+        withTimeout(2_000) { while (controls.shown.last().status != NowPlayingStatus.Playing) delay(10) }
+        withContext(Dispatchers.Main) { controls.send(RemoteCommand.Stop) } // the app was swiped from the recent apps
+        assertEquals(Route.Movie("m1"), graph.navigator.current.route)
+        assertEquals(1, controls.closed)
+        withTimeout(5_000) { while (!player.released) delay(10) }
+        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing/Stopped" }) delay(10) }
+        val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
+        assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
+        scope.cancel()
+    }
+
+    @Test
+    fun aPictureIsTakenOnlyWhenItIsThereAndSmall() = runBlocking {
+        val server = MockServer()
+        server.on("/small") { respond(ByteArray(ARTWORK_MAX_BYTES), HttpStatusCode.OK) }
+        server.on("/large") { respond(ByteArray(ARTWORK_MAX_BYTES + 1), HttpStatusCode.OK) }
+        server.on("/denied") { respond("no", HttpStatusCode.Unauthorized) }
+        server.on("/broken") { throw java.io.IOException("connection reset") }
+        server.on("/slow") { awaitCancellation() }
+        val http = createHttpClient(server.engine)
+        assertEquals(ARTWORK_MAX_BYTES, loadArtwork(http, "http://h/small")?.bytes?.size)
+        assertEquals(null, loadArtwork(http, "http://h/large"))
+        assertEquals(null, loadArtwork(http, "http://h/denied"))
+        assertEquals(null, loadArtwork(http, "http://h/missing"))
+        assertEquals(null, loadArtwork(http, "http://h/broken"))
+        assertEquals(null, loadArtwork(http, "http://h/slow", timeoutMs = 200))
+        http.close()
     }
 
     /** A graph signed in to a server that offers only a transcode of `m1`, resumed at 5 minutes. */

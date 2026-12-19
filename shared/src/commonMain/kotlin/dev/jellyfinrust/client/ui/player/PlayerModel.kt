@@ -4,7 +4,13 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.platform.NoWindowController
 import dev.jellyfinrust.client.platform.WindowController
+import dev.jellyfinrust.client.playback.Artwork
+import dev.jellyfinrust.client.playback.MediaControls
+import dev.jellyfinrust.client.playback.NoMediaControls
+import dev.jellyfinrust.client.playback.NowPlaying
 import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.mediaControlsOutdated
 import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.MenuTrack
 import dev.jellyfinrust.client.playback.PlayMethod
@@ -77,6 +83,8 @@ data class PlayerUi(
  * The player screen's state: creates the platform player off the UI thread, resolves what to
  * play, hides the controls 3 s after the last mouse movement while playing, and reports playback
  * (start, progress every 10 s while playing, and the end when playback ends or the player closes).
+ * It also shows the playback in the system's media controls and takes their commands. None of
+ * this needs the screen: it all goes on while the app is in the background.
  */
 class PlayerModel(
     itemId: String,
@@ -94,8 +102,8 @@ class PlayerModel(
     private val episodes: suspend (BaseItemDto, offline: Boolean) -> List<BaseItemDto> = { _, _ -> emptyList() },
     /** Whether the server can't be reached; the neighbours are looked up again when it changes, also during a lookup. */
     private val offline: Flow<Boolean> = flowOf(false),
-    /** The wall clock the sleep timer counts on. */
-    sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** The wall clock the sleep timer counts on (and the media controls' position). */
+    private val sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** How long a "minute" of the sleep menu is; the platform shortens it in debug builds to test the timer. */
     private val sleepMinuteMs: Long = 60_000L,
     /** Runs after the player stopped when the sleep timer ends: waits (bounded) for the stop report to reach the server. */
@@ -104,6 +112,12 @@ class PlayerModel(
     private val exitApp: () -> Boolean = { false },
     /** Start the first item from 0:00 whatever its resume point (the details screens' "Restart"). */
     private val restart: Boolean = false,
+    /** The system's media controls (notification, lock screen, headset buttons). */
+    mediaControls: MediaControls = NoMediaControls,
+    /** The picture the media controls show for an item, or null; a failure is null too. */
+    private val artwork: suspend (BaseItemDto) -> Artwork? = { null },
+    /** Leaves the player screen when the system ends playback ([RemoteCommand.Stop]) and no screen is there to do it. */
+    private val leave: () -> Unit = {},
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -145,7 +159,24 @@ class PlayerModel(
     private var defaults: DefaultTracks? = null
     private val sleepTimer = SleepTimer(scope, sleepClock, ::fallAsleep)
 
+    /** Opened with the player and not with its first picture: the app is on screen now, and may be left before anything plays. */
+    private val controls = mediaControls.open(::onRemoteCommand)
+    private var controlsClosed = false
+
+    /** The item the media controls show, with its picture once that is loaded. */
+    private var shownItem: BaseItemDto? = null
+    private var shownArtwork: Artwork? = null
+    private var artworkJob: Job? = null
+
+    /** A file was handed to the player, which hasn't said anything of it yet: what it says is still about the last one. */
+    private var opening = false
+
+    /** What the media controls were last told, and when. */
+    private var shown: NowPlaying? = null
+    private var shownAtMs = 0L
+
     init {
+        scope.launch { ui.collect { showNowPlaying() } }
         scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d, sleepMinutes = if (d == null) null else it.sleepMinutes) } } }
         scope.launch { start() }
         scope.launch {
@@ -202,10 +233,12 @@ class PlayerModel(
             MenuTrack(it.index, streamLabel(it), selected = it.index == resolved.audioStreamIndex, streamIndex = it.index)
         } else null
         val unloaded = resolved.unloadedSubtitles.map { MenuTrack(-(it.index + 1), streamLabel(it), selected = false, streamIndex = it.index) }
+        showInControls(resolved.item)
         current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices, unloadedSubtitles = unloaded) }
         // A transcode counts from where the server started it.
         player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
         playing = resolved
+        opening = true
         openedAtMs = openAtMs
         // After a restart of the stream the user's subtitle stays (off included); otherwise the web's preferences pick it.
         val subtitle = if (carryingSubtitle) carriedSubtitle else defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs)
@@ -216,6 +249,52 @@ class PlayerModel(
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         loadNeighbours(resolved.item)
+    }
+
+    /** The media controls show [item] from now on; its picture follows when it has loaded. A restarted stream's item keeps the one it has. */
+    private fun showInControls(item: BaseItemDto) {
+        if (shownItem?.id == item.id) return
+        shownItem = item
+        shownArtwork = null
+        artworkJob?.cancel()
+        artworkJob = scope.launch {
+            shownArtwork = artwork(item) ?: return@launch
+            showNowPlaying()
+        }
+    }
+
+    /** Tells the media controls what plays, when that is not what they show already (see [mediaControlsOutdated]). */
+    private fun showNowPlaying() {
+        val item = shownItem ?: return
+        if (controlsClosed) return
+        val ui = current.value
+        val next = nowPlaying(
+            item, shownArtwork, ui.player, failed = ui.error != null,
+            starting = switchJob?.isActive == true || reopenJob?.isActive == true || opening,
+            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = ui.next != null && !asleep,
+        )
+        val now = sleepClock()
+        if (!mediaControlsOutdated(shown, now - shownAtMs, next)) return
+        shown = next
+        shownAtMs = now
+        controls.update(next)
+    }
+
+    /** A command from the system's media controls, on the main thread: it does what the same control on screen does. */
+    private fun onRemoteCommand(command: RemoteCommand) {
+        if (controlsClosed) return
+        if (command is RemoteCommand.SeekTo) return seekTo(command.ms)
+        val action = remotePlayerAction(command, current.value.player.status) ?: return
+        onAction(action)
+        // No screen may be there to leave the player, as it does after its own close button.
+        if (action == PlayerAction.Close) leave()
+    }
+
+    private fun closeControls() {
+        if (controlsClosed) return
+        controlsClosed = true
+        artworkJob?.cancel()
+        controls.close()
     }
 
     /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped; [offline] already reports changes only); when the series can't be listed, both buttons stay disabled. */
@@ -536,6 +615,7 @@ class PlayerModel(
     }
 
     private fun onPlayerState(raw: PlayerState) {
+        if (raw.status == PlayerStatus.Loading || raw.status == PlayerStatus.Buffering || raw.status == PlayerStatus.Playing || raw.status == PlayerStatus.Error) opening = false
         if (fallBackToTranscode(raw)) return
         val state = inFile(raw)
         applyDefaults(state)
@@ -710,15 +790,17 @@ class PlayerModel(
         created.value?.selectSubtitle(id)
     }
 
-    /** The user leaves the player: report the end, stop the sound at once, and leave the fullscreen it entered. */
+    /** The user leaves the player: report the end, stop the sound at once, take the media controls away, and leave the fullscreen it entered. */
     fun close() {
         endReport(latestPlayerState(), ended = false)
         created.value?.stop()
+        closeControls()
         leaveFullscreenIfMine()
     }
 
     override fun dispose() {
         endReport(latestPlayerState(), ended = false)
+        closeControls()
         leaveFullscreenIfMine()
         super.dispose()
         cleanup.launch(io) {

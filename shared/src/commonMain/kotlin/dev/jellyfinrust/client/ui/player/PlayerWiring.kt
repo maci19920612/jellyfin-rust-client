@@ -1,12 +1,23 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.playback.ARTWORK_MAX_BYTES
+import dev.jellyfinrust.client.playback.Artwork
+import dev.jellyfinrust.client.playback.artworkUrl
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.buildDeviceProfile
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
 import dev.jellyfinrust.client.ui.navigation.Route
+import io.ktor.client.HttpClient
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.contentLength
+import io.ktor.http.isSuccess
+import io.ktor.utils.io.readBuffer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.readByteArray
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
@@ -57,8 +68,31 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
             exited
         },
         restart = restart,
+        mediaControls = graph.platform.mediaControls,
+        artwork = { item -> session()?.let { artworkUrl(it.serverUrl, item) }?.let { loadArtwork(graph.imageHttp, it) } },
+        // The player is the top screen whenever it plays.
+        leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
     )
 }
+
+/** The picture at [url] for the media controls; null when it can't be had in [timeoutMs] or is larger than [ARTWORK_MAX_BYTES]. */
+internal suspend fun loadArtwork(http: HttpClient, url: String, timeoutMs: Long = ARTWORK_TIMEOUT_MS): Artwork? = try {
+    withTimeoutOrNull(timeoutMs) {
+        http.prepareGet(url).execute { response ->
+            val length = response.contentLength()
+            if (!response.status.isSuccess() || (length != null && length > ARTWORK_MAX_BYTES)) return@execute null
+            // One byte more than allowed is read at most: a picture without a length is not taken whole to be measured.
+            val bytes = response.bodyAsChannel().readBuffer(ARTWORK_MAX_BYTES + 1L).readByteArray()
+            if (bytes.size > ARTWORK_MAX_BYTES) null else Artwork(bytes)
+        }
+    }
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
+private const val ARTWORK_TIMEOUT_MS = 10_000L
 
 /** The longest a play waits for the bandwidth measurement. */
 private const val BITRATE_WAIT_MS = 6_000L
