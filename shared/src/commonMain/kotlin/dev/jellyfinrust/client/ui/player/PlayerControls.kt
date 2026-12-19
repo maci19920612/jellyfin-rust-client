@@ -240,8 +240,9 @@ fun endsAtLabel(nowMs: Long, remainingMs: Long, zone: TimeZone = TimeZone.curren
 private val WIDE_BAR = 820.dp
 private val MEDIUM_BAR = 720.dp
 private val PHONE_BAR = 640.dp
-private const val REWIND_MS = 10_000L
-private const val FAST_FORWARD_MS = 30_000L
+// The steps of the rewind and fast-forward buttons, here and in the system's media controls.
+internal const val REWIND_MS = 10_000L
+internal const val FAST_FORWARD_MS = 30_000L
 
 @Composable
 private fun ControlButton(icon: ImageVector, description: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {

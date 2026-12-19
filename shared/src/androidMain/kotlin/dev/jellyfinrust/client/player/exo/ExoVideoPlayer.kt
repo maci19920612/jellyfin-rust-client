@@ -42,6 +42,9 @@ import java.io.File
  * The Android player: Media3's ExoPlayer, bundled in the APK, decoding with the device's
  * hardware codecs. ExoPlayer lives on the main thread, so every call is posted there and
  * returns at once, as [VideoPlayer] asks.
+ *
+ * It plays on when the app is left or the screen goes off (kept alive by the playback service, and
+ * awake by ExoPlayer's own wake lock), without the picture meanwhile: see [setInBackground].
  */
 class ExoVideoPlayer(context: Context) : VideoPlayer {
     private val main = Handler(Looper.getMainLooper())
@@ -62,6 +65,9 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     private var volume = 100
     private var muted = false
 
+    /** The app is not on screen and the video track is off; only on the main thread. */
+    private var inBackground = false
+
     /** Audio and subtitle tracks by the ids handed out in [state]. */
     private var audio: List<Pair<Tracks.Group, Int>> = emptyList()
     private var text: List<Pair<Tracks.Group, Int>> = emptyList()
@@ -72,7 +78,8 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
         override fun onTracksChanged(tracks: Tracks) {
             // A video no decoder takes plays as sound alone, without an error: the same as a decode failure to the user (and the sound is stopped).
             val videoTracks = tracks.groups.count { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
-            if (videoWithoutDecoder(streamed, videoTracks, videoSelected = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))) {
+            // Not while the video is off for the background: whether it decodes is seen when it is back on.
+            if (!inBackground && videoWithoutDecoder(streamed, videoTracks, videoSelected = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))) {
                 current.update { it.copy(status = PlayerStatus.Error, error = "Playback failed: no decoder for the video", decodeFailure = true) }
                 exo?.stop()
                 return
@@ -158,6 +165,8 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
             .build()
         opened = true
         streamed = source is PlaybackSource.Remote
+        // The screen may be off while this plays: the processor stays awake, and for a stream the Wi-Fi too.
+        setWakeMode(if (streamed) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
         loaded = false
         // The last file's tracks are gone: the new file's are not known until it loads.
         audio = emptyList()
@@ -209,6 +218,18 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
                 setOverrideForType(TrackSelectionOverride(ref.first.mediaTrackGroup, ref.second))
             }
         }.build()
+    }
+
+    /**
+     * The app left the screen ([background]) or is back on it. Without a screen nobody sees the
+     * picture, and Media3 would go on decoding it into a stand-in surface (a fifth of this tablet's
+     * processor): the video track is switched off meanwhile and the sound plays on alone. Back on
+     * screen the track is switched on again, and Media3 starts the picture at the playing position.
+     */
+    fun setInBackground(background: Boolean) = onMain {
+        if (inBackground == background) return@onMain
+        inBackground = background
+        trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, background).build()
     }
 
     override fun stop() = onMain {

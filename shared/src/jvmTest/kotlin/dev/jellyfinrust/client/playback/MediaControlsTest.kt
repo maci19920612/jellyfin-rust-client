@@ -81,6 +81,28 @@ class MediaControlsTest {
     }
 
     @Test
+    fun theSessionsPlaylistHasThePlayingItemAfterThePreviousEpisodesStandIn() {
+        assertEquals(0, sessionItemIndex(null))
+        assertEquals(0, sessionItemIndex(playing))
+        assertEquals(0, sessionItemIndex(playing.copy(hasNext = true)))
+        assertEquals(1, sessionItemIndex(playing.copy(hasPrevious = true)))
+        assertEquals(1, sessionItemIndex(playing.copy(hasPrevious = true, hasNext = true)))
+    }
+
+    @Test
+    fun aSessionSeekInsideTheItemIsASeekAndOneToAnotherEntryChangesTheEpisode() {
+        val middle = playing.copy(hasPrevious = true, hasNext = true)
+        assertEquals(RemoteCommand.SeekTo(42_000), sessionSeekCommand(middle, itemIndex = 1, positionMs = 42_000))
+        assertEquals(RemoteCommand.SeekTo(0), sessionSeekCommand(middle, itemIndex = 1, positionMs = null)) // "to the start"
+        assertEquals(RemoteCommand.SeekTo(0), sessionSeekCommand(middle, itemIndex = 1, positionMs = -5))
+        assertEquals(RemoteCommand.Next, sessionSeekCommand(middle, itemIndex = 2, positionMs = null))
+        assertEquals(RemoteCommand.Previous, sessionSeekCommand(middle, itemIndex = 0, positionMs = null))
+        // Without a previous episode the playing item is the first entry.
+        assertEquals(RemoteCommand.SeekTo(7_000), sessionSeekCommand(playing.copy(hasNext = true), itemIndex = 0, positionMs = 7_000))
+        assertEquals(RemoteCommand.Next, sessionSeekCommand(playing.copy(hasNext = true), itemIndex = 1, positionMs = 0))
+    }
+
+    @Test
     fun noControlsTakeEverythingAndDoNothing() {
         val session = NoMediaControls.open { error("no command comes from nowhere") }
         session.update(playing)

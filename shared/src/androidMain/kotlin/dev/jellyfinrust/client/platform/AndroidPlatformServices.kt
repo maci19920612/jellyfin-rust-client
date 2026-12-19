@@ -6,6 +6,10 @@ import android.content.pm.ApplicationInfo
 import java.io.File
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -15,6 +19,8 @@ import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.playback.DeviceCapabilities
+import dev.jellyfinrust.client.playback.MediaControls
+import dev.jellyfinrust.client.player.session.AndroidMediaControls
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.player.exo.ExoVideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
@@ -64,6 +70,9 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
 
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)
 
+    /** The media notification and lock-screen controls, with the service that keeps playback going in the background. */
+    override val mediaControls: MediaControls = AndroidMediaControls(context)
+
     private val capabilities by lazy { androidDeviceCapabilities() }
     override fun deviceCapabilities(): DeviceCapabilities = capabilities
 
@@ -72,6 +81,19 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
     @Composable
     override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {
         val exo = player as? ExoVideoPlayer ?: return
+        // The activity is stopped when the app is left and when the screen goes off: the sound plays on, the picture is not decoded.
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(exo, lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> exo.setInBackground(false)
+                    Lifecycle.Event.ON_STOP -> exo.setInBackground(true)
+                    else -> Unit
+                }
+            }
+            lifecycle.addObserver(observer) // tells where the activity is now, too
+            onDispose { lifecycle.removeObserver(observer) }
+        }
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {

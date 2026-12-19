@@ -79,6 +79,7 @@ kotlin {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.media3.exoplayer)
             implementation(libs.media3.hls)
+            implementation(libs.media3.session) // the media notification and lock-screen controls
             implementation(libs.media3.ui)
         }
         iosMain.dependencies {

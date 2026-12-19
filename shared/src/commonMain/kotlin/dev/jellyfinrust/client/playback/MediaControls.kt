@@ -76,6 +76,23 @@ sealed interface RemoteCommand {
 }
 
 /**
+ * Android's media session sees the playing item in a playlist, between stand-ins for the episode
+ * before and after it (those that exist), so that the system offers its previous and next buttons.
+ * The place of the playing item in it.
+ */
+fun sessionItemIndex(now: NowPlaying?): Int = if (now?.hasPrevious == true) 1 else 0
+
+/** What a seek of the media session asks for: another entry of that playlist is the episode before or after; [positionMs] is null for "the start". */
+fun sessionSeekCommand(now: NowPlaying?, itemIndex: Int, positionMs: Long?): RemoteCommand {
+    val current = sessionItemIndex(now)
+    return when {
+        itemIndex > current -> RemoteCommand.Next
+        itemIndex < current -> RemoteCommand.Previous
+        else -> RemoteCommand.SeekTo((positionMs ?: 0).coerceAtLeast(0))
+    }
+}
+
+/**
  * Whether the media controls, which were last shown [shown] [elapsedMs] ago, must be shown [next].
  * They count a playing position on by themselves, so a position is news only when it is somewhere
  * else than they think (a seek, a stall): the player's twice-a-second positions are not.
