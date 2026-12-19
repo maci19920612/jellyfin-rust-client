@@ -74,7 +74,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * OpenGL or the render context runs on [queue], one step at a time, woken by mpv's update callback.
  * Without a layer, or while the app is in the background (where iOS forbids GPU work), nothing is
  * drawn; frames that still arrive without a layer are dropped, so playback never waits. In the
- * background the player switches the video track off, so no frames arrive there at all.
+ * background the player switches the video track off, so no frames arrive there at all. Its end
+ * keeps to that too: [stop] ends the drawing anywhere, [release] frees what the GPU holds only on screen.
  */
 internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
     private val queue = dispatch_queue_create("dev.jellyfinrust.mpv.render", null)
@@ -91,14 +92,21 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
     private var height = 0
     private var background = !IosAppState.inForeground
 
+    /** The render context of a renderer that has stopped ([stop]), until it is freed ([release]). */
+    private var retired: CPointer<mpv_render_context>? = null
+
     /** No frame of the current file was drawn yet. */
     private var black = true
     private var drawn = 0
+    private var gpuUses = 0
 
     /** The size frames are drawn at, in pixels, how many were, and whether the last one is gone: for tests. */
     internal val drawSize: Pair<Int, Int> get() = onQueue { width to height }
     internal val framesDrawn: Int get() = onQueue { drawn }
     internal val showsBlack: Boolean get() = onQueue { black }
+
+    /** How many times the GPU's context was taken, for whatever: for tests. */
+    internal val gpuWork: Int get() = onQueue { gpuUses }
 
     private fun <T : Any> onQueue(read: () -> T): T {
         lateinit var value: T
@@ -135,12 +143,9 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
      * be made for it, so the view should try again. In the background it only remembers the layer.
      */
     fun setLayer(target: CAEAGLLayer): Boolean = onQueue {
+        if (context == null) return@onQueue true // stopped: the view of a player that is gone
         layer = target
-        when {
-            context == null -> true
-            background -> true
-            else -> drawInLayer(target)
-        }
+        if (background) true else drawInLayer(target)
     }
 
     /** The view is gone: nothing may draw into its layer any more. A later view's layer stays. Doesn't wait. */
@@ -188,20 +193,44 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
         return ready
     }
 
-    /** Frees the render context. Call it once, before destroying the mpv handle, and not from mpv's threads. */
-    fun release() {
+    /**
+     * Stops drawing for good: no frame, layer or wake-up of mpv's does anything from here on. It uses
+     * no GPU, so it may be called in the background. Call it once, and not from mpv's threads.
+     */
+    fun stop() = dispatch_sync(queue) {
+        val c = context ?: return@dispatch_sync
+        context = null
+        layer = null
+        width = 0
+        height = 0
+        mpv_render_context_set_update_callback(c, null, null)
+        retired = c
+    }
+
+    /**
+     * Frees the render context and the buffers of a renderer that has stopped, before the mpv handle
+     * is destroyed. That is GPU work, for which iOS ends an app in the background: there nothing is
+     * done and the answer is false, to be asked again when the app is back on screen. The answer is
+     * true once, when it is done.
+     *
+     * Whether the app is in the background is read on the queue, where [setInBackground] sets it
+     * before the notification of it returns: so iOS waits for a release that has begun.
+     */
+    fun release(): Boolean {
+        var done = false
         dispatch_sync(queue) {
-            val c = context ?: return@dispatch_sync
-            context = null
-            layer = null
-            mpv_render_context_set_update_callback(c, null, null)
+            if (background) return@dispatch_sync
+            val c = retired
+            retired = null
             onGl {
-                mpv_render_context_free(c)
+                if (c != null) mpv_render_context_free(c)
                 deleteBuffers()
             }
+            done = true
         }
         // No callback runs after the context is freed; steps still queued hold this object themselves.
-        self.dispose()
+        if (done) self.dispose()
+        return done
     }
 
     /** Called on one of mpv's threads, which must not be held up. Wake-ups meanwhile become one step. */
@@ -209,7 +238,8 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
         if (stepsQueued.addAndFetch(1) > 1) return
         dispatch_async(queue) {
             stepsQueued.store(0)
-            if (context != null) onGl { step(redraw = false) }
+            // Not in the background, where the last frames of a video track being switched off still wake this: the GPU's context is not even taken there.
+            if (context != null && !background) onGl { step(redraw = false) }
         }
     }
 
@@ -277,6 +307,7 @@ internal class MpvGlRenderer(handle: CPointer<mpv_handle>) {
 
     /** Runs [block] with this renderer's GL context, leaving the thread without one: the queue's threads are shared. */
     private inline fun onGl(crossinline block: () -> Unit) = autoreleasepool {
+        gpuUses++
         EAGLContext.setCurrentContext(gl)
         try {
             block()

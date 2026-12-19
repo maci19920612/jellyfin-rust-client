@@ -22,6 +22,8 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
+import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSThread
 import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
 import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
@@ -41,6 +43,8 @@ import platform.posix.listen
 import platform.posix.sockaddr_in
 import platform.posix.socket
 import platform.posix.usleep
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,7 +53,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 /** Plays the 2 s test clip on the simulator through the bundled libmpv, without sound and with no view. */
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
 class IosMpvPlayerTest {
     private val clip = getenv("JFR_TEST_CLIP")?.toKString() ?: error("JFR_TEST_CLIP isn't set")
     private var player: IosMpvPlayer? = null
@@ -60,6 +64,7 @@ class IosMpvPlayerTest {
 
     @AfterTest
     fun release() {
+        post(UIApplicationWillEnterForegroundNotification) // a test that failed in the background: a release there waits for the return
         player?.release()
     }
 
@@ -239,6 +244,71 @@ class IosMpvPlayerTest {
     }
 
     @Test
+    fun aPlayerClosedInTheBackgroundStopsAtOnceAndFreesItsPictureOnlyBackOnScreen() = runBlocking<Unit> {
+        // The sleep timer ends playback with the phone locked: iOS ends an app that uses the GPU there.
+        val p = playing()
+        val view = MpvView(p.renderer)
+        view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
+        view.layoutSubviews()
+        val done = AtomicInt(0)
+        post(UIApplicationDidEnterBackgroundNotification)
+        val gpuWork = p.renderer.gpuWork
+        val ends = backgroundTime.ends
+        try {
+            NSThread {
+                p.release()
+                done.store(1)
+            }.start()
+            // The sound's part is over at once: the audio session and the time held for the background are given back.
+            withTimeout(3_000) { while (backgroundTime.ends == ends) delay(10) }
+            delay(500)
+            assertEquals(0, done.load(), "the release waits for the app to be back on screen")
+            assertEquals(gpuWork, p.renderer.gpuWork, "nothing touched the GPU in the background")
+            // The view's layout in the background (for the app switcher's picture) and a late call change nothing.
+            view.setFrame(CGRectMake(0.0, 0.0, 100.0, 200.0))
+            view.layoutSubviews()
+            p.open(PlaybackSource.Local(clip), emptyList(), 0)
+            assertEquals(gpuWork, p.renderer.gpuWork)
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        withTimeout(3_000) { while (done.load() == 0) delay(10) }
+        assertEquals(gpuWork + 1, p.renderer.gpuWork, "freed in one go, and nothing drawn for a player that is gone")
+        view.detach()
+    }
+
+    @Test
+    fun aPlayerClosedOnScreenIsGoneAtOnce() = runBlocking<Unit> {
+        val p = playing()
+        val took = measureTime { p.release() }
+        assertTrue(took < 3.seconds, "closing took $took")
+    }
+
+    @Test
+    fun aPlayerMadeWhileAnotherWaitsToBeFreedPlays() = runBlocking<Unit> {
+        // Back in the app after the sleep timer: the old player is freed on this return, while a new one starts.
+        val old = playing()
+        val done = AtomicInt(0)
+        post(UIApplicationDidEnterBackgroundNotification)
+        val ends = backgroundTime.ends
+        try {
+            NSThread {
+                old.release()
+                done.store(1)
+            }.start()
+            withTimeout(3_000) { while (backgroundTime.ends == ends) delay(10) }
+            assertEquals(0, done.load())
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        val new = newPlayer()
+        new.open(PlaybackSource.Local(clip), emptyList(), 0)
+        new.awaitState { it.status == PlayerStatus.Playing && it.videoWidth == 64 }
+        withTimeout(3_000) { while (done.load() == 0) delay(10) }
+        new.awaitState { it.status == PlayerStatus.Ended } // it plays on after the old one is gone
+    }
+
+    @Test
     fun aClosingPlayerLeavesTheSoundToTheOneThatReplacedIt() {
         val calls = mutableListOf<Boolean>()
         val users = AudioUsers { calls += it }
@@ -301,6 +371,7 @@ private class RecordingBackgroundTime : BackgroundTime {
     private val lock = platform.Foundation.NSLock()
     private val recorded = mutableListOf<String>()
     val calls: List<String> get() = locked { recorded.toList() }
+    val ends: Int get() = calls.count { it == "end" }
     override fun begin() = locked { recorded += "begin" }
     override fun end() = locked { recorded += "end" }
 

@@ -49,6 +49,7 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_sync
 import platform.posix.LC_NUMERIC
 import platform.posix.setlocale
+import platform.posix.usleep
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -223,13 +224,30 @@ class IosMpvPlayer(
     /**
      * Stops rendering, ends the commands and the event thread and destroys the handle, once nothing
      * can use it any more. It waits for all of that: call it off the main thread.
+     *
+     * In the background (the sleep timer ends playback with the phone locked) the last part waits
+     * for the app to be back on screen: freeing the picture's GPU objects there would have iOS end
+     * the app, and the handle can't go before them. What sounds ends at once, and the audio session
+     * is given back, so iOS may suspend the app; the thread that called sleeps until the return. A
+     * player made on that return shares nothing with this one but the audio session, which this one
+     * has left by then.
      */
     override fun release() {
         if (!released.compareAndSet(expectedValue = false, newValue = true)) return
         dispatch_sync(commands) {} // the command that is running; the ones behind it do nothing now
         mpv_wakeup(handle)
         dispatch_semaphore_wait(eventsEnded, DISPATCH_TIME_FOREVER)
-        renderer.release()
+        renderer.stop()
+        if (!renderer.release()) {
+            command("stop")
+            // mpv closes its sound output once it idles; the session is given back after that, as on screen.
+            var waits = 0
+            while (handle.property("idle-active") != "yes" && waits++ < IDLE_WAITS) usleep(RETRY_US)
+            session.deactivate()
+            backgroundTime.end()
+            // The session's notifications still tell the renderer when the app is back.
+            do usleep(RETRY_US) while (!renderer.release())
+        }
         session.close() // until now, as the renderer must know when the app leaves the screen
         mpv_terminate_destroy(handle)
         session.deactivate()
@@ -365,6 +383,12 @@ class IosMpvPlayer(
         const val POSITION_INTERVAL_S = 0.25
         val POSITION_INTERVAL = 250.milliseconds
         const val SUB_ADD_REPLY = 1uL
+
+        /** How often a player released in the background looks whether the app is back on screen. */
+        const val RETRY_US = 50_000u
+
+        /** A second at most for mpv to idle after a stop. */
+        const val IDLE_WAITS = 20
 
         val OBSERVED = listOf(
             "time-pos" to MpvConstants.FORMAT_DOUBLE,
