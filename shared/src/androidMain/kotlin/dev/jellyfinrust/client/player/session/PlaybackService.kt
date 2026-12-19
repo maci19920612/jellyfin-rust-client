@@ -17,6 +17,11 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.R
+import dev.jellyfinrust.client.playback.ServiceStartArrival
+import dev.jellyfinrust.client.playback.ServiceStop
+import dev.jellyfinrust.client.playback.playbackServiceOwesNotification
+import dev.jellyfinrust.client.playback.playbackServiceStartArrived
+import dev.jellyfinrust.client.playback.playbackServiceStop
 
 /**
  * Keeps the app playing while it is not on screen: a foreground service of type `mediaPlayback`,
@@ -77,21 +82,24 @@ class PlaybackService : MediaSessionService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        if (stopped) return START_NOT_STICKY
-        if (finished) {
-            // The start that [stop] found on its way. It may be a foreground service's (the play button of a notification
-            // that is gone by now), and it is for a playback that is over: it gets its notification, and nothing else.
-            enterAndLeaveForeground()
-            stop()
-            return START_NOT_STICKY
-        }
-        if (inForeground()) {
-            mayOwe = false
-            main.removeCallbacks(promiseDue)
-        } else {
-            mayOwe = true
-            main.removeCallbacks(promiseDue)
-            main.postDelayed(promiseDue, PROMISE_MS)
+        when (playbackServiceStartArrived(stopped, finished, ::inForeground)) {
+            ServiceStartArrival.Ignore -> return START_NOT_STICKY
+            ServiceStartArrival.NotifyAndStop -> {
+                // The start that [stop] found on its way. It may be a foreground service's (the play button of a notification
+                // that is gone by now), and it is for a playback that is over: it gets its notification, and nothing else.
+                enterAndLeaveForeground()
+                stop()
+                return START_NOT_STICKY
+            }
+            ServiceStartArrival.OwesNothing -> {
+                mayOwe = false
+                main.removeCallbacks(promiseDue)
+            }
+            ServiceStartArrival.MayOwe -> {
+                mayOwe = true
+                main.removeCallbacks(promiseDue)
+                main.postDelayed(promiseDue, PROMISE_MS)
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -120,7 +128,7 @@ class PlaybackService : MediaSessionService() {
         finished = true
         main.removeCallbacks(removedDue)
         // Asked before the sessions go, and Media3's notification with them: in the foreground now, it owes nothing.
-        val owes = mayOwe && !inForeground()
+        val owes = playbackServiceOwesNotification(mayOwe, inForeground())
         main.removeCallbacks(promiseDue)
         release()
         if (owes) enterAndLeaveForeground()
@@ -136,12 +144,14 @@ class PlaybackService : MediaSessionService() {
      * would show at each player closed after its end.
      */
     private fun stop() {
-        // No start has arrived yet (Android made the service a moment ago): that one is owed its notification, which [finish] gave it.
-        if (lastStartId == 0) {
-            stopped = true
-            return stopSelf()
+        stopped = when (playbackServiceStop(lastStartId)) {
+            // No start has arrived yet: that one is owed its notification, which [finish] gave it.
+            ServiceStop.Now -> {
+                stopSelf()
+                true
+            }
+            ServiceStop.UnlessAStartIsOnItsWay -> stopSelfResult(lastStartId)
         }
-        stopped = stopSelfResult(lastStartId)
         if (!stopped) Log.i(TAG, "The playback service is not stopped yet: a start is on its way to it")
     }
 
@@ -180,7 +190,7 @@ class PlaybackService : MediaSessionService() {
      */
     private fun keepForegroundPromise() {
         main.removeCallbacks(promiseDue)
-        if (mayOwe && !inForeground()) enterAndLeaveForeground()
+        if (playbackServiceOwesNotification(mayOwe, inForeground())) enterAndLeaveForeground()
         mayOwe = false
     }
 

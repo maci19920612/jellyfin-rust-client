@@ -142,6 +142,47 @@ class MediaControlsTest {
     }
 
     @Test
+    fun aStartThatFindsTheServiceOutOfTheForegroundMayOweANotification() {
+        assertEquals(ServiceStartArrival.MayOwe, playbackServiceStartArrived(stopped = false, finished = false) { false })
+    }
+
+    @Test
+    fun aStartThatFindsTheServiceInTheForegroundOwesNothing() {
+        // Media3's own, for every update of its notification: no wait begins, and one that runs is over.
+        assertEquals(ServiceStartArrival.OwesNothing, playbackServiceStartArrived(stopped = false, finished = false) { true })
+    }
+
+    @Test
+    fun aStartThatArrivesAfterTheEndGetsItsNotificationAndStopsTheService() {
+        // Whether Media3 still has it in the foreground is not asked: its sessions are gone.
+        assertEquals(ServiceStartArrival.NotifyAndStop, playbackServiceStartArrived(stopped = false, finished = true) { error("not asked") })
+    }
+
+    @Test
+    fun aStartThatArrivesAfterAndroidTookTheStopIsIgnored() {
+        assertEquals(ServiceStartArrival.Ignore, playbackServiceStartArrived(stopped = true, finished = true) { error("not asked") })
+        assertEquals(ServiceStartArrival.Ignore, playbackServiceStartArrived(stopped = true, finished = false) { error("not asked") })
+    }
+
+    @Test
+    fun onlyAServiceOutOfTheForegroundThatMayOweANotificationShowsTheEmptyOne() {
+        assertTrue(playbackServiceOwesNotification(mayOwe = true, inForeground = false))
+        // In the foreground its notification is seen: an item that ends there shows no empty one.
+        assertFalse(playbackServiceOwesNotification(mayOwe = true, inForeground = true))
+        // It was in the foreground at its last start, or has shown the empty one since: a player closed after its end shows none.
+        assertFalse(playbackServiceOwesNotification(mayOwe = false, inForeground = false))
+        assertFalse(playbackServiceOwesNotification(mayOwe = false, inForeground = true))
+    }
+
+    @Test
+    fun theServiceStopsOnlyWhenNoStartIsOnItsWayOnceOneHasArrived() {
+        assertEquals(ServiceStop.UnlessAStartIsOnItsWay, playbackServiceStop(lastStartId = 1))
+        assertEquals(ServiceStop.UnlessAStartIsOnItsWay, playbackServiceStop(lastStartId = 7))
+        // Before the first start there is no id to ask Android with.
+        assertEquals(ServiceStop.Now, playbackServiceStop(lastStartId = 0))
+    }
+
+    @Test
     fun noControlsTakeEverythingAndDoNothing() {
         val session = NoMediaControls.open { error("no command comes from nowhere") }
         session.update(playing)

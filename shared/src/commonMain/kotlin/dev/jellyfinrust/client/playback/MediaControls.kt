@@ -130,6 +130,64 @@ fun playbackServiceStart(status: NowPlayingStatus, running: Boolean, refused: Bo
  */
 fun foregroundLingerMs(status: NowPlayingStatus, pausedMs: Long): Long = if (status == NowPlayingStatus.Ended) 0 else pausedMs
 
+/** What Android's playback service does with a start that arrives at it. */
+enum class ServiceStartArrival {
+    /** Nothing: Android was told to stop the service, and took it. What arrives after that is nobody's. */
+    Ignore,
+
+    /**
+     * The service has finished and is still there because a start was on its way to it. That start may be a foreground
+     * service's and is for a playback that is over: it gets the empty notification, and the service stops.
+     */
+    NotifyAndStop,
+
+    /** The service is in the foreground: nothing is owed, for this start or an earlier one, and no wait goes on. */
+    OwesNothing,
+
+    /** The start may have promised Android a notification: the wait for one begins (again). */
+    MayOwe,
+}
+
+/**
+ * What Android's playback service does with a start that arrives. [stopped]: Android took the service's
+ * stop. [finished]: the service was told to end. [inForeground] is asked only of a service that is neither.
+ *
+ * Any start may be a foreground service's, which promises Android a notification within seconds. Android
+ * asks nothing of a service that is in the foreground when it is started, and entering it keeps every
+ * promise made before: so only a start that finds the service out of the foreground begins the wait.
+ */
+fun playbackServiceStartArrived(stopped: Boolean, finished: Boolean, inForeground: () -> Boolean): ServiceStartArrival = when {
+    stopped -> ServiceStartArrival.Ignore
+    finished -> ServiceStartArrival.NotifyAndStop
+    inForeground() -> ServiceStartArrival.OwesNothing
+    else -> ServiceStartArrival.MayOwe
+}
+
+/**
+ * Whether Android's playback service must show its empty notification now (when it ends, or when the wait
+ * after a start is over), so that Android has seen one: a start may have promised it ([mayOwe]), and the
+ * service is not [inForeground], where its notification is seen.
+ */
+fun playbackServiceOwesNotification(mayOwe: Boolean, inForeground: Boolean): Boolean = mayOwe && !inForeground
+
+/** How Android's playback service stops itself. */
+enum class ServiceStop {
+    /** Whatever is on its way (`stopSelf`). */
+    Now,
+
+    /** Only when the last start that arrived is the last that Android has sent (`stopSelfResult`): else Android leaves it running, and that start ends it. */
+    UnlessAStartIsOnItsWay,
+}
+
+/**
+ * How Android's playback service stops; [lastStartId] is the last start that arrived at it, 0 before the
+ * first. A start that has not arrived may have promised a notification that the service knows nothing of,
+ * and Android crashes the app when a service stops with the promise open: so the service stops only when
+ * none is on its way. Before the first start there is no id to ask with (Android made the service a
+ * moment ago): that start is owed its notification, which the service shows before it stops.
+ */
+fun playbackServiceStop(lastStartId: Int): ServiceStop = if (lastStartId == 0) ServiceStop.Now else ServiceStop.UnlessAStartIsOnItsWay
+
 /**
  * Whether the media controls, which were last shown [shown] [elapsedMs] ago, must be shown [next].
  * They count a playing position on by themselves, so a position is news only when it is somewhere
