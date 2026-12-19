@@ -18,6 +18,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import dev.jellyfinrust.client.platform.AppVisibility
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
@@ -46,7 +47,7 @@ import java.io.File
  * It plays on when the app is left or the screen goes off (kept alive by the playback service, and
  * awake by ExoPlayer's own wake lock), without the picture meanwhile: see [setInBackground].
  */
-class ExoVideoPlayer(context: Context) : VideoPlayer {
+class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : VideoPlayer {
     private val main = Handler(Looper.getMainLooper())
     private val current = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = current.asStateFlow()
@@ -67,6 +68,9 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
 
     /** The app is not on screen and the video track is off; only on the main thread. */
     private var inBackground = false
+
+    /** Ends the watch on [visibility]; only on the main thread. */
+    private var stopWatching: (() -> Unit)? = null
 
     /** Audio and subtitle tracks by the ids handed out in [state]. */
     private var audio: List<Pair<Tracks.Group, Int>> = emptyList()
@@ -125,6 +129,8 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
                     }
                 })
             }
+            // Where the app is now, and from now on: a player made while the app is away starts without its picture too.
+            stopWatching = visibility.observe { visible -> setInBackground(!visible) }
         }
     }
 
@@ -222,15 +228,17 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     }
 
     /**
-     * The app left the screen ([background]) or is back on it. Without a screen nobody sees the
-     * picture, and Media3 would go on decoding it into a stand-in surface (a fifth of this tablet's
-     * processor): the video track is switched off meanwhile and the sound plays on alone. Back on
-     * screen the track is switched on again, and Media3 starts the picture at the playing position.
+     * The app left the screen ([background]) or is back on it; on the main thread. Without a screen
+     * nobody sees the picture, and Media3 would go on decoding it into a stand-in surface (a fifth
+     * of this tablet's processor): the video track is switched off meanwhile and the sound plays on
+     * alone. Back on screen the track is switched on again, and Media3 starts the picture at the
+     * playing position.
      */
-    fun setInBackground(background: Boolean) = onMain {
-        if (inBackground == background) return@onMain
+    private fun setInBackground(background: Boolean) {
+        val player = exo ?: return
+        if (inBackground == background) return
         inBackground = background
-        trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, background).build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, background).build()
     }
 
     override fun stop() = onMain {
@@ -242,6 +250,8 @@ class ExoVideoPlayer(context: Context) : VideoPlayer {
     override fun release() {
         main.post {
             main.removeCallbacks(tick)
+            stopWatching?.invoke()
+            stopWatching = null
             exo?.release()
             exo = null
         }

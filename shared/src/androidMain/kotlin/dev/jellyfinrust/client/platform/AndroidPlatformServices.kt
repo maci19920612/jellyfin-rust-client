@@ -6,10 +6,6 @@ import android.content.pm.ApplicationInfo
 import java.io.File
 import android.os.Build
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -28,7 +24,11 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
-class AndroidPlatformServices(private val context: Context) : PlatformServices {
+class AndroidPlatformServices(
+    private val context: Context,
+    /** Tells the player when the app is on screen; made by the application before its first activity. */
+    private val visibility: AppVisibility,
+) : PlatformServices {
     override val dirs = AppDirs(Path(context.filesDir.absolutePath))
     override val deviceName: String = Build.MODEL
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
@@ -68,7 +68,7 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
             return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrNull()?.takeIf { it > 0 }?.coerceAtMost(3_600_000L) ?: 60_000L
         }
 
-    override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context)
+    override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context, visibility)
 
     /** The media notification and lock-screen controls, with the service that keeps playback going in the background. */
     override val mediaControls: MediaControls = AndroidMediaControls(context)
@@ -81,19 +81,6 @@ class AndroidPlatformServices(private val context: Context) : PlatformServices {
     @Composable
     override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {
         val exo = player as? ExoVideoPlayer ?: return
-        // The activity is stopped when the app is left and when the screen goes off: the sound plays on, the picture is not decoded.
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        DisposableEffect(exo, lifecycle) {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START -> exo.setInBackground(false)
-                    Lifecycle.Event.ON_STOP -> exo.setInBackground(true)
-                    else -> Unit
-                }
-            }
-            lifecycle.addObserver(observer) // tells where the activity is now, too
-            onDispose { lifecycle.removeObserver(observer) }
-        }
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {

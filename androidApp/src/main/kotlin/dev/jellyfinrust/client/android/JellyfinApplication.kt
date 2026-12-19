@@ -4,6 +4,7 @@ import android.app.Application
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.Startup
 import dev.jellyfinrust.client.platform.AndroidPlatformServices
+import dev.jellyfinrust.client.platform.AppVisibility
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -17,10 +18,13 @@ class JellyfinApplication : Application() {
     /** Building the graph starts with the process, in parallel with the activity and its first frame, not after them. */
     override fun onCreate() {
         super.onCreate()
+        visibility = AppVisibility(this) // here, on the main thread and before the first activity: it counts them from the start
         startup
     }
 
+    private lateinit var visibility: AppVisibility
+
     val startup: Deferred<Startup> by lazy {
-        appScope.async { AppGraph.startOrFail({ AndroidPlatformServices(this@JellyfinApplication) }, appScope) }
+        appScope.async { AppGraph.startOrFail({ AndroidPlatformServices(this@JellyfinApplication, visibility) }, appScope) }
     }
 }
