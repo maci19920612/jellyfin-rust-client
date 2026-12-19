@@ -733,7 +733,11 @@ class PlayerModel(
                 switchTo(current.value.next) // plays on, as the web player does
             }
             PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
-            PlayerStatus.Playing -> if (!reporting && !asleep) beginReport(state.positionMs) // played again after the end
+            // Played again after the end, or by itself after an error, which took the media controls away.
+            PlayerStatus.Playing -> if (!reporting && !asleep) {
+                playing?.let { showInControls(it.item) }
+                beginReport(state.positionMs)
+            }
             else -> Unit
         }
         if (state.status == PlayerStatus.Playing) {

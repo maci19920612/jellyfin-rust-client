@@ -616,8 +616,11 @@ class PlayerModelMediaControlsTest {
         play(PlayerStatus.Playing, positionMs = 20_000)
         fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
         runCurrent()
+        assertEquals(1, controls.closed)
         play(PlayerStatus.Playing, positionMs = 21_000)
         assertEquals(listOf("begin m1", "end 20000 ended=false", "begin m1"), reports)
+        assertEquals(2, controls.opened) // the controls are back with it
+        assertEquals(21_000, controls.shown.last().positionMs)
         m.close()
         m.dispose()
         assertEquals("end 21000 ended=false", reports.last())
