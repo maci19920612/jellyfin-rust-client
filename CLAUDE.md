@@ -71,8 +71,12 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
-  A failure (the next episode, a restarted stream, a playback error) takes the media controls away at once, with the error
-  left on the player screen; they come back when something is started there again.
+  A failure (the next episode, a restarted stream, a playback error) takes the media controls away, with the error
+  left on the player screen; they come back when something is started there again. A playback error sends the stop report
+  then, not when the player is closed. Whenever playback ends where the app may be in the background (a failure, the sleep
+  timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
+  at most; at once when none is on its way): on Android they are what keeps the app alive and on the network. Closing the
+  player on screen takes them away at once.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)
     and `SessionPlayer`, a stand-in player for the session that mirrors the model. ExoPlayer has its video track off while
     no activity is started (`AppVisibility`, made in `Application.onCreate`; an activity made again for a configuration
@@ -81,8 +85,11 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
     and Android may end it after that. It then lets go of the session, and another one is started when the session plays
     again (`playbackServiceStart`). Any start of the service may be a foreground service's (the play button of a paused
     notification is one), which Android crashes the app for if no notification follows: so a service that is not in the
-    foreground 2.5 s after a start, or stops owing one, enters and leaves the foreground with an empty notification, and one
-    that finds no session (the app died) also cancels the notification left behind. When the app is swiped from the recent
+    foreground 2.5 s after a start that found it out of the foreground, or stops owing one, enters and leaves the foreground
+    with an empty notification, and one that finds no session (the app died) also cancels the notification left behind.
+    (Media3 starts the service again for every update of its notification while it is in the foreground: those starts owe
+    nothing.) The service stops with `stopSelfResult`, so not while a start is still on its way to it: that start gets the
+    empty notification when it arrives, and then the service stops. When the app is swiped from the recent
     apps, the service and session stay until the stop report is sent (at most a few seconds). Check with `adb shell dumpsys media_session`, `dumpsys activity services dev.jellyfinrust.client`
     and `dumpsys notification`; send media keys with `adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE` while the screen is
     on. Not with `cmd media_session dispatch`: on Android 11 its empty caller package crashes Media3's session.
