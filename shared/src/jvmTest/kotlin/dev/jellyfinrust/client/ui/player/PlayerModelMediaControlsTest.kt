@@ -57,12 +57,13 @@ class PlayerModelMediaControlsTest {
         resolver: PlaybackResolver = PlaybackResolver { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") },
         artwork: suspend (BaseItemDto) -> Artwork? = { null },
         exitApp: () -> Boolean = { false },
+        afterStop: suspend () -> Unit = {},
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
         return PlayerModel(
             startId, resolver, { fake }, reporter, context = context, io = dispatcher, episodes = { _, _ -> series },
-            sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, exitApp = exitApp,
+            sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, afterStop = afterStop, exitApp = exitApp,
             mediaControls = controls, artwork = artwork, leave = { left++ },
         )
     }
@@ -329,10 +330,35 @@ class PlayerModelMediaControlsTest {
         controls.send(RemoteCommand.Stop)
         assertEquals("stop", fake.calls.last())
         assertEquals("end 20000 ended=false", reports.last())
-        assertEquals(1, controls.closed)
         assertEquals(1, left)
+        runCurrent()
+        assertEquals(1, controls.closed)
         m.dispose()
         assertEquals(1, controls.closed) // once
+    }
+
+    @Test
+    fun aStopFromTheSystemKeepsTheControlsPausedUntilTheStopReportIsSent() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        controls.send(RemoteCommand.Stop)
+        runCurrent()
+        // They are what keeps the app alive after it was swiped away: gone only when the server has the position.
+        assertEquals(0, controls.closed)
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        val before = controls.shown.size
+        controls.send(RemoteCommand.Play) // deaf meanwhile
+        play(PlayerStatus.Idle)
+        assertEquals("stop", fake.calls.last())
+        assertEquals(before, controls.shown.size)
+        m.dispose() // the screen is left at once; the wait goes on without it
+        runCurrent()
+        assertEquals(0, controls.closed)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
     }
 
     @Test

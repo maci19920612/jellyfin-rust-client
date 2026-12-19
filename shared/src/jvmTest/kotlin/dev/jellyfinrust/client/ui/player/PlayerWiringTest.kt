@@ -107,9 +107,11 @@ class PlayerWiringTest {
         withTimeout(2_000) { while (controls.shown.last().status != NowPlayingStatus.Playing) delay(10) }
         withContext(Dispatchers.Main) { controls.send(RemoteCommand.Stop) } // the app was swiped from the recent apps
         assertEquals(Route.Movie("m1"), graph.navigator.current.route)
+        // The controls keep the swiped-away app alive until the server has the stop report: they close after it, not before.
+        withTimeout(5_000) { while (controls.closed == 0) delay(10) }
+        assertEquals(1, server.requests.count { it.url.encodedPath == "/Sessions/Playing/Stopped" })
         assertEquals(1, controls.closed)
         withTimeout(5_000) { while (!player.released) delay(10) }
-        withTimeout(2_000) { while (server.requests.none { it.url.encodedPath == "/Sessions/Playing/Stopped" }) delay(10) }
         val stop = server.requests.single { it.url.encodedPath == "/Sessions/Playing/Stopped" }
         assertEquals(300_000_000, ApiJson.decodeFromString(PlaybackReport.serializer(), (stop.body as TextContent).text).positionTicks)
         scope.cancel()

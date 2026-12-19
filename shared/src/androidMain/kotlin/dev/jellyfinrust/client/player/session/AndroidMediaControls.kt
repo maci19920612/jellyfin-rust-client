@@ -175,8 +175,14 @@ class AndroidMediaControls(context: Context) : MediaControls {
         /** Whether a service was started as a foreground one since this was last asked. */
         fun takeForegroundPromise(): Boolean = foregroundPromised.also { foregroundPromised = false }
 
-        fun taskRemoved() {
-            current?.stopPlayback()
+        /**
+         * The app was removed from the recent apps: the playback is told to stop, and closes its session when its stop
+         * report is sent. The answer ends that playback's session whether it has or not; null when nothing plays.
+         */
+        fun taskRemoved(): (() -> Unit)? {
+            val playback = current ?: return null
+            playback.stopPlayback()
+            return playback::end
         }
     }
 }

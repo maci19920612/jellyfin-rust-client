@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.playback.Artwork
 import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.NowPlaying
+import dev.jellyfinrust.client.playback.NowPlayingStatus
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.RemoteCommand
 import dev.jellyfinrust.client.playback.mediaControlsOutdated
@@ -29,6 +30,7 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.ui.details.episodeLabel
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -106,7 +108,7 @@ class PlayerModel(
     private val sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** How long a "minute" of the sleep menu is; the platform shortens it in debug builds to test the timer. */
     private val sleepMinuteMs: Long = 60_000L,
-    /** Runs after the player stopped when the sleep timer ends: waits (bounded) for the stop report to reach the server. */
+    /** Runs after the player stopped when the sleep timer or the system ends playback: waits (bounded) for the stop report to reach the server. */
     private val afterStop: suspend () -> Unit = {},
     /** Quits the app when the sleep timer ends; false where the platform can't (the player is left instead). */
     private val exitApp: () -> Boolean = { false },
@@ -158,6 +160,9 @@ class PlayerModel(
     /** What the web would start the playing file on, until each track is chosen (by it or by the user). */
     private var defaults: DefaultTracks? = null
     private val sleepTimer = SleepTimer(scope, sleepClock, ::fallAsleep)
+
+    /** Where the media controls are told things: the screen's thread. */
+    private val mainDispatcher: CoroutineContext = context[ContinuationInterceptor] ?: Dispatchers.Main
 
     /**
      * Opened with the player and not with its first picture: the app is on screen now, and may be left before anything plays.
@@ -293,10 +298,41 @@ class PlayerModel(
     private fun onRemoteCommand(command: RemoteCommand) {
         if (controls == null) return
         if (command is RemoteCommand.SeekTo) return seekTo(command.ms)
+        if (command == RemoteCommand.Stop) return stopFromSystem()
         val action = remotePlayerAction(command, current.value.player.status) ?: return
         onAction(action)
-        // No screen may be there to leave the player, as it does after its own close button.
-        if (action == PlayerAction.Close) leave()
+    }
+
+    /**
+     * The system ends playback (the app was removed from the recent apps): as [close], and no screen
+     * may be there to leave the player. The media controls are what keeps the app alive now, so they
+     * stay, paused and deaf, until the stop report has reached the server ([afterStop] bounds the wait).
+     */
+    private fun stopFromSystem() {
+        endReport(latestPlayerState(), ended = false)
+        created.value?.stop()
+        leaveFullscreenIfMine()
+        val open = controls
+        val last = shown
+        closeControlsLater()
+        if (open != null) {
+            if (last != null && last.status != NowPlayingStatus.Paused) open.update(last.copy(status = NowPlayingStatus.Paused))
+            cleanup.launch(mainDispatcher) {
+                try {
+                    afterStop()
+                } finally {
+                    open.close()
+                }
+            }
+        }
+        leave()
+    }
+
+    /** The player is closed for the media controls, which whoever calls this closes a moment later. */
+    private fun closeControlsLater() {
+        controlsClosed = true
+        controls = null
+        artworkJob?.cancel()
     }
 
     private fun closeControls() {

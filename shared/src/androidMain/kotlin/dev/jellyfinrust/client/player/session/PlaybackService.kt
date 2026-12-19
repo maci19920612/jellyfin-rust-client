@@ -32,6 +32,9 @@ class PlaybackService : MediaSessionService() {
     private var promised = false
     private val promiseDue = Runnable { keepForegroundPromise() }
 
+    /** Ends the playback of a task that was removed, if that playback hasn't done so itself by then. */
+    private var removedDue = Runnable {}
+
     override fun onCreate() {
         super.onCreate()
         setListener(object : Listener {
@@ -50,10 +53,20 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = AndroidMediaControls.session
 
-    /** The app was swiped away from the recent apps: playback ends with it. */
+    /**
+     * The app was swiped away from the recent apps: playback ends with it. The playback closes its
+     * session, which stops this service, once its stop report has reached the server: until then the
+     * service in the foreground is what keeps Android from ending the app with the report unsent.
+     * A playback that doesn't close in time is closed here.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        AndroidMediaControls.taskRemoved()
-        finish()
+        val end = AndroidMediaControls.taskRemoved() ?: return finish()
+        main.removeCallbacks(removedDue)
+        removedDue = Runnable {
+            end()
+            finish()
+        }
+        main.postDelayed(removedDue, TASK_REMOVED_WAIT_MS)
     }
 
     /** Stops the service. From here on it is not the app's playback service: a playback that needs one starts another. */
@@ -65,6 +78,7 @@ class PlaybackService : MediaSessionService() {
 
     /** Android ended the service (the app sat in the background not playing), or [finish] did. */
     override fun onDestroy() {
+        main.removeCallbacks(removedDue)
         release()
         super.onDestroy()
     }
@@ -120,5 +134,8 @@ class PlaybackService : MediaSessionService() {
 
         /** Not Media3's own ids (1001 for the playback, 20938 for its own such notification). */
         const val PROMISE_NOTIFICATION_ID = 1002
+
+        /** Longer than a playback waits for its stop report (two reports' timeouts and a second). */
+        const val TASK_REMOVED_WAIT_MS = 10_000L
     }
 }
