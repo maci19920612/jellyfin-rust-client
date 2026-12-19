@@ -137,7 +137,8 @@ enum class ServiceStartArrival {
 
     /**
      * The service has finished and is still there because a start was on its way to it. That start may be a foreground
-     * service's and is for a playback that is over: it gets the empty notification, and the service stops.
+     * service's: it gets the empty notification, and the service stops. It may be for the playback that is over, or for
+     * one that began meanwhile, which starts another service once this one has stopped.
      */
     NotifyAndStop,
 
