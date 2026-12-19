@@ -72,12 +72,17 @@ class AndroidMediaControls(context: Context) : MediaControls {
                 session = null
             }
             val ended = mediaSession ?: return
-            service?.let {
-                it.removeSession(ended)
-                it.stopSelf()
+            try {
+                service?.let {
+                    // Asked first: the service refuses to remove a session it doesn't have (it started a moment ago, or lost it).
+                    if (it.isSessionAdded(ended)) it.removeSession(ended)
+                    it.stopSelf()
+                }
+            } finally {
+                // Whatever became of the service: a session that is not released keeps its id taken, and its notification.
+                ended.release()
+                player?.release()
             }
-            ended.release()
-            player?.release()
         }
 
         private fun startService() {
