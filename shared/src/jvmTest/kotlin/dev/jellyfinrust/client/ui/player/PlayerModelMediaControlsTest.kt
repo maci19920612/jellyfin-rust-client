@@ -452,6 +452,34 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
+    fun theSleepTimerWaitsForControlsThatAFailureLeftWaitingBeforeTheAppExits() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        var waits = 0
+        var exits = 0
+        // Only the failure's report is on its way: whoever asks after it finds nothing to wait for.
+        val m = model(afterStop = { if (waits++ == 0) sent.await() }, exitApp = { exits++; true })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        m.setSleepTimer(30)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        assertEquals(0, controls.closed)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(0, controls.closed)
+        assertEquals(0, exits) // not while the controls, on Android a service, are still there
+        assertFalse(m.ui.value.sleepExpired)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(1, exits)
+        assertTrue(m.ui.value.sleepExpired)
+        m.dispose()
+        assertEquals(1, controls.closed)
+        assertEquals(1, controls.opened)
+    }
+
+    @Test
     fun aFailureKeepsTheControlsPausedUntilTheLastStopReportIsSent() = runTest {
         val sent = CompletableDeferred<Unit>()
         val m = model(afterStop = { sent.await() })

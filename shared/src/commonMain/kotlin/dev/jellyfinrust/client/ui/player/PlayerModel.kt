@@ -765,8 +765,9 @@ class PlayerModel(
         neighboursJob?.cancel()
         val inControls = controls != null
         stopKeepingControls()
-        // The media controls wait for the report themselves, and are gone after it: on Android they are a service that the exit must not find running.
-        if (inControls) leavingJob?.join() else afterStop()
+        // The media controls wait for the report themselves, and are gone after it: on Android they are a service that the exit must not
+        // find running. So do those that a failure took away a moment ago and that still wait for its report.
+        if (inControls || leaving != null) leavingJob?.join() else afterStop()
         // Asks the screen to leave the player, which it does on its own time: exitApp follows at once, and the app's exit resets the back stack itself.
         current.update { it.copy(sleepExpired = true) }
         exitApp()
