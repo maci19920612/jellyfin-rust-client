@@ -109,7 +109,7 @@ class AndroidMediaControls(context: Context) : MediaControls {
         }
 
         /** Gives the session to the service that runs, or starts one when the playback needs it. */
-        private fun ensureService() {
+        fun ensureService() {
             val mine = mediaSession ?: return
             val running = service
             if (running != null) {
@@ -166,6 +166,14 @@ class AndroidMediaControls(context: Context) : MediaControls {
         /** [ended] stops or is destroyed: a session that needs a service from now on starts another. */
         fun detach(ended: PlaybackService) {
             if (service === ended) service = null
+        }
+
+        /**
+         * A service that had ended, and stayed until a start on its way had arrived, has stopped now. That start may
+         * have been the one of the playback that is shown now, which is left without a service: it starts one again.
+         */
+        fun serviceStopped() {
+            current?.ensureService()
         }
 
         /**

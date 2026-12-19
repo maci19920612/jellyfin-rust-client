@@ -85,10 +85,14 @@ class PlaybackService : MediaSessionService() {
         when (playbackServiceStartArrived(stopped, finished, ::inForeground)) {
             ServiceStartArrival.Ignore -> return START_NOT_STICKY
             ServiceStartArrival.NotifyAndStop -> {
-                // The start that [stop] found on its way. It may be a foreground service's (the play button of a notification
-                // that is gone by now), and it is for a playback that is over: it gets its notification, and nothing else.
+                // A start that [stop] found on its way, or one that came after it, while the service waited for that one. It
+                // may be a foreground service's (the play button of a notification that is gone by now): it gets its
+                // notification, and nothing else of a service that has ended.
                 enterAndLeaveForeground()
                 stop()
+                // It may also be the start of a playback that began meanwhile, which then has no service: it asks again,
+                // now that Android no longer gives its start to this one.
+                if (stopped) AndroidMediaControls.serviceStopped()
                 return START_NOT_STICKY
             }
             ServiceStartArrival.OwesNothing -> {
@@ -139,7 +143,8 @@ class PlaybackService : MediaSessionService() {
      * Stops the service, unless a start has reached Android that has not arrived here yet (a button of
      * the notification pressed this instant): that one may have promised a notification that nothing
      * here knows of, and Android crashes the app when a service stops with the promise open. Android
-     * then leaves the service running, and [onStartCommand] keeps the promise and stops it. A check
+     * then leaves the service running, and [onStartCommand] keeps the promise and stops it (so does it for
+     * every start that arrives until then, a later playback's too, which starts another service after it). A check
      * that costs nothing; the other way, an empty notification at every stop out of the foreground,
      * would show at each player closed after its end.
      */
