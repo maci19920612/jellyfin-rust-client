@@ -10,6 +10,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import dev.jellyfinrust.client.playback.NowPlaying
@@ -53,11 +54,14 @@ internal class SessionPlayer(looper: Looper, private val onCommand: (RemoteComma
     }
 
     override fun getState(): State {
-        val n = now ?: return State.Builder().build() // nothing to play yet: idle, and no command is offered
+        // Nothing to play yet: idle, and no command is offered but the app's own release.
+        val n = now ?: return State.Builder().setAvailableCommands(Player.Commands.Builder().add(Player.COMMAND_RELEASE).build()).build()
         val playing = n.status == NowPlayingStatus.Playing
         val commands = Player.Commands.Builder()
             .addAll(
                 Player.COMMAND_PLAY_PAUSE, Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA,
+                // The app's own, when the session has ended: without it SimpleBasePlayer.release() does nothing.
+                Player.COMMAND_RELEASE,
             )
             .addIf(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, n.durationMs > 0)
             .addIf(Player.COMMAND_SEEK_BACK, n.durationMs > 0)
@@ -117,6 +121,15 @@ internal class SessionPlayer(looper: Looper, private val onCommand: (RemoteComma
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> =
         send(sessionSeekCommand(now, mediaItemIndex, positionMs.takeIf { it != C.TIME_UNSET }))
+
+    /** The session has ended: nothing waits for an answer any more, and Media3 lets go of the listeners. */
+    override fun handleRelease(): ListenableFuture<*> {
+        handler.removeCallbacksAndMessages(null)
+        pending?.set(Unit)
+        pending = null
+        now = null
+        return Futures.immediateVoidFuture()
+    }
 
     /**
      * Hands [command] to the player screen. Until it answers with a new state ([show]), Media3 shows
