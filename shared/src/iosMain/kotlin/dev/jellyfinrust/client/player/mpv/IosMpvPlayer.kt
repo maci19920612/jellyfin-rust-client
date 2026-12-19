@@ -97,14 +97,20 @@ class IosMpvPlayer(
     @Volatile
     private var inBackground = !IosAppState.inForeground
     private val backgroundLock = NSLock()
+
+    /** [session] has told where the app is ([setInBackground]): that is newer than anything known from before. Under [backgroundLock]. */
+    private var toldWhereTheAppIs = false
     private val session: IosPlaybackSession = IosPlaybackSession(pause = { setPaused(true) }, onBackground = ::setInBackground)
 
     init {
         // The app may have left the screen (or come back) while this was being made, before [session] listened: nobody heard
-        // of it then. Under the lock, so that a notification that comes right now is not overwritten with what was true before it.
+        // of it then, so what was true when it began to listen is taken now. Unless it has told of a change since: that
+        // stands, and nothing known from before it may bring the picture back in the background.
         locked {
-            inBackground = !IosAppState.inForeground
-            renderer.setInBackground(inBackground)
+            if (!toldWhereTheAppIs) {
+                inBackground = session.beganInBackground
+                renderer.setInBackground(inBackground)
+            }
         }
         NSThread {
             runEvents()
@@ -177,6 +183,7 @@ class IosMpvPlayer(
      * the track is on, so the first new frame has somewhere to go.
      */
     private fun setInBackground(background: Boolean) = locked {
+        toldWhereTheAppIs = true
         inBackground = background
         if (background) {
             submit { setProperty("vid", videoTrack()) }

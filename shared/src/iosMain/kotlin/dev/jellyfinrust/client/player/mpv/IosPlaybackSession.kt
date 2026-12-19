@@ -2,6 +2,7 @@
 
 package dev.jellyfinrust.client.player.mpv
 
+import dev.jellyfinrust.client.platform.IosAppState
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
@@ -25,8 +26,6 @@ import platform.Foundation.NSLock
 import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
-import platform.UIKit.UIApplicationDidEnterBackgroundNotification
-import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.darwin.NSObjectProtocol
 
 /**
@@ -44,10 +43,16 @@ internal class IosPlaybackSession(pause: () -> Unit, onBackground: (Boolean) -> 
         observe(AVAudioSessionRouteChangeNotification) {
             if (it.number(AVAudioSessionRouteChangeReasonKey) == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) pause()
         },
-        // Handled before the notification returns: the app may not use the GPU after that.
-        observe(UIApplicationDidEnterBackgroundNotification) { onBackground(true) },
-        observe(UIApplicationWillEnterForegroundNotification) { onBackground(false) },
     )
+
+    /** Told before iOS's notification returns: the app may not use the GPU after that. */
+    private val appState = IosAppState.observe { foreground -> onBackground(!foreground) }
+
+    /**
+     * Whether the app was in the background when this began to listen. Whatever changed since was
+     * told to `onBackground`; what changed before never is.
+     */
+    val beganInBackground: Boolean get() = !appState.inForeground
 
     private fun observe(name: String?, block: (NSNotification) -> Unit): NSObjectProtocol =
         center.addObserverForName(name, `object` = null, queue = null) { it?.let(block) }
@@ -62,7 +67,10 @@ internal class IosPlaybackSession(pause: () -> Unit, onBackground: (Boolean) -> 
     fun deactivate() = audioUsers.remove(this)
 
     /** Stops listening. */
-    fun close() = observers.forEach(center::removeObserver)
+    fun close() {
+        observers.forEach(center::removeObserver)
+        appState.stop()
+    }
 }
 
 /**
