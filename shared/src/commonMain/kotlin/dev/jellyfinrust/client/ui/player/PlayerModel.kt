@@ -362,8 +362,12 @@ class PlayerModel(
     private fun takeControlsAway() {
         val open = controls ?: return
         val last = shown
+        // Where the controls have counted to by themselves since they were last told a position.
+        val at = if (last?.status == NowPlayingStatus.Playing) last.positionMs + (sleepClock() - shownAtMs).coerceAtLeast(0) else last?.positionMs ?: 0
         forgetControls()
-        if (last != null && last.status != NowPlayingStatus.Paused) open.update(last.copy(status = NowPlayingStatus.Paused))
+        if (last != null && last.status != NowPlayingStatus.Paused) {
+            open.update(last.copy(status = NowPlayingStatus.Paused, positionMs = if (last.durationMs > 0) at.coerceAtMost(last.durationMs) else at))
+        }
         leaving = open
         // Not in [scope]: the wait goes on when the screen is left meanwhile.
         leavingJob = cleanup.launch(mainDispatcher, CoroutineStart.UNDISPATCHED) {

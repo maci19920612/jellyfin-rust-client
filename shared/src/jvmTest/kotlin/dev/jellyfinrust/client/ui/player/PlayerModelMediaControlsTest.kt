@@ -414,6 +414,9 @@ class PlayerModelMediaControlsTest {
         // The screen may be off: the controls are what keeps the app alive and on the network until the server has the position.
         assertEquals(0, controls.closed)
         assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        // Where they had counted to by themselves, not back where they were last told: that was 20 s again when the
+        // screen's controls hid 3 s in (this player stands still), 27 s before the timer.
+        assertEquals(47_000, controls.shown.last().positionMs)
         assertEquals(0, exits)
         assertFalse(m.ui.value.sleepExpired)
         val before = controls.shown.size
@@ -458,6 +461,7 @@ class PlayerModelMediaControlsTest {
         runCurrent()
         assertEquals(0, controls.closed) // in the background they are what keeps the app alive while the report is on its way
         assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        assertEquals(20_000, controls.shown.last().positionMs)
         val before = controls.shown.size
         val calls = fake.calls.size
         controls.send(RemoteCommand.Play) // deaf meanwhile
