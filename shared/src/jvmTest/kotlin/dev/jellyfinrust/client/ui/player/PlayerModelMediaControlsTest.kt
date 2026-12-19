@@ -400,6 +400,128 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
+    fun theSleepTimerKeepsTheControlsPausedUntilTheStopReportIsSent() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        var exits = 0
+        val m = model("e1", afterStop = { sent.await() }, exitApp = { exits++; true })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        m.setSleepTimer(30)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("stop", fake.calls.last())
+        assertEquals("end 20000 ended=false", reports.last())
+        // The screen may be off: the controls are what keeps the app alive and on the network until the server has the position.
+        assertEquals(0, controls.closed)
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        assertEquals(0, exits)
+        assertFalse(m.ui.value.sleepExpired)
+        val before = controls.shown.size
+        controls.send(RemoteCommand.Play) // deaf meanwhile
+        play(PlayerStatus.Idle)
+        assertEquals("stop", fake.calls.last())
+        assertEquals(before, controls.shown.size)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(1, exits) // after the controls are gone
+        assertTrue(m.ui.value.sleepExpired)
+        m.dispose()
+        assertEquals(1, controls.closed) // once
+        assertEquals(1, controls.opened)
+    }
+
+    @Test
+    fun theSleepTimersControlsWaitForTheStopReportWhenThePlayerIsLeftMeanwhile() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        m.setSleepTimer(30)
+        advanceTimeBy(30_000)
+        runCurrent()
+        m.dispose() // the user is back and leaves the player; the wait goes on without it
+        runCurrent()
+        assertEquals(0, controls.closed)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
+    fun aFailureKeepsTheControlsPausedUntilTheLastStopReportIsSent() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        assertEquals(0, controls.closed) // in the background they are what keeps the app alive while the report is on its way
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        val before = controls.shown.size
+        val calls = fake.calls.size
+        controls.send(RemoteCommand.Play) // deaf meanwhile
+        controls.send(RemoteCommand.Stop)
+        runCurrent()
+        assertEquals(before, controls.shown.size)
+        assertEquals(calls, fake.calls.size)
+        assertEquals(0, left)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        m.dispose()
+        assertEquals(1, controls.closed)
+    }
+
+    @Test
+    fun controlsThatWaitForAStopReportMakeWayWhenSomethingIsStartedAgain() = runTest {
+        var down = false
+        val sent = CompletableDeferred<Unit>()
+        val m = model(
+            resolver = { id -> if (down) error("no server") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") },
+            afterStop = { sent.await() },
+        )
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        down = true
+        m.selectSubtitle(-1)
+        runCurrent()
+        assertEquals("no server", m.ui.value.error)
+        assertEquals(0, controls.closed)
+        down = false
+        m.selectSubtitle(-1) // the user is back before the report is through, and asks again
+        runCurrent()
+        assertEquals(1, controls.closed) // the old ones first: one playback is shown at a time
+        assertEquals(2, controls.opened)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed) // the wait that is over closes nothing of the new ones
+        play(PlayerStatus.Playing, positionMs = 20_500)
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        m.dispose()
+        assertEquals(2, controls.closed)
+    }
+
+    @Test
+    fun closingThePlayerOnScreenLeavesControlsThatWaitForAStopReportToTheirWait() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "x")
+        runCurrent()
+        m.close()
+        m.dispose()
+        runCurrent()
+        assertEquals(0, controls.closed)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(1, controls.opened)
+    }
+
+    @Test
     fun aPlaybackErrorTakesTheControlsAwayAndStaysOnScreen() = runTest {
         val m = model()
         runCurrent()

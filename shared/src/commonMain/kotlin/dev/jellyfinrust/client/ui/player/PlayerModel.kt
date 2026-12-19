@@ -33,6 +33,7 @@ import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -173,6 +174,10 @@ class PlayerModel(
     /** The player was closed: the media controls don't come back. */
     private var controlsClosed = false
 
+    /** Media controls that were taken away and stay, paused and deaf, until the stop report is sent; and that wait. */
+    private var leaving: MediaControls.Session? = null
+    private var leavingJob: Job? = null
+
     /** The item the media controls show, with its picture once that is loaded. */
     private var shownItem: BaseItemDto? = null
     private var shownArtwork: Artwork? = null
@@ -266,7 +271,10 @@ class PlayerModel(
     /** The media controls show [item] from now on; its picture follows when it has loaded. A restarted stream's item keeps the one it has. */
     private fun showInControls(item: BaseItemDto) {
         // A failure took them away, and the user started something from the player screen: they are back with what plays.
-        if (controls == null && !controlsClosed) controls = mediaControls.open(::onRemoteCommand)
+        if (controls == null && !controlsClosed) {
+            closeLeaving() // one playback is shown at a time: the one that failed makes way now
+            controls = mediaControls.open(::onRemoteCommand)
+        }
         if (shownItem?.id == item.id) return
         shownItem = item
         shownArtwork = null
@@ -306,52 +314,71 @@ class PlayerModel(
     /**
      * The system ends playback (the app was removed from the recent apps): as [close], and no screen
      * may be there to leave the player. The media controls are what keeps the app alive now, so they
-     * stay, paused and deaf, until the stop report has reached the server ([afterStop] bounds the wait).
+     * stay until the stop report has reached the server (see [takeControlsAway]).
      */
     private fun stopFromSystem() {
-        endReport(latestPlayerState(), ended = false)
-        created.value?.stop()
-        leaveFullscreenIfMine()
-        val open = controls
-        val last = shown
-        closeControlsLater()
-        if (open != null) {
-            if (last != null && last.status != NowPlayingStatus.Paused) open.update(last.copy(status = NowPlayingStatus.Paused))
-            cleanup.launch(mainDispatcher) {
-                try {
-                    afterStop()
-                } finally {
-                    open.close()
-                }
-            }
-        }
+        stopKeepingControls()
         leave()
     }
 
-    /** The player is closed for the media controls, which whoever calls this closes a moment later. */
-    private fun closeControlsLater() {
-        controlsClosed = true
-        controls = null
-        artworkJob?.cancel()
-    }
-
-    private fun closeControls() {
+    /**
+     * Ends playback for good where the app may be in the background (the system's stop, the sleep
+     * timer): the end is reported and the sound stops at once, and the media controls go when the
+     * report is sent, not before (see [takeControlsAway]).
+     */
+    private fun stopKeepingControls() {
+        endReport(latestPlayerState(), ended = false)
+        created.value?.stop()
+        leaveFullscreenIfMine()
         controlsClosed = true
         takeControlsAway()
     }
 
-    /**
-     * Nothing plays and nothing will by itself (a failure), so the media controls go away now and not
-     * with the screen: the app may be in the background, where they would offer a play button that
-     * does nothing and keep the app alive. [showInControls] brings them back when something plays again.
-     */
-    private fun takeControlsAway() {
+    /** The user closes the player, on screen: the media controls go at once. */
+    private fun closeControls() {
+        controlsClosed = true
         val open = controls ?: return
+        forgetControls()
+        open.close()
+    }
+
+    /** The media controls are no longer told or asked anything; whoever calls this closes them. */
+    private fun forgetControls() {
         controls = null
         artworkJob?.cancel()
         shownItem = null // its picture is asked for again if it is shown again
         shownArtwork = null
         shown = null
+    }
+
+    /**
+     * Nothing plays and nothing will by itself (a failure, the sleep timer, the system's stop), so the
+     * media controls go away now and not with the screen: the app may be in the background, where
+     * they would offer a play button that does nothing and keep the app alive. But there they are
+     * also all that keeps the app alive (and on the network) while the stop report is on its way: so
+     * they stay, paused and deaf, until it has reached the server ([afterStop] bounds the wait), which
+     * is at once when nothing is on its way. [showInControls] brings them back when something plays again.
+     */
+    private fun takeControlsAway() {
+        val open = controls ?: return
+        val last = shown
+        forgetControls()
+        if (last != null && last.status != NowPlayingStatus.Paused) open.update(last.copy(status = NowPlayingStatus.Paused))
+        leaving = open
+        // Not in [scope]: the wait goes on when the screen is left meanwhile.
+        leavingJob = cleanup.launch(mainDispatcher, CoroutineStart.UNDISPATCHED) {
+            try {
+                afterStop()
+            } finally {
+                closeLeaving(open)
+            }
+        }
+    }
+
+    /** Closes the controls that waited for a stop report, unless they are closed already. */
+    private fun closeLeaving(open: MediaControls.Session? = leaving) {
+        if (open == null || leaving !== open) return
+        leaving = null
         open.close()
     }
 
@@ -715,14 +742,19 @@ class PlayerModel(
         if (minutes == null) sleepTimer.cancel() else sleepTimer.start(minutes * sleepMinuteMs)
     }
 
-    /** The timer ran out: stop playback and send its stop report (waiting for it), then exit the app, or leave the player where it can't. */
+    /**
+     * The timer ran out: stop playback and send its stop report (waiting for it, with the media controls kept
+     * meanwhile: the app may be in the background), then exit the app, or leave the player where it can't.
+     */
     private suspend fun fallAsleep() {
         asleep = true
         switchJob?.cancel()
         reopenJob?.cancel()
         neighboursJob?.cancel()
-        close()
-        afterStop()
+        val inControls = controls != null
+        stopKeepingControls()
+        // The media controls wait for the report themselves, and are gone after it: on Android they are a service that the exit must not find running.
+        if (inControls) leavingJob?.join() else afterStop()
         // Asks the screen to leave the player, which it does on its own time: exitApp follows at once, and the app's exit resets the back stack itself.
         current.update { it.copy(sleepExpired = true) }
         exitApp()
@@ -888,7 +920,7 @@ class PlayerModel(
     /**
      * There is no player, or nothing to play (at the start, or of the next episode or a restarted
      * stream): the error stays on screen until the user leaves or starts something else there. The
-     * media controls go away meanwhile (see [takeControlsAway]).
+     * media controls go away meanwhile, once the last stop report is sent (see [takeControlsAway]).
      */
     private fun fail(message: String) {
         current.update { it.copy(error = message, controlsVisible = true) }
