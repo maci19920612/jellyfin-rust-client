@@ -29,6 +29,11 @@ class FakeVideoPlayer(private val releaseDelayMs: Long = 0, override val losesSi
     override fun setMuted(muted: Boolean) { calls += "muted=$muted" }
     override fun selectAudio(id: Int) { calls += "audio=$id" }
     override fun selectSubtitle(id: Int?) { calls += "subtitle=$id" }
+    /** Not among [calls]: the screen sets it by itself. */
+    @Volatile
+    var raisedBy = 0f
+
+    override fun setSubtitleLift(lift: Float) { raisedBy = lift }
     override fun stop() { calls += "stop"; stopState?.let { state.value = it } }
     override fun release() {
         if (releaseDelayMs > 0) Thread.sleep(releaseDelayMs)

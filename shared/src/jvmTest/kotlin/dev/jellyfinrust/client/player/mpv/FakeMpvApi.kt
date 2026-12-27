@@ -21,6 +21,9 @@ class FakeMpvApi(private val wakeupsPerEvent: Int = 1) {
     @Volatile var destroyedWhileWaiting = false
         private set
 
+    /** The properties set, in order, as "name=value". */
+    val properties = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     val api: MpvApi = Proxy.newProxyInstance(MpvApi::class.java.classLoader, arrayOf(MpvApi::class.java)) { proxy, method, args ->
         when (method.name) {
             "toString" -> "FakeMpvApi"
@@ -45,6 +48,10 @@ class FakeMpvApi(private val wakeupsPerEvent: Int = 1) {
             }
             "mpv_render_context_update" -> 0L
             "mpv_get_property_string" -> null
+            "mpv_set_property_string" -> {
+                properties += "${args[1]}=${args[2]}"
+                0
+            }
             "mpv_error_string" -> "fake error"
             "mpv_render_context_set_update_callback", "mpv_render_context_free", "mpv_free" -> null
             else -> 0

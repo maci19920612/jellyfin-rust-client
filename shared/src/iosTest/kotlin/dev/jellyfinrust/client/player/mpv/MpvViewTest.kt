@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.player.mpv
 
+import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerStatus
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -8,8 +9,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.writeString
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSTemporaryDirectory
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.posix.getenv
@@ -52,6 +58,29 @@ class MpvViewTest {
         assertEquals(0 to 0, player.renderer.drawSize)
         player.release()
         view.detach() // the view may go after the player
+    }
+
+    @Test
+    fun raisingTheSubtitlesDrawsAPausedPictureAgain() = runBlocking<Unit> {
+        val srt = Path(NSTemporaryDirectory(), "lift.srt")
+        SystemFileSystem.sink(srt).buffered().use { it.writeString("1\n00:00:00,000 --> 00:00:02,000\nHello\n") }
+        val player = newPlayer()
+        val view = MpvView(player.renderer)
+        view.contentScaleFactor = 1.0
+        view.setFrame(CGRectMake(0.0, 0.0, 200.0, 100.0))
+        view.layoutSubviews()
+        player.setPaused(true)
+        player.open(PlaybackSource.Local(getenv("JFR_TEST_CLIP")!!.toKString()), listOf(ExternalSubtitle(srt.toString(), "Test", "eng")), 0)
+        val track = withTimeout(10_000) { player.state.first { it.status == PlayerStatus.Paused && it.videoWidth > 0 && it.subtitleTracks.isNotEmpty() } }.subtitleTracks.single()
+        player.selectSubtitle(track.id)
+        withTimeout(10_000) { player.state.first { s -> s.subtitleTracks.any { it.selected } } }
+        delay(500)
+        assertEquals("100", player.subtitlePosition)
+        val before = player.renderer.framesDrawn
+        player.setSubtitleLift(0.25f)
+        withTimeout(5_000) { while (player.subtitlePosition != "75" || player.renderer.framesDrawn == before) delay(20) }
+        player.setSubtitleLift(0f)
+        withTimeout(5_000) { while (player.subtitlePosition != "100") delay(20) }
     }
 
     @Test

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.accessibility.CaptioningManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -12,13 +13,19 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import dev.jellyfinrust.client.platform.AppVisibility
+import dev.jellyfinrust.client.playback.CueAnchor
+import dev.jellyfinrust.client.playback.CuePlace
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
@@ -31,14 +38,17 @@ import dev.jellyfinrust.client.playback.externalTrackId
 import dev.jellyfinrust.client.playback.isDecodeFailureCode
 import dev.jellyfinrust.client.playback.externalTrackIndex
 import dev.jellyfinrust.client.playback.isExternalTrack
+import dev.jellyfinrust.client.playback.liftCues
 import dev.jellyfinrust.client.playback.subtitleMimeType
 import dev.jellyfinrust.client.playback.videoBufferBytes
 import dev.jellyfinrust.client.playback.videoWithoutDecoder
+import dev.jellyfinrust.client.playback.wrappedLines
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * The Android player: Media3's ExoPlayer, bundled in the APK, decoding with the device's
@@ -76,6 +86,14 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
     /** Audio and subtitle tracks by the ids handed out in [state]. */
     private var audio: List<Pair<Tracks.Group, Int>> = emptyList()
     private var text: List<Pair<Tracks.Group, Int>> = emptyList()
+
+    /** How far the subtitles are raised, and the view showing them while there is one; only on the main thread. */
+    private var lift = 0f
+    @OptIn(UnstableApi::class)
+    private var subtitleView: SubtitleView? = null
+    private val cueListener = object : Player.Listener {
+        override fun onCues(cueGroup: CueGroup) = showCues()
+    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = publish()
@@ -242,6 +260,69 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, background).build()
     }
 
+    override fun setSubtitleLift(lift: Float) = onMain {
+        if (lift == this@ExoVideoPlayer.lift) return@onMain
+        this@ExoVideoPlayer.lift = lift
+        showCues()
+    }
+
+    /** Shows the picture and the subtitles in [view]; on the main thread. */
+    @OptIn(UnstableApi::class)
+    fun attach(view: PlayerView) {
+        val player = exo ?: return
+        view.player = player
+        subtitleView = view.subtitleView
+        // After the view's own listener, which shows the cues as they are: the raised ones replace those before anything is drawn.
+        // Removed first, as one still there from an older view would keep its place before this view's listener.
+        player.removeListener(cueListener)
+        player.addListener(cueListener)
+        showCues()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun detach(view: PlayerView) {
+        // The view of an activity made again may be attached before the old one goes.
+        if (subtitleView === view.subtitleView) {
+            exo?.removeListener(cueListener)
+            subtitleView = null
+        }
+        view.player = null
+    }
+
+    /** Moves the cues at the bottom and no others. The view's own padding would move the positioned ones too, and shrink the text. */
+    @OptIn(UnstableApi::class)
+    private fun showCues() {
+        val view = subtitleView ?: return
+        val cues = exo?.currentCues?.cues ?: return
+        val captions = view.context.getSystemService(CaptioningManager::class.java)
+        val fontScale = if (captions?.isEnabled == true) captions.fontScale else 1f // as the view sizes its text
+        val textSize = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * fontScale
+        val charsPerWidth = view.width / (view.height * textSize * CHAR_WIDTH).coerceAtLeast(1f)
+        val bottoms = liftCues(cues.map { cuePlace(it, charsPerWidth) }, lift, textSize * LINE_SPACING)
+        view.setCues(
+            cues.mapIndexed { i, cue ->
+                bottoms[i]?.let { cue.buildUpon().setLine(it, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END).build() } ?: cue
+            },
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun cuePlace(cue: Cue, charsPerWidth: Float) = CuePlace(
+        line = cue.line.takeIf { it != Cue.DIMEN_UNSET },
+        lineIsNumber = cue.lineType == Cue.LINE_TYPE_NUMBER,
+        lineAnchor = when (cue.lineAnchor) {
+            Cue.ANCHOR_TYPE_START -> CueAnchor.Start
+            Cue.ANCHOR_TYPE_MIDDLE -> CueAnchor.Middle
+            Cue.ANCHOR_TYPE_END -> CueAnchor.End
+            else -> null
+        },
+        position = cue.position.takeIf { it != Cue.DIMEN_UNSET },
+        sized = cue.size != Cue.DIMEN_UNSET,
+        vertical = cue.verticalType != Cue.TYPE_UNSET,
+        imageHeight = if (cue.bitmap == null) null else cue.bitmapHeight.takeIf { it != Cue.DIMEN_UNSET } ?: 1f,
+        textLines = wrappedLines(cue.text?.toString().orEmpty(), (charsPerWidth * if (cue.size != Cue.DIMEN_UNSET) cue.size else 1f).toInt()),
+    )
+
     override fun stop() = onMain {
         stop()
         opened = false
@@ -285,7 +366,7 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
             muted = muted,
             audioTracks = list(audio),
             subtitleTracks = list(text),
-            videoWidth = player.videoSize.width,
+            videoWidth = (player.videoSize.width * player.videoSize.pixelWidthHeightRatio).roundToInt(), // as shown
             videoHeight = player.videoSize.height,
             waitsForSound = exoWaitsForSound(player.playbackState, player.playWhenReady, player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE),
         )
@@ -293,6 +374,12 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
 
     private companion object {
         const val TICK_MS = 500L
+
+        /** The height of a line of the subtitle view's text, in text sizes. */
+        const val LINE_SPACING = 1.33f
+
+        /** The width of a character of it, in text sizes: rather too wide, so that text which may wrap counts as wrapped. */
+        const val CHAR_WIDTH = 0.6f
     }
 }
 

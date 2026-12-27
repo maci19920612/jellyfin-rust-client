@@ -93,8 +93,8 @@ class AndroidPlatformServices(
                 }
             },
             // The ExoPlayer is built on the main thread just after the player object: attach it once it exists.
-            update = { view -> if (view.player == null) view.post { view.player = exo.exo } },
-            onRelease = { view -> view.player = null },
+            update = { view -> if (view.player == null) view.post { exo.attach(view) } },
+            onRelease = { view -> exo.detach(view) },
             modifier = modifier,
         )
     }

@@ -88,6 +88,12 @@ interface VideoPlayer {
 
     /** `null` turns subtitles off. */
     fun selectSubtitle(id: Int?)
+
+    /**
+     * Raises the subtitles at the bottom of the picture by [lift], a part (0..1) of its height, so the controls don't cover them
+     * (see [subtitleLift]); 0 puts them back. Those with a place of their own, as signs in ASS files, stay.
+     */
+    fun setSubtitleLift(lift: Float)
     fun stop()
     fun release()
 }

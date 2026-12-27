@@ -71,6 +71,19 @@ class PlayerScreenPositionUiTest {
     }
 
     @Test
+    fun thePlayerRaisesItsSubtitlesWhileTheControlsShow() = runComposeUiTest {
+        val fake = FakeVideoPlayer()
+        val resolved = ResolvedPlayback(movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v"), emptyList(), 0, "ms1")
+        val model = PlayerModel("m1", PlaybackResolver { resolved }, { fake }, quiet, context = Dispatchers.Unconfined, io = Dispatchers.Unconfined)
+        setContent { JellyfinTheme { PlayerScreen(model, surface = { _, _ -> }, onClose = {}) } }
+        fake.state.value = PlayerState(status = PlayerStatus.Playing, durationMs = 600_000)
+        waitUntil(timeoutMillis = 5_000) { fake.raisedBy > 0f }
+        fake.state.value = PlayerState(status = PlayerStatus.Error, error = "Playback failed") // the controls go
+        waitUntil(timeoutMillis = 5_000) { fake.raisedBy == 0f }
+        model.dispose()
+    }
+
+    @Test
     fun aReleasedDragStaysWhereItWasLetGoInEveryFrameUntilThePlayerGetsThere() = runComposeUiTest {
         val fake = FakeVideoPlayer()
         val resolved = ResolvedPlayback(movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v"), emptyList(), 0, "ms1")

@@ -108,6 +108,8 @@ class MpvPlayer(
 
     override fun selectSubtitle(id: Int?) = submit { setProperty("sid", id?.toString() ?: "no") }
 
+    override fun setSubtitleLift(lift: Float) = submit { setProperty("sub-pos", mpvSubtitlePosition(lift)) }
+
     override fun stop() = submit { command("stop") }
 
     /**

@@ -220,6 +220,9 @@ class IosMpvPlayer(
     /** Whether mpv is told to pause, whatever it is doing at the moment; for tests. */
     internal val pauseOn: Boolean get() = handle.property("pause") == "yes"
 
+    /** mpv's place for the subtitles, 100 unless they are raised; for tests. */
+    internal val subtitlePosition: String? get() = handle.property("sub-pos")
+
     override fun seekTo(ms: Long) = submit {
         skips.onSeek(ms, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
         leaveEnd()
@@ -242,6 +245,8 @@ class IosMpvPlayer(
     override fun selectAudio(id: Int) = submit { setProperty("aid", id.toString()) }
 
     override fun selectSubtitle(id: Int?) = submit { setProperty("sid", id?.toString() ?: "no") }
+
+    override fun setSubtitleLift(lift: Float) = submit { setProperty("sub-pos", mpvSubtitlePosition(lift)) }
 
     override fun stop() = submit {
         // Nothing sounds until the next file plays (the next episode is asked for meanwhile): the app must not be suspended in between.
