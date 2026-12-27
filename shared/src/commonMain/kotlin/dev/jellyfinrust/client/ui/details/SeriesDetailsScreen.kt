@@ -59,6 +59,7 @@ import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.components.ErrorView
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.components.LoadableContent
+import dev.jellyfinrust.client.ui.components.PullRefresh
 
 @Composable
 fun SeriesDetailsScreen(
@@ -74,16 +75,19 @@ fun SeriesDetailsScreen(
     available: (BaseItemDto) -> Boolean = { true },
 ) {
     val state by model.state.collectAsState()
+    val refreshing by model.refreshing.collectAsState()
     LaunchedEffect(model) { model.onShown() }
-    LoadableContent(state, model::reload) { data ->
-        SeriesDetailsContent(
-            data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes, model::loadMoreEpisodes,
-            onRestartEpisode = onRestartEpisode,
-            backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
-            seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
-            episodeDownloadSlot = episodeDownloadSlot,
-            available = available,
-        )
+    PullRefresh(refreshing, model::refresh) {
+        LoadableContent(state, model::reload) { data ->
+            SeriesDetailsContent(
+                data, thumbModel, model::selectSeason, onPlayEpisode, model::retryEpisodes, model::loadMoreEpisodes,
+                onRestartEpisode = onRestartEpisode,
+                backdropModel = backdropModel(data.series), posterModel = posterModel(data.series),
+                seriesDownloadSlot = { seriesDownloadSlot(data) }, seasonDownloadSlot = { seasonDownloadSlot(data) },
+                episodeDownloadSlot = episodeDownloadSlot,
+                available = available,
+            )
+        }
     }
 }
 
@@ -125,6 +129,7 @@ fun SeriesDetailsContent(
             }
         }
         when (val episodes = data.episodes) {
+            Loadable.Opening -> {}
             Loadable.Loading -> item(key = "episodes-loading") {
                 Box(Modifier.fillMaxWidth().padding(gutter), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }

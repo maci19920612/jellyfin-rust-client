@@ -4,20 +4,27 @@ import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.data.HomeData
 import dev.jellyfinrust.client.data.HomeSource
 import dev.jellyfinrust.client.data.LatestRow
+import dev.jellyfinrust.client.data.SavedLibrary
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.testing.library
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.components.Loadable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeModelTest {
@@ -25,7 +32,7 @@ class HomeModelTest {
     fun loadingThenReady() = runTest {
         val data = HomeData(listOf(movie("m1")), emptyList())
         val model = HomeModel(HomeSource { data }, StandardTestDispatcher(testScheduler))
-        assertIs<Loadable.Loading>(model.state.value)
+        assertIs<Loadable.Opening>(model.state.value) // is there a saved copy?
         runCurrent()
         assertEquals(Loadable.Ready(data), model.state.value)
     }
@@ -167,5 +174,143 @@ class HomeModelTest {
         broken = false
         advanceTimeBy(60_000)
         assertEquals(Loadable.Ready(data), model.state.value)
+    }
+
+    private val old = HomeData(listOf(movie("m1")), emptyList())
+    private val new = HomeData(listOf(movie("m2"), movie("m1")), emptyList())
+    private fun savedHome(home: HomeData?) = object : SavedLibrary by SavedLibrary.None {
+        override suspend fun home() = home
+    }
+
+    private fun TestScope.model(
+        source: HomeSource,
+        saved: HomeData? = old,
+        checkServer: suspend () -> Boolean = { true },
+        onReload: () -> Unit = {},
+    ) = HomeModel(source, StandardTestDispatcher(testScheduler), saved = savedHome(saved), checkServer = checkServer, onReload = onReload)
+
+    @Test
+    fun theSavedHomeShowsWhileTheServerHangs() = runTest {
+        val model = model(HomeSource { awaitCancellation() })
+        runCurrent()
+        assertEquals(Loadable.Ready(old), model.state.value)
+        assertEquals(0, currentTime)
+    }
+
+    @Test
+    fun theSavedHomeIsReplacedByTheServersAnswerWithNoLoadingBetween() = runTest {
+        val answer = CompletableDeferred<HomeData>()
+        val model = model(HomeSource { answer.await() })
+        val seen = mutableListOf<Loadable<HomeData>>()
+        backgroundScope.launch { model.state.collect { seen += it } }
+        runCurrent()
+        answer.complete(new)
+        runCurrent()
+        assertEquals(listOf(Loadable.Ready(old), Loadable.Ready(new)), seen - Loadable.Opening)
+    }
+
+    @Test
+    fun aFailedBackgroundRefreshKeepsTheSavedHomeAndIsMadeAgainWhenTheServerIsBack() = runTest {
+        var fail = true
+        val model = model(HomeSource { if (fail) throw ApiException.Network(IOException("x")) else new })
+        runCurrent()
+        assertEquals(Loadable.Ready(old), model.state.value)
+        fail = false
+        model.onServerBack()
+        runCurrent()
+        assertEquals(Loadable.Ready(new), model.state.value)
+    }
+
+    @Test
+    fun loadingShowsOnlyWithNothingSaved() = runTest {
+        val model = model(HomeSource { awaitCancellation() }, saved = null)
+        runCurrent()
+        assertIs<Loadable.Loading>(model.state.value)
+    }
+
+    @Test
+    fun aRefreshKeepsTheRowsUntilTheAnswerAndThenEnds() = runTest {
+        var answer = CompletableDeferred(old)
+        var reloads = 0
+        val model = model(HomeSource { answer.await() }, onReload = { reloads++ })
+        runCurrent()
+        answer = CompletableDeferred()
+        model.refresh()
+        runCurrent()
+        assertTrue(model.refreshing.value)
+        assertEquals(Loadable.Ready(old), model.state.value)
+        assertEquals(1, reloads) // the sidebar too
+        answer.complete(new)
+        runCurrent()
+        assertFalse(model.refreshing.value)
+        assertEquals(Loadable.Ready(new), model.state.value)
+    }
+
+    @Test
+    fun aRefreshWhileOfflineChecksTheServerAndEndsWithoutAskingForMore() = runTest {
+        var fetches = 0
+        var checks = 0
+        val model = model(HomeSource { fetches++; throw ApiException.Network(IOException("x")) }, checkServer = { checks++; false })
+        runCurrent()
+        model.refresh()
+        runCurrent()
+        assertEquals(1, checks)
+        assertEquals(1, fetches) // the first load's
+        assertFalse(model.refreshing.value)
+        assertEquals(Loadable.Ready(old), model.state.value)
+    }
+
+    @Test
+    fun aRefreshThatFailsAfterTheCheckEnds() = runTest {
+        var fail = false
+        val model = model(HomeSource { if (fail) throw ApiException.Http(500) else new })
+        runCurrent()
+        fail = true
+        model.refresh()
+        runCurrent()
+        assertFalse(model.refreshing.value)
+        assertEquals(Loadable.Ready(new), model.state.value)
+    }
+
+    @Test
+    fun aRefreshReplacedByAnotherLoadEnds() = runTest {
+        val model = model(HomeSource { new }, checkServer = { awaitCancellation() })
+        runCurrent()
+        model.refresh() // replaced before it even started
+        model.reload()
+        runCurrent()
+        assertFalse(model.refreshing.value)
+        model.refresh()
+        runCurrent()
+        assertTrue(model.refreshing.value)
+        model.reload()
+        runCurrent()
+        assertFalse(model.refreshing.value)
+    }
+
+    @Test
+    fun aRefreshTakesTheHungLoadsPlace() = runTest {
+        var hung = 0
+        var calls = 0
+        val model = model(HomeSource { if (++calls == 1) try { awaitCancellation() } finally { hung++ } else new })
+        runCurrent()
+        model.refresh()
+        runCurrent()
+        assertEquals(1, hung)
+        assertEquals(Loadable.Ready(new), model.state.value)
+    }
+
+    @Test
+    fun aServerThatMovedIsSaidInPlaceOfTheSavedHome() = runTest {
+        val model = model(HomeSource { throw ApiException.ServerMoved("http://new") })
+        runCurrent()
+        assertTrue((model.state.value as Loadable.Failed).message.contains("http://new"))
+    }
+
+    @Test
+    fun aProxysNotFoundForAServerThatIsDownKeepsTheSavedHome() = runTest {
+        val model = model(HomeSource { throw ApiException.NotFound() }, checkServer = { false })
+        runCurrent()
+        assertEquals(Loadable.Ready(old), model.state.value)
     }
 }

@@ -12,3 +12,9 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
     class Network(cause: Throwable) : ApiException("Can't reach the server", cause)
     class InvalidResponse(cause: Throwable) : ApiException("The server sent an unexpected response", cause)
 }
+
+/**
+ * The server's word on what was asked for, not a failure to answer: a saved copy must not hide it.
+ * Only while the server is there: some proxies answer 404 for one that is down.
+ */
+fun Exception.isServersWord(): Boolean = this is ApiException.NotFound || this is ApiException.ServerMoved

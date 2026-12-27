@@ -27,6 +27,7 @@ import dev.jellyfinrust.client.playback.resumePositionMs
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import androidx.compose.material3.OutlinedButton
 import dev.jellyfinrust.client.ui.components.LoadableContent
+import dev.jellyfinrust.client.ui.components.PullRefresh
 
 @Composable
 fun MovieDetailsScreen(
@@ -38,9 +39,12 @@ fun MovieDetailsScreen(
     downloadSlot: @Composable (BaseItemDto) -> Unit,
 ) {
     val state by model.state.collectAsState()
+    val refreshing by model.refreshing.collectAsState()
     LaunchedEffect(model) { model.onShown() }
-    LoadableContent(state, model::reload) { item ->
-        MovieDetailsContent(item, backdropModel(item), posterModel(item), { onPlay(item) }, { onRestart(item) }) { downloadSlot(item) }
+    PullRefresh(refreshing, model::refresh) {
+        LoadableContent(state, model::reload) { item ->
+            MovieDetailsContent(item, backdropModel(item), posterModel(item), { onPlay(item) }, { onRestart(item) }) { downloadSlot(item) }
+        }
     }
 }
 

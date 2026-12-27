@@ -1,5 +1,16 @@
 package dev.jellyfinrust.client.ui.details
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.data.SeriesSource
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -312,5 +323,43 @@ class SeriesDetailsUiTest {
                 assertTrue(control.top < title.bottom, "${entity?.state}: the control is below the title")
             }
         }
+    }
+
+    @Test
+    fun aSwipeDownRefreshesInPlace() = runComposeUiTest {
+        var answer = CompletableDeferred("Old show")
+        val model = SeriesDetailsModel(
+            object : SeriesSource {
+                override suspend fun item(id: String) = series(id, answer.await())
+                override suspend fun seasons(seriesId: String) = seasons
+                override suspend fun episodePage(seriesId: String, seasonId: String?, startIndex: Int, limit: Int) =
+                    ItemsResult(listOf(episode("e1", name = "Of ${answer.await()}")), 1, startIndex)
+            },
+            "s1",
+        )
+        setContent { JellyfinTheme { SeriesDetailsScreen(model, { null }, { null }, { null }, {}, {}) } }
+        waitUntil { onAllNodes(hasTestTag("episode.e1")).fetchSemanticsNodes().isNotEmpty() }
+        answer = CompletableDeferred()
+        onNodeWithTag("screen.series").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitUntil { onAllNodes(hasTestTag("refresh.running")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("details.title").assertTextContains("Old show")
+        onNodeWithTag("episode.e1").assertExists()
+        answer.complete("New show")
+        waitUntil { onAllNodes(hasTestTag("refresh.idle")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("details.title").assertTextContains("New show")
+        onNodeWithText("Of New show", substring = true).assertExists()
+    }
+
+    @Test
+    fun newEpisodeDataKeepsTheScrollPosition() = runComposeUiTest {
+        fun season(name: String) = data.copy(episodes = Loadable.Ready((1..60).map { episode("e$it", number = it, name = "$name $it") }))
+        var shown by mutableStateOf(season("Saved"))
+        setContent { JellyfinTheme { SeriesDetailsContent(shown, { null }, {}, {}) } }
+        onNodeWithTag("screen.series").performScrollToIndex(30)
+        val row = onNodeWithTag("episode.e30").fetchSemanticsNode().boundsInRoot
+        shown = season("New")
+        waitForIdle()
+        onNodeWithText("New 30", substring = true).assertExists()
+        assertEquals(row, onNodeWithTag("episode.e30").fetchSemanticsNode().boundsInRoot)
     }
 }

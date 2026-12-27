@@ -1,8 +1,11 @@
 package dev.jellyfinrust.client.data
 
 import dev.jellyfinrust.client.api.ApiException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -128,6 +131,94 @@ class ConnectivityTest {
         up = true
         advanceTimeBy(30_001)
         runCurrent()
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun aCheckFindsTheServerBackWithoutWaitingForTheNextRetry() = runTest {
+        var up = false
+        val c = Connectivity(backgroundScope, probe = { up })
+        c.start()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
+        up = true
+        assertEquals(true, c.check())
+        assertEquals(ConnectionState.Online, c.state.value)
+        assertEquals(0, currentTime)
+    }
+
+    @Test
+    fun aCheckOfAServerThatNeverAnswersEnds() = runTest {
+        var hangs = false
+        val c = Connectivity(backgroundScope, probe = { if (hangs) awaitCancellation() else true })
+        c.start()
+        runCurrent()
+        hangs = true
+        assertEquals(false, c.check())
+        assertEquals(10_000, currentTime)
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun aFailedCheckOfAServerThoughtOnlineStartsTheRetries() = runTest {
+        var up = true
+        val c = Connectivity(backgroundScope, probe = { up })
+        c.start()
+        runCurrent()
+        up = false
+        assertEquals(false, c.check())
+        up = true
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun aProbeHungOnADeadConnectionDoesNotTakeBackALaterAnswer() = runTest {
+        val dead = CompletableDeferred<Unit>()
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { if (++calls == 1) { dead.await(); false } else true })
+        c.start()
+        runCurrent() // the first probe hangs
+        assertEquals(true, c.check())
+        dead.complete(Unit)
+        runCurrent()
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun aCheckWithNothingToProbeStaysUnknown() = runTest {
+        val c = Connectivity(backgroundScope, probe = { null })
+        c.start()
+        assertEquals(true, c.check())
+        assertEquals(ConnectionState.Unknown, c.state.value)
+    }
+
+    @Test
+    fun aProbeThatFailsWhileAnAnswerComesInIsMadeAgain() = runTest {
+        val probed = CompletableDeferred<Unit>()
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = { if (++calls == 1) probed.await(); false })
+        c.start()
+        runCurrent()
+        c.guard { } // answered just before the server went away
+        probed.complete(Unit)
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun aHangingCheckDoesNotTakeBackWhatTheRetryFoundMeanwhile() = runTest {
+        var hangNext = false
+        var up = false
+        val c = Connectivity(backgroundScope, probe = { if (hangNext) { hangNext = false; awaitCancellation() } else up })
+        c.start()
+        advanceTimeBy(25_000)
+        assertEquals(ConnectionState.Offline, c.state.value)
+        up = true
+        hangNext = true
+        assertEquals(true, c.check()) // the retry at 30 s is answered, this one never
         assertEquals(ConnectionState.Online, c.state.value)
     }
 }

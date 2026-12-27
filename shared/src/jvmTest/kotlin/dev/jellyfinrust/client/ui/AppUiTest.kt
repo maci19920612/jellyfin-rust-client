@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui
 
 import androidx.compose.foundation.LocalOverscrollFactory
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.performScrollTo
@@ -211,6 +212,7 @@ class AppUiTest {
         waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
         fun resumeRequests() = server.requests.count { it.url.encodedPath == "/Users/u1/Items/Resume" }
+        waitUntil { resumeRequests() == 1 } // the first load looks for a saved copy before it asks
         val before = resumeRequests()
         width.value = 900
         waitUntil { onAllNodes(hasTestTag("sidebar")).fetchSemanticsNodes().isNotEmpty() }
@@ -854,5 +856,33 @@ class AppUiTest {
         graph.connectivity.reportFailure() // the next periodic check, without the 30 s wait
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Test Movie")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("Retry").assertDoesNotExist()
+    }
+
+    @Test
+    fun whatWasSeenIsShownAtOnceWhileTheServerHangsAndRefreshesWhenItIsBack() = runComposeUiTest {
+        fun serve(name: String) {
+            server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+            server.json("/Users/u1/Items/Latest", """[{"Id":"m1","Name":"$name","Type":"Movie"}]""")
+            server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"$name","Type":"Movie","Overview":"About $name."}""")
+        }
+        serve("Test Movie")
+        val hung = listOf("/UserViews", "/Users/u1/Items/Latest", "/Users/u1/Items/m1", "/Users/u1/Items/Resume", "/Shows/NextUp")
+        runBlocking {
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            graph.libraryRepository.home()
+            graph.libraryRepository.item("m1")
+        }
+        for (path in hung) server.on(path) { awaitCancellation() } // the connection is accepted, and nothing comes
+        setContent { App(graph) }
+        waitForTag("poster.Test Movie")
+        runOnIdle { graph.navigator.push(Route.Movie("m1")) }
+        waitUntil { onAllNodes(hasText("About Test Movie.")).fetchSemanticsNodes().isNotEmpty() }
+
+        server.json("/Users/u1/Items/Resume", """{"Items":[],"TotalRecordCount":0}""")
+        server.json("/Shows/NextUp", """{"Items":[],"TotalRecordCount":0}""")
+        serve("New Name")
+        onNodeWithTag("screen.movie").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitUntil { onAllNodes(hasText("About New Name.")).fetchSemanticsNodes().isNotEmpty() }
+        waitForTag("refresh.idle")
     }
 }

@@ -175,6 +175,8 @@ fun App(graph: AppGraph) {
                                         graph.libraryRepository,
                                         onReload = graph.sidebarLibraries::retry,
                                         beforeRefresh = graph::awaitPlaybackReports,
+                                        saved = graph.libraryRepository.saved,
+                                        checkServer = graph.libraryRepository::checkServer,
                                     )
                                 },
                                 posterFor, open, isDownloaded,
@@ -215,15 +217,19 @@ fun App(graph: AppGraph) {
                             is Route.Movie -> MovieDetailsScreen(
                                 navigator.model(entry) {
                                     // Coming back from the player, the refresh waits for its stop report.
-                                    MovieDetailsModel(graph.libraryRepository, route.itemId, beforeRefresh = graph::awaitPlaybackReports)
+                                    MovieDetailsModel(
+                                        graph.libraryRepository.fromServer, route.itemId, beforeRefresh = graph::awaitPlaybackReports,
+                                        saved = graph.libraryRepository.saved, checkServer = graph.libraryRepository::checkServer,
+                                    )
                                 },
                                 backdropFor, detailsPosterFor, play, restart,
                             ) { item -> ItemDownloadSlot(item, downloadsById.value, downloadActions) }
                             is Route.Series -> SeriesDetailsScreen(
                                 navigator.model(entry) { // Coming back from the player, the refresh waits for its stop report and takes only the watched episodes.
                                     SeriesDetailsModel(
-                                        graph.libraryRepository, route.itemId, initialSeasonId = route.seasonId,
+                                        graph.libraryRepository.fromServer, route.itemId, initialSeasonId = route.seasonId,
                                         beforeRefresh = graph::awaitPlaybackReports, changes = graph.watchStateChanges, byIds = graph.libraryRepository,
+                                        saved = graph.libraryRepository.saved, checkServer = graph.libraryRepository::checkServer,
                                     ) },
                                 backdropFor, detailsPosterFor, thumbFor, play,
                                 onRestartEpisode = restart,

@@ -121,6 +121,16 @@ interface CachedResponseDao {
     @Query("SELECT json FROM cached_response WHERE serverId = :serverId AND userId = :userId AND `key` = :key")
     suspend fun get(serverId: String, userId: String, key: String): String?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_response WHERE serverId = :serverId AND userId = :userId AND `key` = :key)")
+    suspend fun has(serverId: String, userId: String, key: String): Boolean
+
+    /** Those of [keys] kept later than [than] was. */
+    @Query(
+        "SELECT json FROM cached_response WHERE serverId = :serverId AND userId = :userId AND `key` IN (:keys) AND updatedAt > " +
+            "(SELECT updatedAt FROM cached_response WHERE serverId = :serverId AND userId = :userId AND `key` = :than)",
+    )
+    suspend fun newer(serverId: String, userId: String, keys: List<String>, than: String): List<String>
+
     @Upsert
     suspend fun upsertAll(entries: List<CachedResponseEntity>)
 }

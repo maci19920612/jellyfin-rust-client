@@ -1,5 +1,11 @@
 package dev.jellyfinrust.client.ui.details
 
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import dev.jellyfinrust.client.data.ItemSource
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -108,5 +114,20 @@ class MovieDetailsUiTest {
         assertTrue(title.width >= 100.dp, "title is ${title.width} wide")
         assertTrue(overview.width >= 300.dp, "overview is ${overview.width} wide")
         assertTrue(onNodeWithTag("details.restart").getUnclippedBoundsInRoot().right <= 400.dp)
+    }
+
+    @Test
+    fun aSwipeDownRefreshesInPlace() = runComposeUiTest {
+        var answer = CompletableDeferred(movie("m1", "Old name"))
+        val model = MovieDetailsModel(ItemSource { answer.await() }, "m1")
+        setContent { JellyfinTheme { MovieDetailsScreen(model, { null }, { null }, {}, {}) {} } }
+        waitUntil { onAllNodes(hasText("Old name")).fetchSemanticsNodes().isNotEmpty() }
+        answer = CompletableDeferred()
+        onNodeWithTag("screen.movie").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitUntil { onAllNodes(hasTestTag("refresh.running")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Old name").assertExists()
+        answer.complete(movie("m1", "New name"))
+        waitUntil { onAllNodes(hasText("New name")).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil { onAllNodes(hasTestTag("refresh.idle")).fetchSemanticsNodes().isNotEmpty() }
     }
 }

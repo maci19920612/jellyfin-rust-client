@@ -60,7 +60,8 @@ fun SeasonDownloadSlot(
     seasonEpisodes: suspend (seriesId: String, seasonId: String) -> Set<String>,
 ) {
     val seasonId = data.selectedSeasonId ?: return
-    val listed by produceState<Set<String>?>(null, data.series.id, seasonId) {
+    val listed by produceState<Set<String>?>(null, data.series.id, seasonId, data.serverLoads) {
+        if (data.serverLoads == 0) return@produceState // the saved copy: asked once the server is there
         value = try {
             seasonEpisodes(data.series.id, seasonId)
         } catch (e: CancellationException) {
@@ -86,7 +87,7 @@ fun SeasonDownloadSlot(
 fun SeriesDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: DownloadActions, episodeCount: suspend (String) -> Int) {
     val seriesId = data.series.id
     val entities = rows.filter { it.seriesId == seriesId }
-    val total = rememberEpisodeTotal(seriesId, entities) { episodeCount(seriesId) }
+    val total = rememberEpisodeTotal(seriesId, data.serverLoads, entities) { episodeCount(seriesId) }
     GroupDownloadButton(
         "Download series", entities, total,
         onDownloadAll = { actions.downloadSeries(seriesId) },
@@ -96,12 +97,13 @@ fun SeriesDownloadSlot(data: SeriesData, rows: List<DownloadEntity>, actions: Do
 }
 
 /**
- * The episode total for a group button: the server's [count] once it answers. Until then, or if it
- * fails, 0: the group never looks complete, so its download button stays.
+ * The episode total for a group button: the server's [count] once it answers, asked again with each
+ * load of the series ([serverLoads]). Until then, or if it fails, 0: the group never looks complete, so its download button stays.
  */
 @Composable
-private fun rememberEpisodeTotal(key: String, entities: List<DownloadEntity>, count: suspend () -> Int): Int {
-    val answer by produceState<Int?>(null, key) {
+private fun rememberEpisodeTotal(key: String, serverLoads: Int, entities: List<DownloadEntity>, count: suspend () -> Int): Int {
+    val answer by produceState<Int?>(null, key, serverLoads) {
+        if (serverLoads == 0) return@produceState // the saved copy: asked once the server is there
         value = try {
             count()
         } catch (e: CancellationException) {
