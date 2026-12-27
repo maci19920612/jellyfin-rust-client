@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -150,6 +151,11 @@ tasks.register<Test>("mpvTest") {
     filter { includeTestsMatching("dev.jellyfinrust.client.player.mpv.*") }
     systemProperty("jfr.mpv.dir", stagedMpvDir)
     systemProperty("jfr.mpv.required", "true")
+}
+
+// A failed test's whole message and causes belong in the log: when libmpv doesn't load, they name the library.
+tasks.withType<Test>().configureEach {
+    testLogging { exceptionFormat = TestExceptionFormat.FULL }
 }
 
 // Live-server tests run only with -Pjfr.liveServer=http://127.0.0.1:8150 (see scripts/dev-server.sh).
