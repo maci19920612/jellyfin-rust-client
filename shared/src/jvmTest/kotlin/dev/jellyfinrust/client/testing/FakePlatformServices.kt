@@ -22,6 +22,7 @@ class FakePlatformServices(
     private val onExit: () -> Boolean = { true },
     private val capabilities: dev.jellyfinrust.client.playback.DeviceCapabilities = dev.jellyfinrust.client.playback.DeviceCapabilities.Baseline,
     override val mediaControls: dev.jellyfinrust.client.playback.MediaControls = dev.jellyfinrust.client.playback.NoMediaControls,
+    override val swipeLevels: dev.jellyfinrust.client.platform.SwipeLevels? = null,
 ) : PlatformServices {
     /** The threads that asked for the capabilities (a real device lists every codec: not on the UI thread). */
     val capabilityThreads = java.util.concurrent.CopyOnWriteArrayList<String>()

@@ -34,6 +34,9 @@ interface PlatformServices {
     /** The system's media controls for what plays (notification, lock screen, headset buttons); none on desktop. */
     val mediaControls: MediaControls get() = NoMediaControls
 
+    /** The levels that swipes on the player's picture change; null where there is no touch screen. */
+    val swipeLevels: SwipeLevels? get() = null
+
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?
 

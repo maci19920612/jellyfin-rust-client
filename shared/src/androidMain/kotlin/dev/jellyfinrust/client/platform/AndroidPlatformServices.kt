@@ -73,6 +73,9 @@ class AndroidPlatformServices(
     /** The media notification and lock-screen controls, with the service that keeps playback going in the background. */
     override val mediaControls: MediaControls = AndroidMediaControls(context)
 
+    /** The brightness of the player's window and the device's media volume. */
+    override val swipeLevels = SwipeLevels(AndroidScreenBrightness(context) { activity?.window }, AndroidMediaVolume(context))
+
     private val capabilities by lazy { androidDeviceCapabilities() }
     override fun deviceCapabilities(): DeviceCapabilities = capabilities
 

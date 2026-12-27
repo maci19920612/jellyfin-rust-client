@@ -50,12 +50,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.platform.SwipeLevels
 
 @Composable
 fun PlayerScreen(
     model: PlayerModel,
     surface: @Composable (VideoPlayer, Modifier) -> Unit,
     onClose: () -> Unit,
+    swipeLevels: SwipeLevels? = null,
 ) {
     // The position ticks every 250 to 500 ms; everything else in the state changes rarely. Split, so a tick
     // reaches only the seek bar and the time texts (which read it lazily), not the whole screen.
@@ -85,6 +87,7 @@ fun PlayerScreen(
         onSeekBarActive = model::setSeekBarActive,
         onSleepTimer = model::setSleepTimer,
         positionMs = { position },
+        swipeLevels = swipeLevels,
     )
 }
 
@@ -109,6 +112,8 @@ fun PlayerContent(
     onSleepTimer: (Int?) -> Unit = {},
     /** The playing position, read lazily; [ui]'s own is used when none is given. */
     positionMs: () -> Long = { ui.player.positionMs },
+    /** What swipes up and down on the picture change; null for no such swipes. */
+    swipeLevels: SwipeLevels? = null,
 ) {
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
@@ -176,7 +181,15 @@ fun PlayerContent(
                     }
                 }
             },
-        )
+        ) {
+            if (swipeLevels != null) {
+                LevelSwipes(
+                    swipeLevels, ui.player.volume, ui.player.muted, onVolume,
+                    onUnmute = { onAction(PlayerAction.ToggleMute) },
+                    enabled = ui.error == null,
+                )
+            }
+        }
         val status = ui.player.status
         if (ui.error != null) {
             PlayerError(ui.error) { onAction(PlayerAction.Close) }

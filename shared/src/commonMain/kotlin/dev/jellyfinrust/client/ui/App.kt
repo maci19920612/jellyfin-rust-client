@@ -216,6 +216,7 @@ fun App(graph: AppGraph) {
                                 navigator.model(entry) { playerModel(graph, route.itemId, route.restart) },
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
                                 onClose = { navigator.pop() },
+                                swipeLevels = graph.platform.swipeLevels,
                             )
                         }
                         DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))

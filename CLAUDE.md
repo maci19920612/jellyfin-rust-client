@@ -68,6 +68,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
   sound and no hardware decoding: check both on a device.
+- Swipes up and down on the player's picture (`LevelSwipes`, touch only) change the brightness and the volume, through
+  `PlatformServices.swipeLevels`: the window's brightness and the device's media volume on Android; on iOS the screen's
+  brightness, given back while the app is not active, and the player's own volume. The simulator's screen shows no brightness: check it on a device.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
