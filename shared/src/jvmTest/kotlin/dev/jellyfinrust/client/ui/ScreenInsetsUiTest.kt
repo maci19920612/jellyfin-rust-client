@@ -42,7 +42,12 @@ import dev.jellyfinrust.client.ui.library.LibraryState
 import dev.jellyfinrust.client.ui.login.LoginContent
 import dev.jellyfinrust.client.ui.login.LoginForm
 import dev.jellyfinrust.client.ui.login.LoginState
+import dev.jellyfinrust.client.settings.SettingsStore
+import dev.jellyfinrust.client.testing.FakeKeyValueDao
+import dev.jellyfinrust.client.ui.settings.SettingsScreen
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -114,6 +119,15 @@ class ScreenInsetsUiTest {
         assertTrue(onNodeWithText("Downloads").getUnclippedBoundsInRoot().top >= top, "the title starts too high")
         onNode(hasScrollAction()).performScrollToNode(hasTestTag("downloads.movie.d20"))
         assertTrue(onNodeWithTag("downloads.movie.d20").getUnclippedBoundsInRoot().bottom <= height - bottom, "the last row sits under the bar")
+    }
+
+    @Test
+    fun settingsKeepTheirTitleAndLastOptionClear() = runComposeUiTest {
+        val low = 360.dp // shorter than its content between the bars
+        screen(height = low) { SettingsScreen(SettingsStore(FakeKeyValueDao(), CoroutineScope(Job()))) }
+        assertTrue(onNodeWithText("Settings").getUnclippedBoundsInRoot().top >= top, "the title starts too high")
+        onNodeWithTag("screen.settings").performTouchInput { repeat(4) { swipeUp() } }
+        assertTrue(onNodeWithTag("settings.afterEpisode.Exit").getUnclippedBoundsInRoot().bottom <= low - bottom, "the last option sits under the bar")
     }
 
     @Test

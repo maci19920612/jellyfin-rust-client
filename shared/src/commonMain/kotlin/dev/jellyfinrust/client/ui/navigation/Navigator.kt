@@ -11,6 +11,7 @@ sealed interface Route {
     /** [seasonId] picks the season tab to open on; null opens the first. */
     data class Series(val itemId: String, val seasonId: String? = null) : Route
     data object Downloads : Route
+    data object Settings : Route
     /** [restart] starts from 0:00 instead of the resume point. */
     data class Player(val itemId: String, val restart: Boolean = false) : Route
 }

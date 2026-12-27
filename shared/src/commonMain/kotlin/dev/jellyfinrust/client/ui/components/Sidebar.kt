@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -52,42 +55,51 @@ fun Sidebar(
     modifier: Modifier = Modifier,
     /** Kept clear inside the column, whose background still reaches behind the bars. */
     insets: WindowInsets = WindowInsets(0),
+    settingsSelected: Boolean = false,
+    onSettings: () -> Unit = {},
     libraries: @Composable ColumnScope.() -> Unit = {},
 ) {
-    Column(
-        modifier = modifier
+    BoxWithConstraints(
+        modifier
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .windowInsetsPadding(insets)
             .padding(12.dp)
             .testTag("sidebar"),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            AppInfo.NAME,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-        )
-        // Takes the room left above Sign out; many libraries scroll, Downloads stays right below them.
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (showHome) SidebarItem(Icons.Filled.Home, "Home", homeSelected, onHome, "nav.home")
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                content = libraries,
+        // A phone on its side with a large font has no room left for the libraries: everything scrolls there.
+        val low = maxHeight < LOW_SIDEBAR * LocalDensity.current.fontScale
+        Column(if (low) Modifier.verticalScroll(rememberScrollState()) else Modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                AppInfo.NAME,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
             )
-            SidebarItem(
-                AppIcons.Download,
-                if (downloadsBadge > 0) "Downloads ($downloadsBadge)" else "Downloads",
-                downloadsSelected,
-                onDownloads,
-                "nav.downloads",
-            )
+            // Takes the room left above Settings and Sign out; many libraries scroll, Downloads stays right below them.
+            Column(if (low) Modifier else Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (showHome) SidebarItem(Icons.Filled.Home, "Home", homeSelected, onHome, "nav.home")
+                Column(
+                    if (low) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    content = libraries,
+                )
+                SidebarItem(
+                    AppIcons.Download,
+                    if (downloadsBadge > 0) "Downloads ($downloadsBadge)" else "Downloads",
+                    downloadsSelected,
+                    onDownloads,
+                    "nav.downloads",
+                )
+            }
+            SidebarItem(Icons.Filled.Settings, "Settings", settingsSelected, onSettings, "nav.settings")
+            SidebarItem(Icons.AutoMirrored.Filled.ExitToApp, "Sign out", false, onSignOut, "nav.signOut")
         }
-        SidebarItem(Icons.AutoMirrored.Filled.ExitToApp, "Sign out", false, onSignOut, "nav.signOut")
     }
 }
+
+/** The least height, at the normal font size, that leaves room for a library between the other entries. */
+private val LOW_SIDEBAR = 270.dp
 
 @Composable
 fun SidebarItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, tag: String) {

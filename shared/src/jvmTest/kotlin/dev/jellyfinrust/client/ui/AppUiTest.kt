@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -28,6 +29,7 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -496,6 +498,60 @@ class AppUiTest {
         waitUntil { onAllNodes(hasTestTag("nav.downloads")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("nav.downloads").performClick()
         waitUntil { onAllNodes(hasText("Nothing downloaded yet. Use Download on a movie or series.")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun settingsOpenFromTheSidebarAndAChoiceIsKept() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("nav.settings")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.settings").performClick()
+        onNodeWithTag("settings.afterEpisode.PlayNext").assertIsSelected()
+        onNodeWithTag("settings.afterEpisode.Ask").performClick()
+        onNodeWithTag("settings.afterEpisode.Ask").assertIsSelected()
+        assertEquals(AfterEpisode.Ask, graph.settings.afterEpisode.value.value)
+        runOnIdle { assertTrue(graph.navigator.systemBack()) } // Android's Back goes Home, as from every place of the sidebar
+        onNodeWithTag("screen.home").assertExists()
+        onNodeWithTag("nav.settings").performClick()
+        onNodeWithTag("settings.afterEpisode.Ask").assertIsSelected()
+    }
+
+    @Test
+    fun onAPhoneSettingsOpenFromTheDrawer() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("nav.menu")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").performClick()
+        waitUntil { onAllNodes(hasTestTag("nav.settings")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.settings").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.settings")).fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.menu").assertExists()
+    }
+
+    @Test
+    fun theChoiceOnTheSettingsScreenIsWhatTheEndOfAnEpisodeDoes() = runComposeUiTest {
+        serveSeries(positionTicks = 0)
+        server.json("/Shows/s1/Episodes", """{"Items":[${episodeJson(0)},{"Id":"e2","Name":"Second","Type":"Episode","SeriesId":"s1","IndexNumber":2}],"TotalRecordCount":2}""")
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        val ended = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
+        for (choice in listOf(AfterEpisode.Ask, AfterEpisode.Exit)) {
+            onNodeWithTag("nav.settings").performClick()
+            onNodeWithTag("settings.afterEpisode.$choice").performClick()
+            runOnIdle { g.navigator.push(Route.Player("e1")) }
+            waitUntil { player.calls.count { it == "open" } == if (choice == AfterEpisode.Ask) 1 else 2 }
+            player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 59_000, durationMs = 60_000)
+            waitForIdle()
+            player.state.value = ended
+            if (choice == AfterEpisode.Ask) {
+                waitUntil { onAllNodes(hasTestTag("nextQuestion.play")).fetchSemanticsNodes().isNotEmpty() }
+                runOnIdle { assertTrue(g.navigator.systemBack()) } // Android's Back is "Exit"
+            }
+            waitUntil { onAllNodes(hasTestTag("screen.settings")).fetchSemanticsNodes().isNotEmpty() }
+        }
+        assertEquals(2, player.calls.count { it == "open" }) // the second episode never played
     }
 
     @Test

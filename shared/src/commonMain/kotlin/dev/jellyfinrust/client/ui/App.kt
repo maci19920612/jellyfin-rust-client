@@ -76,6 +76,7 @@ import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.player.PlayerScreen
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import dev.jellyfinrust.client.ui.player.playerModel
+import dev.jellyfinrust.client.ui.settings.SettingsScreen
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
 /** The root of the UI on every platform. */
@@ -172,6 +173,7 @@ fun App(graph: AppGraph) {
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )
+                            Route.Settings -> SettingsScreen(graph.settings)
                             is Route.Library -> LibraryScreen(
                                 route.name,
                                 // Coming back after playback, the played items are refreshed once its stop report is in.
@@ -246,6 +248,8 @@ fun App(graph: AppGraph) {
                                 onSignOut = { close(); graph.signOut() }, // outlives the window; desktop waits for it at exit
                                 modifier = modifier,
                                 insets = sideInsets,
+                                settingsSelected = route == Route.Settings,
+                                onSettings = { close(); navigator.resetTo(Route.Settings) },
                             ) {
                                 for (library in libraries) {
                                     SidebarItem(
@@ -259,7 +263,7 @@ fun App(graph: AppGraph) {
                             }
                         },
                         barExtra = { if (navigator.canGoBack) BackButton({ navigator.pop() }) },
-                        topLevel = route == Route.Home || route is Route.Library || route == Route.Downloads,
+                        topLevel = route == Route.Home || route is Route.Library || route == Route.Downloads || route == Route.Settings,
                         content = screen,
                     )
                 }
