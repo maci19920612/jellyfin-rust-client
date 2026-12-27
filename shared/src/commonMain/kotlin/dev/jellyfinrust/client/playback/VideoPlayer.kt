@@ -70,6 +70,12 @@ interface VideoPlayer {
     /** After a seek inside a stream the player no longer shows a side-loaded subtitle's cue (Media3 does this), so a transcode with a subtitle on is started afresh to seek. */
     val losesSideloadedCuesOnSeek: Boolean get() = false
 
+    /**
+     * What stops in the middle may be reported as ended (mpv): a stream whose connection is lost for good, or, on iOS, a file
+     * without sound when the app leaves the screen, where its picture is switched off.
+     */
+    val endsWhenCutOff: Boolean get() = false
+
     fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long)
     fun setPaused(paused: Boolean)
     fun seekTo(ms: Long)

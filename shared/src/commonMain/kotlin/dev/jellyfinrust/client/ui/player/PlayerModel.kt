@@ -63,6 +63,8 @@ data class PlayerUi(
     /** The episode before and after the playing one (null: none, or not known yet); the buttons are disabled without them. */
     val previous: EpisodeLink? = null,
     val next: EpisodeLink? = null,
+    /** The episode has ended and the one after it is still being looked up: the screen shows that something is on its way. */
+    val waitsForNext: Boolean = false,
     /** The sheets of frames the seek bar previews a position with; null when there are none (also for a download). */
     val trickplay: Trickplay? = null,
     /** The server's audio and subtitle streams of the file, which name the menu's tracks as the web does. */
@@ -109,7 +111,7 @@ class PlayerModel(
     private val sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** How long a "minute" of the sleep menu is; the platform shortens it in debug builds to test the timer. */
     private val sleepMinuteMs: Long = 60_000L,
-    /** Runs after the player stopped when the sleep timer or the system ends playback: waits (bounded) for the stop report to reach the server. */
+    /** Runs after playback ended where the app may be in the background (see [takeControlsAway]): waits (bounded) for the stop report to reach the server. */
     private val afterStop: suspend () -> Unit = {},
     /** Quits the app when the sleep timer ends; false where the platform can't (the player is left instead). */
     private val exitApp: () -> Boolean = { false },
@@ -119,7 +121,7 @@ class PlayerModel(
     private val mediaControls: MediaControls = NoMediaControls,
     /** The picture the media controls show for an item, or null; a failure is null too. */
     private val artwork: suspend (BaseItemDto) -> Artwork? = { null },
-    /** Leaves the player screen when the system ends playback ([RemoteCommand.Stop]) and no screen is there to do it. */
+    /** Leaves the player screen when playback is over ([afterEnd]) or the system ends it ([RemoteCommand.Stop]): no screen may be there to do it. */
     private val leave: () -> Unit = {},
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
@@ -153,6 +155,15 @@ class PlayerModel(
     /** The item being played or loading; changes when the user goes to another episode. */
     private var currentId = itemId
     private var neighboursJob: Job? = null
+
+    /** The episode after the playing one, for [afterEnd]; [PlayerUi.next] is what the button shows, an older answer while a new one is on its way. */
+    private var nextEpisode: NextEpisode = NextEpisode.Found(null)
+
+    /** The playing item's lookup was made again at its end, which is done once. */
+    private var lookupRetried = false
+
+    /** The end that was reported may be none (a lost connection's, see [endedShort]). */
+    private var cutShort = false
     private var switchJob: Job? = null
 
     /** The sleep timer ended playback: nothing may start it again (the next episode, a replay). */
@@ -264,6 +275,8 @@ class PlayerModel(
         forgetSeek()
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
+        lookupRetried = false
+        cutShort = false
         loadNeighbours(resolved.item)
         showNowPlaying() // also when nothing on screen changed with it: controls that came back after a failure show nothing yet
     }
@@ -293,7 +306,7 @@ class PlayerModel(
         val next = nowPlaying(
             item, shownArtwork, ui.player, failed = ui.error != null,
             starting = switchJob?.isActive == true || reopenJob?.isActive == true || opening,
-            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = ui.next != null && !asleep,
+            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = !asleep && afterEnd(nextEpisode, lookupRetried, cutShort).goesOn,
         )
         val now = sleepClock()
         if (!mediaControlsOutdated(shown, now - shownAtMs, next)) return
@@ -306,24 +319,25 @@ class PlayerModel(
     private fun onRemoteCommand(command: RemoteCommand) {
         if (controls == null) return
         if (command is RemoteCommand.SeekTo) return seekTo(command.ms)
-        if (command == RemoteCommand.Stop) return stopFromSystem()
+        if (command == RemoteCommand.Stop) return stopAndLeave()
         val action = remotePlayerAction(command, current.value.player.status) ?: return
         onAction(action)
     }
 
     /**
-     * The system ends playback (the app was removed from the recent apps): as [close], and no screen
-     * may be there to leave the player. The media controls are what keeps the app alive now, so they
-     * stay until the stop report has reached the server (see [takeControlsAway]).
+     * Playback is over (nothing follows its end), or the system ends it (the app was removed from the
+     * recent apps): as [close], and no screen may be there to leave the player. The media controls are
+     * what keeps the app alive now, so they stay until the stop report has reached the server (see
+     * [takeControlsAway]).
      */
-    private fun stopFromSystem() {
+    private fun stopAndLeave() {
         stopKeepingControls()
         leave()
     }
 
     /**
-     * Ends playback for good where the app may be in the background (the system's stop, the sleep
-     * timer): the end is reported and the sound stops at once, and the media controls go when the
+     * Ends playback for good where the app may be in the background (its end, the system's stop, the
+     * sleep timer): the end is reported and the sound stops at once, and the media controls go when the
      * report is sent, not before (see [takeControlsAway]).
      */
     private fun stopKeepingControls() {
@@ -352,7 +366,7 @@ class PlayerModel(
     }
 
     /**
-     * Nothing plays and nothing will by itself (a failure, the sleep timer, the system's stop), so the
+     * Nothing plays and nothing will by itself (the end, a failure, the sleep timer, the system's stop), so the
      * media controls go away now and not with the screen: the app may be in the background, where
      * they would offer a play button that does nothing and keep the app alive. But there they are
      * also all that keeps the app alive (and on the network) while the stop report is on its way: so
@@ -386,21 +400,45 @@ class PlayerModel(
         open.close()
     }
 
-    /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped; [offline] already reports changes only); when the series can't be listed, both buttons stay disabled. */
+    /** Looked up per episode and again whenever [offline] changes (an answer already on its way is dropped; [offline] already reports changes only); when the series can't be listed, the buttons stay disabled, but for a previous episode that is downloaded. */
     private fun loadNeighbours(item: BaseItemDto) {
         neighboursJob?.cancel()
+        nextEpisode = NextEpisode.Found(null)
         if (item.type != "Episode") return
+        nextEpisode = NextEpisode.LookingUp
         neighboursJob = scope.launch {
             offline.collectLatest { off ->
+                nextEpisode = NextEpisode.LookingUp
+                var failed = false
                 val found = try {
                     episodeNeighbours(episodes(item, off), item)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    EpisodeNeighbours.None
+                } catch (e: Exception) {
+                    failed = true
+                    if (e is SeriesListFailed) episodeNeighbours(e.downloaded, item) else EpisodeNeighbours.None
                 }
+                nextEpisode = if (failed) NextEpisode.Unknown else NextEpisode.Found(found.next)
                 current.update { it.copy(previous = found.previous, next = found.next) }
+                if (current.value.waitsForNext) goOnAfterEnd()
             }
+        }
+    }
+
+    /** What played has come to its end, or the lookup that was waited for there is over: does what [afterEnd] says. */
+    private fun goOnAfterEnd() {
+        val item = playing?.item ?: return // the end of the one that is being left for another, or for the same stream again
+        if (asleep) return // the sleep timer ends the playback itself
+        when (val then = afterEnd(nextEpisode, lookupRetried, cutShort)) {
+            is AfterEnd.PlayNext -> switchTo(then.link) // plays on, as the web player does
+            AfterEnd.Wait -> current.update { it.copy(waitsForNext = true) }
+            AfterEnd.LookUpAgain -> {
+                lookupRetried = true
+                current.update { it.copy(waitsForNext = true) }
+                loadNeighbours(item)
+            }
+            AfterEnd.Leave -> stopAndLeave()
+            AfterEnd.Stay -> current.update { it.copy(waitsForNext = false) }
         }
     }
 
@@ -427,7 +465,7 @@ class PlayerModel(
         lastLoadedPositionMs = null
         currentId = link.id
         player.stop()
-        current.update { it.copy(previous = null, next = null, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
+        current.update { it.copy(previous = null, next = null, waitsForNext = false, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
                 resolver.resolveWith(link.id, PlaybackChoice(startPositionMs = 0)) // a transcode starts at 0 too, not at the episode's resume point
@@ -675,7 +713,7 @@ class PlayerModel(
             playing = null
             lastLoadedPositionMs = null
             player.stop()
-            current.update { it.copy(error = null, controlsVisible = true) }
+            current.update { it.copy(waitsForNext = false, error = null, controlsVisible = true) }
         }
         carryingSubtitle = choice.keepSubtitle
         carriedSubtitle = choice.subtitleStreamIndex
@@ -715,7 +753,7 @@ class PlayerModel(
         if (pendingSeek?.reachedBy(state.positionMs) == true || state.status == PlayerStatus.Error) forgetSeek()
         val shown = withSeekTarget(state)
         current.update {
-            it.copy(player = shown, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
+            it.copy(player = shown, waitsForNext = it.waitsForNext && state.status == PlayerStatus.Ended, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
         }
         if (state.status == PlayerStatus.Error) {
             // Reported now and not when the player is closed: in the background the app may be gone before the user is back.
@@ -729,8 +767,12 @@ class PlayerModel(
         if (state.status == previous) return
         when (state.status) {
             PlayerStatus.Ended -> {
-                endReport(state, ended = true)
-                switchTo(current.value.next) // plays on, as the web player does
+                // Where a seek is going counts: the player may be there, and at the end, before it has said so.
+                endReport(shown, ended = true)
+                // A download has no connection to lose; without sound it may still be stopped (see [VideoPlayer.endsWhenCutOff]).
+                val mayBeCut = created.value?.endsWhenCutOff == true && (playing?.source is PlaybackSource.Remote || state.audioTracks.isEmpty())
+                cutShort = mayBeCut && endedShort(shown.positionMs, shown.durationMs)
+                goOnAfterEnd()
             }
             PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
             // Played again after the end, or by itself after an error, which took the media controls away.
@@ -740,6 +782,7 @@ class PlayerModel(
                     current.update { ui -> ui.copy(error = null) }
                     showInControls(it.item)
                 }
+                lookupRetried = false // it will end again
                 beginReport(state.positionMs)
             }
             else -> Unit
@@ -916,12 +959,17 @@ class PlayerModel(
         closeControls()
         leaveFullscreenIfMine()
         super.dispose()
+        // While a stop report is waited for (the end came in the background, say) the player is only stopped, and released
+        // after it: on iOS a stopped player holds the time the app has in the background, and its release gives that back.
+        val report = leavingJob
+        if (report?.isActive == true) created.value?.stop() // something may have been started since: the sound doesn't wait for the report
         cleanup.launch(io) {
             val player = try {
                 creation.await()
             } catch (_: Throwable) {
                 null
             }
+            report?.join()
             player?.release()
         }
     }

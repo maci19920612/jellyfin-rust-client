@@ -17,7 +17,7 @@ fun nowPlayingTitles(item: BaseItemDto): Pair<String, String?> =
  * The player's state as the system's media controls show it. [failed]: the player screen shows an
  * error. [starting]: a stream is being asked for (another episode, or this one again from another
  * place), whatever the player still says of the last one. [continues]: playback goes on by itself
- * after the end (the next episode follows), so the end is not the end of the playback.
+ * after the end (the next episode follows, or is being looked up), so the end is not the end of the playback.
  */
 fun nowPlaying(
     item: BaseItemDto,

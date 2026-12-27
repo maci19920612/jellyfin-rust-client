@@ -69,21 +69,26 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
   sound and no hardware decoding: check both on a device.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
-  screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
+  screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
+  end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, wait for its lookup (made
+  once more if it failed), or leave. mpv (desktop, iOS) reports a lost connection as an end: a stream that ended well
+  before its length stays open, unless the next episode is known already. Leaving ends the sleep timer too, as closing the player does. The model leaves the player itself (`leave`), so it is closed also when the end came in
+  the background. The stop report is made before the screen behind shows, which waits for it (`awaitPlaybackReports`) before it
+  reads the watched state, and the player is released once the report is sent. `PlayerModel` shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
   A failure (the next episode, a restarted stream, a playback error) takes the media controls away, with the error
   left on the player screen; they come back when something is started there again, or the player plays on by itself. A playback error sends the stop report
-  then, not when the player is closed. Whenever playback ends where the app may be in the background (a failure, the sleep
-  timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
+  then, not when the player is closed. Whenever playback ends where the app may be in the background (its end with nothing to
+  follow, a failure, the sleep timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
   at most; at once when none is on its way): on Android they are what keeps the app alive and on the network. Closing the
   player on screen takes them away at once, except those that already wait for a stop report: they stay until it is sent.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)
     and `SessionPlayer`, a stand-in player for the session that mirrors the model. ExoPlayer has its video track off while
     no activity is started (`AppVisibility`, made in `Application.onCreate`; an activity made again for a configuration
     change doesn't count as stopped). The session outlives the service: the service
-    enters the foreground when the player opens, leaves it ten minutes into a pause and at once at the end of the last item,
+    enters the foreground when the player opens and leaves it ten minutes into a pause,
     and Android may end it after that. It then lets go of the session, and another one is started when the session plays
-    again (`playbackServiceStart`). Any start of the service may be a foreground service's (the play button of a paused
+    again (`playbackServiceStart`). At the end of the last item it stops with the session, once the stop report is sent. Any start of the service may be a foreground service's (the play button of a paused
     notification is one), which Android crashes the app for if no notification follows: so a service that is not in the
     foreground 2.5 s after a start that found it out of the foreground, or stops owing one, enters and leaves the foreground
     with an empty notification, and one that finds no session (the app died) also cancels the notification left behind.

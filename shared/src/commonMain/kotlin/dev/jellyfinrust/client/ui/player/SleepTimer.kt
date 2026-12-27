@@ -11,7 +11,8 @@ import kotlinx.coroutines.launch
 /**
  * A countdown on the wall clock ([clock], in ms): [onExpired] runs once when the time set with
  * [start] has passed. It runs whatever playback does meanwhile, and a new [start] replaces the
- * running one. [deadlineMs] changes only when the timer is set, cancelled or expires, so the screen
+ * running one. It ends with [scope], the player's: closed by the user or at the end of its playback,
+ * it leaves nothing to stop. [deadlineMs] changes only when the timer is set, cancelled or expires, so the screen
  * shows the remaining time from it without this model updating every second.
  */
 class SleepTimer(
