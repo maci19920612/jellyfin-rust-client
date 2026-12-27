@@ -86,6 +86,7 @@ fun PlayerScreen(
         onMenuOpenChanged = model::setMenuOpen,
         onSeekBarActive = model::setSeekBarActive,
         onSleepTimer = model::setSleepTimer,
+        onLock = model::setLocked,
         positionMs = { position },
         swipeLevels = swipeLevels,
     )
@@ -114,7 +115,16 @@ fun PlayerContent(
     positionMs: () -> Long = { ui.player.positionMs },
     /** What swipes up and down on the picture change; null for no such swipes. */
     swipeLevels: SwipeLevels? = null,
+    /** The lock button (true) and the unlock button (false). */
+    onLock: (Boolean) -> Unit = {},
 ) {
+    // An error screen isn't locked: it holds the way out. If the player plays on by itself, so does the lock.
+    val locked = ui.locked && ui.error == null
+    // Whatever shows the controls (a touch, a pause, the next episode) doesn't while locked.
+    @Suppress("NAME_SHADOWING")
+    val ui = if (locked) ui.copy(controlsVisible = false) else ui
+    val lock = remember(locked) { PlayerLock() }
+    val currentLocked by rememberUpdatedState(locked)
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
     val currentOnAction by rememberUpdatedState(onAction)
@@ -137,6 +147,7 @@ fun PlayerContent(
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
+                if (locked) return@onPreviewKeyEvent lock.onKey(event) { onLock(false) }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val action = playerKeyAction(event.key, fullscreen, event.isShiftPressed) ?: return@onPreviewKeyEvent false
                 currentOnAction(action)
@@ -175,7 +186,7 @@ fun PlayerContent(
                         if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         if (!change.pressed) {
                             // A swipe or drag is not a tap.
-                            if (!moved && shownAtPress) currentOnAction(PlayerAction.TogglePause)
+                            if (!moved && shownAtPress && !currentLocked) currentOnAction(PlayerAction.TogglePause)
                             break
                         }
                     }
@@ -186,7 +197,7 @@ fun PlayerContent(
                 LevelSwipes(
                     swipeLevels, ui.player.volume, ui.player.muted, onVolume,
                     onUnmute = { onAction(PlayerAction.ToggleMute) },
-                    enabled = ui.error == null,
+                    enabled = ui.error == null && !locked,
                 )
             }
         }
@@ -201,8 +212,9 @@ fun PlayerContent(
         }
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.
         ui.trickplay?.let { PreloadSheets(it, positionMs) }
+        if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
         if (ui.controlsVisible) {
-            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
+            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) { LockButton { onLock(true) } }
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
                 Modifier.align(Alignment.BottomStart).background(BOTTOM_SCRIM),
@@ -222,7 +234,7 @@ fun PlayerContent(
 internal fun Modifier.swallowTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
 
 @Composable
-private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
+private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().background(TOP_SCRIM).swallowTaps().padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -232,8 +244,9 @@ private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Mo
         }
         Text(
             title, color = Color.White, style = MaterialTheme.typography.titleMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).weight(1f),
         )
+        end()
     }
 }
 

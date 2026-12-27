@@ -1030,6 +1030,29 @@ class PlayerModelTest {
     }
 
     @Test
+    fun theLockStaysOnWhenTheNextEpisodeStartsAndUnlockingShowsTheControls() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLocked(true)
+        advanceTimeBy(5_000)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals("e2", m.ui.value.title.takeLast(2))
+        assertTrue(m.ui.value.locked)
+        play(PlayerStatus.Playing)
+        advanceTimeBy(5_000)
+        assertFalse(m.ui.value.controlsVisible)
+        m.setLocked(false)
+        assertFalse(m.ui.value.locked)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(3_100) // and they hide again as ever
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun aSwitchThatFailsShowsTheError() = runTest {
         val m = model(
             resolver = { id -> if (id == "e2") throw IOException("gone") else resolved.copy(item = byId.getValue(id), mediaSourceId = "ms-$id") },

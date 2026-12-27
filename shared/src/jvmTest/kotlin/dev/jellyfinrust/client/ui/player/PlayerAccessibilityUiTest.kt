@@ -31,7 +31,7 @@ class PlayerAccessibilityUiTest {
     )
     private val controls = listOf(
         "player.close", "player.playPause", "player.seek", "player.mute", "player.volume",
-        "player.audioMenu", "player.subtitleMenu", "player.fullscreen",
+        "player.audioMenu", "player.subtitleMenu", "player.fullscreen", "player.lock",
     )
     private val actions = mutableListOf<PlayerAction>()
 

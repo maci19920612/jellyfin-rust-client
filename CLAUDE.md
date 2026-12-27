@@ -71,6 +71,10 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - Swipes up and down on the player's picture (`LevelSwipes`, touch only) change the brightness and the volume, through
   `PlatformServices.swipeLevels`: the window's brightness and the device's media volume on Android; on iOS the screen's
   brightness, given back while the app is not active, and the player's own volume. The simulator's screen shows no brightness: check it on a device.
+- The player's lock (`PlayerLock.kt`, `PlayerUi.locked`) covers the picture with a layer that takes every touch and
+  Android's Back, and keeps the player's keys from it. A tap or key shows the unlock button for 3 s, a tap on it (or Enter)
+  unlocks. The button is always there for screen readers: check with `adb shell uiautomator dump`. An error screen is not
+  locked. The system's media controls and the volume buttons still work.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.

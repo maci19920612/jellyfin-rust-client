@@ -80,6 +80,8 @@ data class PlayerUi(
     val audioChoices: List<MenuTrack>? = null,
     /** A transcode's embedded subtitles that aren't loaded: the id is `-(stream index + 1)`, and choosing one restarts the stream with it loaded. */
     val unloadedSubtitles: List<MenuTrack> = emptyList(),
+    /** The user locked the player: the screen hides the controls and takes no touches (see [PlayerLockLayer]). */
+    val locked: Boolean = false,
 )
 
 /**
@@ -820,6 +822,15 @@ class PlayerModel(
         } else {
             onUserActivity()
         }
+    }
+
+    /**
+     * Locks the screen's controls, or brings them back. The lock is only about the screen: the system's media controls go on
+     * working. It stays on from episode to episode, until the user unlocks or leaves the player.
+     */
+    fun setLocked(locked: Boolean) {
+        current.update { it.copy(locked = locked) }
+        if (!locked) onUserActivity()
     }
 
     private fun setFullscreen(fullscreen: Boolean) {
