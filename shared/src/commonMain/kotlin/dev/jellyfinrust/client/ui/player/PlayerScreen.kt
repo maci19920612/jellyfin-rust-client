@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -239,8 +241,11 @@ fun PlayerContent(
         }
         val status = ui.player.status
         if (ui.error != null) {
-            PlayerError(ui.error) { onAction(PlayerAction.Close) }
-            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
+            // The error has the room under the title, which can be several lines high.
+            Column(Modifier.fillMaxSize()) {
+                TitleBar(ui.title, ui.episodeTitle, { onAction(PlayerAction.Close) })
+                PlayerError(ui.error, Modifier.weight(1f)) { onAction(PlayerAction.Close) }
+            }
             return@Box
         }
         if (status == PlayerStatus.Idle || status == PlayerStatus.Loading || status == PlayerStatus.Buffering || ui.waitsForNext) {
@@ -250,7 +255,9 @@ fun PlayerContent(
         ui.trickplay?.let { PreloadSheets(it, positionMs) }
         if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
         if (showControls) {
-            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) { LockButton { onLock(true) } }
+            TitleBar(ui.title, ui.episodeTitle, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) {
+                LockButton { onLock(true) }
+            }
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
                 Modifier.align(Alignment.BottomStart).onSizeChanged { controlsHeight = it.height }.background(BOTTOM_SCRIM),
@@ -272,26 +279,45 @@ fun PlayerContent(
 /** Takes the taps that land on empty parts of a bar, so they don't reach the picture underneath (as the web's bars do). */
 internal fun Modifier.swallowTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
 
+/**
+ * The lines wrap rather than end in dots: on a phone in portrait, or with large fonts, a long name
+ * needs more than one. The scrim is dark behind all of them, for a bright picture, and fades below.
+ */
 @Composable
-private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) {
-    Row(
-        modifier.fillMaxWidth().background(TOP_SCRIM).swallowTaps().padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onClose, modifier = Modifier.testTag("player.close")) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close the player", tint = Color.White)
+private fun TitleBar(
+    title: String,
+    episodeTitle: String?,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    end: @Composable () -> Unit = {},
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().background(TOP_SCRIM).swallowTaps().padding(horizontal = 8.dp, vertical = 8.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.testTag("player.close")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close the player", tint = Color.White)
+            }
+            // At least as high as the button, so that a short title is level with the arrow.
+            Column(Modifier.padding(start = 4.dp).weight(1f).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+                Text(
+                    title, color = Color.White, style = MaterialTheme.typography.titleMedium,
+                    maxLines = TITLE_LINES, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("player.title"),
+                )
+                if (episodeTitle != null) {
+                    Text(
+                        episodeTitle, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                        maxLines = TITLE_LINES, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("player.episodeTitle"),
+                    )
+                }
+            }
+            end()
         }
-        Text(
-            title, color = Color.White, style = MaterialTheme.typography.titleMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).weight(1f),
-        )
-        end()
+        Box(Modifier.fillMaxWidth().height(24.dp).background(TOP_SCRIM_FADE))
     }
 }
 
 @Composable
-private fun PlayerError(message: String, onClose: () -> Unit) {
-    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+private fun PlayerError(message: String, modifier: Modifier = Modifier, onClose: () -> Unit) {
+    Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(message, color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("player.error"))
             OutlinedButton(onClick = onClose) { Text("Back", color = Color.White) }
@@ -299,5 +325,9 @@ private fun PlayerError(message: String, onClose: () -> Unit) {
     }
 }
 
-private val TOP_SCRIM = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))
+/** Room for some 70 characters on a phone in portrait with the largest fonts; more would cover too much of the picture. */
+private const val TITLE_LINES = 4
+
+private val TOP_SCRIM = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Black.copy(alpha = 0.55f)))
+private val TOP_SCRIM_FADE = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
 private val BOTTOM_SCRIM = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))

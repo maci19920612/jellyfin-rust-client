@@ -54,7 +54,10 @@ import kotlin.math.abs
 import kotlin.time.Clock
 
 data class PlayerUi(
+    /** The title bar's first line: a film's name or an episode's series (see [playerTitles]). */
     val title: String = "",
+    /** The line under it: an episode's numbers and name; null when there is none. */
+    val episodeTitle: String? = null,
     val player: PlayerState = PlayerState(),
     val controlsVisible: Boolean = true,
     val error: String? = null,
@@ -269,7 +272,8 @@ class PlayerModel(
         } else null
         val unloaded = resolved.unloadedSubtitles.map { MenuTrack(-(it.index + 1), streamLabel(it), selected = false, streamIndex = it.index) }
         showInControls(resolved.item)
-        current.update { it.copy(title = titleOf(resolved.item), isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices, unloadedSubtitles = unloaded) }
+        val (title, episodeTitle) = playerTitles(resolved.item)
+        current.update { it.copy(title = title, episodeTitle = episodeTitle, isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices, unloadedSubtitles = unloaded) }
         // A transcode counts from where the server started it.
         player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
         playing = resolved
@@ -1053,16 +1057,6 @@ class PlayerModel(
         current.update { it.copy(error = message, controlsVisible = true) }
         takeControlsAway()
     }
-
-    private fun titleOf(item: BaseItemDto): String =
-        if (item.type == "Episode" && item.seriesName != null) {
-            listOf(item.seriesName, episodeNumbers(item), item.name).filter { it.isNotEmpty() }.joinToString(" - ")
-        } else {
-            item.name
-        }
-
-    private fun episodeNumbers(item: BaseItemDto): String =
-        listOfNotNull(item.parentIndexNumber?.let { "S$it" }, item.indexNumber?.let { "E$it" }).joinToString(":")
 
     companion object {
         const val UNSUPPORTED = "Playback isn't supported on this device yet."

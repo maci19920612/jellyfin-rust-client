@@ -80,6 +80,7 @@ class PlayerModelTest {
         runCurrent()
         assertEquals(Triple(resolved.source, resolved.subtitles, 5_000L), fake.opened)
         assertEquals("Test Movie", m.ui.value.title)
+        assertNull(m.ui.value.episodeTitle)
         assertEquals(fake, m.videoPlayer.value)
         play(PlayerStatus.Playing, positionMs = 1_000)
         runCurrent()
@@ -149,7 +150,8 @@ class PlayerModelTest {
     fun episodeTitleNamesTheSeries() = runTest {
         val m = model(resolver = { resolved.copy(item = episode("e1", number = 2, name = "Pilot")) })
         runCurrent()
-        assertEquals("Series s1 - S1:E2 - Pilot", m.ui.value.title) // as the web player titles it
+        assertEquals("Series s1", m.ui.value.title)
+        assertEquals("S1:E2 - Pilot", m.ui.value.episodeTitle)
         m.dispose()
     }
 
@@ -959,7 +961,8 @@ class PlayerModelTest {
             listOf("begin e1 ms-e1 local=false at=0", "end 30000/60000 ended=false", "begin e2 ms-e2 local=false at=0"),
             reporter.events,
         )
-        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertEquals("Series s1", m.ui.value.title)
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         assertEquals("e1", m.ui.value.previous?.id)
         assertEquals("e3", m.ui.value.next?.id)
         assertEquals(2, fake.calls.count { it == "open" })
@@ -973,10 +976,10 @@ class PlayerModelTest {
         runCurrent()
         m.onAction(PlayerAction.NextEpisode)
         runCurrent()
-        assertEquals("Series s1 - S2:E1 - Episode e3", m.ui.value.title)
+        assertEquals("S2:E1 - Episode e3", m.ui.value.episodeTitle)
         m.onAction(PlayerAction.PreviousEpisode)
         runCurrent()
-        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         m.dispose()
     }
 
@@ -1077,7 +1080,7 @@ class PlayerModelTest {
         assertEquals("e3", m.ui.value.next?.id) // e2 isn't on the device
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
-        assertEquals("Series s1 - S2:E1 - Episode e3", m.ui.value.title)
+        assertEquals("S2:E1 - Episode e3", m.ui.value.episodeTitle)
         m.dispose()
     }
 
@@ -1118,7 +1121,7 @@ class PlayerModelTest {
             listOf("begin e1 ms-e1 local=false at=0", "end 60000/60000 ended=true", "begin e2 ms-e2 local=false at=0"),
             reporter.events,
         )
-        assertEquals("e2", m.ui.value.title.takeLast(2))
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         m.dispose()
     }
 
