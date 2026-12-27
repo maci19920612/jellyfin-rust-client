@@ -139,6 +139,31 @@ data class PlaybackReport(
     @SerialName("IsPaused") val isPaused: Boolean = false,
     @SerialName("PlaySessionId") val playSessionId: String? = null,
     @SerialName("PlayMethod") val playMethod: String = "DirectPlay",
+    /** The tracks in use, as the server's stream indexes; left out when not known. A subtitle of -1 is off. */
+    @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerialName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
+)
+
+/** A signed-in device, and what it plays. A server that doesn't keep that leaves the last three out. */
+@Serializable
+data class SessionInfoDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("UserId") val userId: String = "",
+    @SerialName("DeviceId") val deviceId: String = "",
+    @SerialName("DeviceName") val deviceName: String = "",
+    @SerialName("NowPlayingItem") val nowPlayingItem: BaseItemDto? = null,
+    @SerialName("PlayState") val playState: PlayStateDto? = null,
+    @SerialName("LastPlaybackCheckIn") val lastPlaybackCheckIn: String? = null,
+)
+
+/** How a session plays its item, from its last playback report. */
+@Serializable
+data class PlayStateDto(
+    @SerialName("PositionTicks") val positionTicks: Long? = null,
+    @SerialName("IsPaused") val isPaused: Boolean = false,
+    @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerialName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
+    @SerialName("MediaSourceId") val mediaSourceId: String? = null,
 )
 
 /**

@@ -81,6 +81,11 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's
   screen on (Android for as long as it is shown, iOS while it plays), so the screen can turn off until the next episode plays. In the
   background nothing starts: the media controls go once the stop report is sent, and the question is there when the app is opened again (unless the system ended the app meanwhile). A sleep timer that runs out during the question ends the app as it does during playback. Noticed more than `SleepTimer.CHECK_MS` late (the device slept or the app was suspended), during the question or a pause, it only leaves the player if the app is on screen (`PlatformServices.onScreen`) or comes there within 3 s, so the app doesn't quit in front of the user who opens it again; not on screen it ends the app as usual. One that is overdue and not noticed yet is dropped when the user plays on (after a pause or the question).
+- A playback moves between devices with Jellyfin's own calls (`playback/PlaybackTransfer.kt`): the home screen offers what the
+  user's other sessions play (`GET /Sessions`, asked every 10 s while the screen can be seen), and "Continue here" sends that
+  session `Pause`, starts from the position and tracks it reports then, and sends it `Stop`. A device that doesn't answer in 3 s is gone:
+  its last report counts. The player that gives a playback away hears of it on the server's WebSocket (`playback/ServerCommands.kt`),
+  open only while it plays and for up to 15 minutes of a pause. A server without these calls offers nothing, or only the last report.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
   end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made
@@ -92,7 +97,7 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   A failure (the next episode, a restarted stream, a playback error) takes the media controls away, with the error
   left on the player screen; they come back when something is started there again, or the player plays on by itself. A playback error sends the stop report
   then, not when the player is closed. Whenever playback ends where the app may be in the background (its end with nothing to
-  follow or with the question, a failure, the sleep timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
+  follow or with the question, a failure, the sleep timer, the system's stop, a stop from another device), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
   at most; at once when none is on its way): on Android they are what keeps the app alive and on the network. Closing the
   player on screen takes them away at once, except those that already wait for a stop report: they stay until it is sent.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)

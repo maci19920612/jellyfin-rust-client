@@ -21,6 +21,7 @@ import dev.jellyfinrust.client.download.DownloadAssets
 import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
+import dev.jellyfinrust.client.playback.PlaybackTransfer
 import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.SubtitlePrefsStore
@@ -159,6 +160,14 @@ class AppGraph private constructor(
 
     /** Every player's reports, in order, as pending work. */
     val playbackReports = ReportQueue(pendingScope)
+
+    /** What the user's other devices play, and how to go on with it here. */
+    val playbackTransfer = PlaybackTransfer(
+        sessions = { device -> api.sessions(device) },
+        command = { session, command -> api.sendPlaystateCommand(session, command) },
+        userId = { sessionRepository.session.value?.userId },
+        deviceId = clientInfo.deviceId,
+    )
 
     /** What playback changed, so screens coming back refresh just those items. */
     val watchStateChanges = WatchStateChanges()

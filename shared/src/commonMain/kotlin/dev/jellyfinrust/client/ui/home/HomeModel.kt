@@ -3,11 +3,16 @@ package dev.jellyfinrust.client.ui.home
 import dev.jellyfinrust.client.data.HomeData
 import dev.jellyfinrust.client.data.HomeSource
 import dev.jellyfinrust.client.data.SavedLibrary
+import dev.jellyfinrust.client.playback.RemotePlayback
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.components.SavedFirst
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.coroutines.CoroutineContext
 
 class HomeModel(
@@ -19,6 +24,8 @@ class HomeModel(
     saved: SavedLibrary = SavedLibrary.None,
     /** Asks the server whether it is there; see [refresh]. */
     checkServer: suspend () -> Boolean = { true },
+    /** What the user's other devices play now. */
+    private val playingElsewhere: suspend () -> List<RemotePlayback> = { emptyList() },
     /** Called on every reload after the first, so a retry here also retries the sidebar. */
     private val onReload: () -> Unit = {},
 ) : ScreenModel(context) {
@@ -26,6 +33,29 @@ class HomeModel(
     val state: StateFlow<Loadable<HomeData>> = home.state
     /** Whether a [refresh] is running. */
     val refreshing: StateFlow<Boolean> = home.refreshing
+
+    private val offers = MutableStateFlow<List<RemotePlayback>>(emptyList())
+
+    /** What plays on the user's other devices, to be continued here; known while [watchElsewhere] runs. */
+    val elsewhere: StateFlow<List<RemotePlayback>> = offers.asStateFlow()
+
+    /** Keeps [elsewhere] up to date until it is cancelled: run it only while the screen can be seen, since it asks the server every [ELSEWHERE_MS]. */
+    suspend fun watchElsewhere() {
+        try {
+            while (true) {
+                offers.value = try {
+                    playingElsewhere()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList() // the server is away, and nothing could be continued
+                }
+                delay(ELSEWHERE_MS)
+            }
+        } finally {
+            offers.value = emptyList() // out of date when the screen comes back
+        }
+    }
 
     init {
         home.load()
@@ -55,5 +85,9 @@ class HomeModel(
     fun onShown() {
         if (shown) home.loadAfterPlayback()
         shown = true
+    }
+
+    private companion object {
+        const val ELSEWHERE_MS = 10_000L
     }
 }

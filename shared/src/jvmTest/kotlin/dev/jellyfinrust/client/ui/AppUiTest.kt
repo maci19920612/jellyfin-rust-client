@@ -1086,4 +1086,33 @@ class AppUiTest {
         waitForTag("refresh.idle")
         onNodeWithTag("poster.Newest").assertIsDisplayed().assertIsEnabled()
     }
+
+    @Test
+    fun continuingHereStopsTheOtherDeviceAndPlaysFromWhereItWas() = runComposeUiTest {
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        // The other device reported 100 s; when asked to pause it is at 107 s.
+        val item = """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}"""
+        val commands = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.on("/Sessions") {
+            val at = if (commands.isEmpty()) 100 else 107
+            val playing = if ("Stop" in commands) "" else """"NowPlayingItem":$item,"""
+            respond("""[{"Id":"s9","UserId":"u1","DeviceId":"tv","DeviceName":"Living Room TV",$playing"PlayState":{"PositionTicks":${at}0000000,"IsPaused":${commands.isNotEmpty()}},"LastPlaybackCheckIn":"t${commands.size}"}]""")
+        }
+        for (command in listOf("Pause", "Stop")) server.on("/Sessions/s9/Playing/$command") { commands += command; respond("", HttpStatusCode.NoContent) }
+        server.json("/Users/u1/Items/m1", item)
+        server.json("/Users/u1/Items/Resume", """{"Items":[$item],"TotalRecordCount":1}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("home.continueHere")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Playing on Living Room TV").assertExists()
+        onNodeWithTag("home.continueHere").performClick()
+        waitUntil(timeoutMillis = 5_000) { player.opened != null }
+        assertEquals(107_000, player.opened?.third)
+        assertEquals(listOf("Pause", "Stop"), commands.toList())
+        onNodeWithTag("screen.player").assertExists()
+    }
 }

@@ -1,10 +1,14 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.playback.ARTWORK_MAX_BYTES
 import dev.jellyfinrust.client.playback.Artwork
 import dev.jellyfinrust.client.playback.NoMediaControls
+import dev.jellyfinrust.client.playback.RemotePlayback
 import dev.jellyfinrust.client.playback.artworkUrl
+import dev.jellyfinrust.client.playback.commandsFrom
+import dev.jellyfinrust.client.playback.playstateCommand
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.buildDeviceProfile
@@ -17,13 +21,20 @@ import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
-fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS, sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() }): PlayerModel {
+fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS, from: RemotePlayback? = null, sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() }): PlayerModel {
     val session = { graph.sessionRepository.session.value }
+    val reporter = PlaybackReporter(
+        graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,
+        clock = { Clock.System.now().toEpochMilliseconds() },
+        queue = graph.playbackReports, // pending work, so quitting right after closing the player still sends the stop report
+        changes = graph.watchStateChanges,
+    )
     return PlayerModel(
         itemId = itemId,
         resolver = PlaybackSourceResolver(
@@ -45,12 +56,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
             failedToDecode = graph.decodeFailures,
         ),
         createPlayer = graph.platform::createVideoPlayer,
-        reporter = PlaybackReporter(
-            graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,
-            clock = { Clock.System.now().toEpochMilliseconds() },
-            queue = graph.playbackReports, // pending work, so quitting right after closing the player still sends the stop report
-            changes = graph.watchStateChanges,
-        ),
+        reporter = reporter,
         window = graph.platform.windowController,
         cleanup = graph.pendingScope, // libmpv is shut down properly even when the app quits during playback
         beforeResolve = graph::awaitPlaybackReports, // Play right after closing resumes from the new position
@@ -80,6 +86,13 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         // The player is the top screen whenever it plays.
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
         afterEpisode = { graph.settings.afterEpisode.value.value },
+        takeOver = from?.let { { graph.playbackTransfer.takeOver(it) } },
+        commands = commandsFrom { onOpen, onCommand ->
+            graph.connectivity.state.first { it != ConnectionState.Offline } // a download plays on without the server
+            // The start goes first: a stop meant for the playback before this one is then no longer sent.
+            if (!reporter.awaitStart()) return@commandsFrom
+            graph.api.listen(onOpen) { message -> playstateCommand(message)?.let { onCommand(it) } }
+        },
     )
 }
 

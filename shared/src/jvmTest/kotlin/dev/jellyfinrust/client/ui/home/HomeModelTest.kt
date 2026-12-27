@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
+import dev.jellyfinrust.client.playback.RemotePlayback
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -312,5 +313,37 @@ class HomeModelTest {
         val model = model(HomeSource { throw ApiException.NotFound() }, checkServer = { false })
         runCurrent()
         assertEquals(Loadable.Ready(old), model.state.value)
+    }
+
+    private fun playback(id: String) = RemotePlayback("s-$id", "tv", "TV", movie(id), 0, false, null, null, null, null)
+
+    @Test
+    fun whatPlaysElsewhereIsAskedForOnlyWhileItIsWatched() = runTest {
+        var asked = 0
+        var fail = false
+        val model = HomeModel(
+            HomeSource { HomeData(emptyList(), emptyList()) }, StandardTestDispatcher(testScheduler),
+            playingElsewhere = { asked++; if (fail) throw ApiException.Network(IOException("x")) else listOf(playback("m$asked")) },
+        )
+        advanceTimeBy(60_000)
+        assertEquals(0, asked)
+
+        val watching = launch { model.watchElsewhere() }
+        runCurrent()
+        assertEquals("m1", model.elsewhere.value.single().item.id)
+        advanceTimeBy(10_001)
+        assertEquals("m2", model.elsewhere.value.single().item.id)
+        fail = true
+        advanceTimeBy(10_000)
+        assertEquals(emptyList(), model.elsewhere.value) // the server is away
+        fail = false
+        advanceTimeBy(10_000)
+        assertEquals("m4", model.elsewhere.value.single().item.id)
+
+        watching.cancel() // the screen is left
+        runCurrent()
+        assertEquals(emptyList(), model.elsewhere.value)
+        advanceTimeBy(60_000)
+        assertEquals(4, asked)
     }
 }

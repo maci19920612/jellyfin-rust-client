@@ -184,6 +184,7 @@ fun App(graph: AppGraph) {
                                         beforeRefresh = graph::awaitPlaybackReports,
                                         saved = graph.libraryRepository.saved,
                                         checkServer = graph.libraryRepository::checkServer,
+                                        playingElsewhere = { if (graph.connectivity.state.value == ConnectionState.Offline) emptyList() else graph.playbackTransfer.elsewhere() },
                                     )
                                 },
                                 posterFor, open, isDownloaded,
@@ -191,6 +192,7 @@ fun App(graph: AppGraph) {
                                 libraryModel = libraryImageFor,
                                 onOpenLibrary = { library -> navigator.push(Route.Library(library.id, library.name, library.collectionType)) },
                                 available = available,
+                                onContinueHere = { navigator.push(Route.Player(it.item.id, from = it)) },
                             )
                             Route.Downloads -> DownloadsScreen(
                                 navigator.model(entry) { DownloadsModel(graph.downloadManager) },
@@ -256,7 +258,7 @@ fun App(graph: AppGraph) {
                                 available = available,
                             )
                             is Route.Player -> PlayerScreen(
-                                navigator.model(entry) { playerModel(graph, route.itemId, route.restart) },
+                                navigator.model(entry) { playerModel(graph, route.itemId, route.restart, from = route.from) },
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
                                 // Not when the player left by itself (its end) a moment before the button was pressed.
                                 onClose = { if (navigator.current === entry) navigator.pop() },

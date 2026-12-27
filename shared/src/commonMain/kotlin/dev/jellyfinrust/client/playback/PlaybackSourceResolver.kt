@@ -67,7 +67,14 @@ data class PlaybackChoice(
     /** The embedded subtitle a transcode loads as a file, when [keepSubtitle] (the user's choice, off included when null); otherwise the web's preferences pick it. */
     val subtitleStreamIndex: Int? = null,
     val keepSubtitle: Boolean = false,
-)
+    /** The media source the stream indexes are of, when another device named them: they mean nothing in another version of the item. Null: this one's. */
+    val tracksOf: String? = null,
+) {
+    /** The choice for [mediaSourceId]: without the tracks if they are another version's. */
+    fun of(mediaSourceId: String?): PlaybackChoice =
+        if (tracksOf == null || mediaSourceId == null || tracksOf == mediaSourceId) this
+        else copy(audioStreamIndex = null, subtitleStreamIndex = null, keepSubtitle = false)
+}
 
 fun interface PlaybackResolver {
     suspend fun resolve(itemId: String): ResolvedPlayback
@@ -112,8 +119,9 @@ class PlaybackSourceResolver(
         val s = session() ?: throw ApiException.Unauthorized()
         val mediaSource = item.mediaSources?.firstOrNull()
         val streams = mediaSource?.mediaStreams.orEmpty()
+        val tracks = choice.of(mediaSource?.id)
         if (choice.afterDecodeFailure) failedToDecode += item.id
-        val plan = negotiate(item, mediaSource, s, choice, force = item.id in failedToDecode)
+        val plan = negotiate(item, mediaSource, s, tracks, force = item.id in failedToDecode)
         val original = ApiUrls.withApiKey(ApiUrls.stream(s.serverUrl, item.id, mediaSource?.id), s.serverUrl, s.token)
         val method = if (plan != null) plan.method else PlayMethod.DirectPlay
         val transcoding = method == PlayMethod.Transcode
@@ -143,7 +151,7 @@ class PlaybackSourceResolver(
         val prefs = prefs()
         val textual = streams.filter { it.type == "Subtitle" && (it.isExternal || it.codec?.lowercase() in TEXT_SUBTITLES) }
         // The default is picked among what a transcode can show (as the model picks among the streams it is given): a picture subtitle is not a candidate.
-        val active = if (choice.keepSubtitle) choice.subtitleStreamIndex else defaultSubtitleIndex(streams.filter { it.type != "Subtitle" || it in textual }, prefs)
+        val active = if (tracks.keepSubtitle) tracks.subtitleStreamIndex else defaultSubtitleIndex(streams.filter { it.type != "Subtitle" || it in textual }, prefs)
         val loaded = if (transcoding) textual.filter { it.isExternal || it.index == active } else streams.filter { it.type == "Subtitle" && it.isExternal }
         val unloaded = if (transcoding) textual.filter { it !in loaded } else emptyList()
         val shown = if (transcoding) {

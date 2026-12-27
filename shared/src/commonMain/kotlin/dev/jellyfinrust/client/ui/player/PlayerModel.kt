@@ -22,6 +22,8 @@ import dev.jellyfinrust.client.playback.defaultAudioIndex
 import dev.jellyfinrust.client.playback.defaultSubtitleIndex
 import dev.jellyfinrust.client.playback.subtitleMenu
 import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.RemotePlayback
+import dev.jellyfinrust.client.playback.listenWhilePlaying
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.Track
@@ -43,7 +45,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -135,6 +139,13 @@ class PlayerModel(
     private val leave: () -> Unit = {},
     /** What the user wants to happen when an episode ends, asked at every end. */
     private val afterEpisode: () -> AfterEpisode = { AfterEpisode.PlayNext },
+    /**
+     * Continues a playback of another device instead of starting the item: stops it there and answers where it was. Null (the
+     * answer): it has stopped by itself, and the item starts where the server says. Called once there is a player to go on with.
+     */
+    private val takeOver: (suspend () -> RemotePlayback?)? = null,
+    /** What the user's other devices ask this player for, by way of the server; collected while it plays. */
+    commands: Flow<RemoteCommand> = emptyFlow(),
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -218,6 +229,7 @@ class PlayerModel(
         scope.launch { ui.collect { showNowPlaying() } }
         scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d, sleepMinutes = if (d == null) null else it.sleepMinutes) } } }
         scope.launch { start() }
+        scope.launch { listenWhilePlaying(ui.map { it.player.status }, commands, ::onServerCommand) }
         scope.launch {
             window.isFullscreen.collect { fs ->
                 if (!fs) madeFullscreen = false
@@ -229,6 +241,8 @@ class PlayerModel(
     private suspend fun start() {
         val resolving = scope.async {
             beforeResolve()
+            val from = if (takeOver != null && creation.await() != null) takeOver.invoke() else null
+            if (from != null) return@async resolveTakenOver(from)
             // A restart starts a transcode at 0 too, where the server is asked to start it.
             if (restart) resolver.resolveWith(currentId, PlaybackChoice(startPositionMs = 0)) else resolver.resolve(currentId)
         }
@@ -260,9 +274,27 @@ class PlayerModel(
                 delay(PROGRESS_INTERVAL_MS)
                 val state = latestPlayerState()
                 // Not while it waits for the sound (a phone call): that was reported as a pause when it began.
-                if (reporting && state.advances) reporter.progress(state.positionMs, state.durationMs, paused = false)
+                if (reporting && state.advances) reportProgress(state, paused = false)
             }
         }
+    }
+
+    /** What another device played, from where it was and with its tracks. */
+    private suspend fun resolveTakenOver(from: RemotePlayback): ResolvedPlayback {
+        currentId = from.item.id // it may have gone on to another episode since it was offered
+        val asked = PlaybackChoice(
+            audioStreamIndex = from.audioStreamIndex,
+            startPositionMs = from.positionMs,
+            subtitleStreamIndex = from.subtitleStreamIndex?.takeIf { it >= 0 },
+            keepSubtitle = from.subtitleStreamIndex != null,
+            tracksOf = from.mediaSourceId,
+        )
+        val resolved = resolver.resolveWith(currentId, asked)
+        val tracks = asked.of(resolved.mediaSourceId)
+        carriedAudio = tracks.audioStreamIndex
+        carryingSubtitle = tracks.keepSubtitle
+        carriedSubtitle = tracks.subtitleStreamIndex
+        return resolved.copy(startPositionMs = from.positionMs)
     }
 
     /** Opens what was resolved, reports its start and looks up the episodes around it. */
@@ -283,8 +315,12 @@ class PlayerModel(
         openedAtMs = openAtMs
         // After a restart of the stream the user's subtitle stays (off included); otherwise the web's preferences pick it.
         val subtitle = if (carryingSubtitle) carriedSubtitle else defaultSubtitleIndex(resolved.streams, resolved.subtitlePrefs)
+        val subtitleCarried = carryingSubtitle
         carryingSubtitle = false
-        val wanted = DefaultTracks(if (transcoding) null else defaultAudioIndex(resolved.streams), subtitle)
+        val audioCarried = carriedAudio != null
+        val audio = resolved.streams.firstOrNull { it.type == "Audio" && it.index == carriedAudio }?.index ?: defaultAudioIndex(resolved.streams)
+        carriedAudio = null
+        val wanted = DefaultTracks(if (transcoding) null else audio, subtitle, audioCarried = audioCarried, subtitleCarried = subtitleCarried)
         defaults = wanted
         forgetSeek()
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
@@ -343,6 +379,30 @@ class PlayerModel(
     }
 
     /**
+     * A command from another device of the user, on the main thread. It works without media controls, and a pause is
+     * answered with a report of where playback is, also when it was paused already: the other device may go on from there.
+     */
+    private fun onServerCommand(command: RemoteCommand) {
+        when (command) {
+            RemoteCommand.Stop -> {
+                val inControls = controls != null
+                stopKeepingControls()
+                // Unlike for the system's stop there is time: leaving releases the player, and on iOS it is what keeps the app
+                // running in the background until the report is sent.
+                scope.launch {
+                    awaitStopReport(inControls)
+                    leave()
+                }
+            }
+            RemoteCommand.Pause -> if (reporting) {
+                created.value?.setPaused(true)
+                reportProgress(latestPlayerState(), paused = true)
+            }
+            else -> onRemoteCommand(command)
+        }
+    }
+
+    /**
      * Playback is over (its end, with nothing to follow or nothing wanted), or the system ends it (the app was removed from the
      * recent apps): as [close], and no screen may be there to leave the player. The media controls are
      * what keeps the app alive now, so they stay until the stop report has reached the server (see
@@ -359,6 +419,8 @@ class PlayerModel(
      * report is sent, not before (see [takeControlsAway]).
      */
     private fun stopKeepingControls() {
+        switchJob?.cancel() // nothing starts after it
+        reopenJob?.cancel()
         endReport(latestPlayerState(), ended = false)
         created.value?.stop()
         leaveFullscreenIfMine()
@@ -527,6 +589,7 @@ class PlayerModel(
 
     private fun beginReport(startPositionMs: Long) {
         val resolved = playing ?: return
+        tellTracks(latestPlayerState())
         reporter.begin(resolved.item, resolved.mediaSourceId, storeLocally = resolved.source is PlaybackSource.Local, startPositionMs, resolved.playMethod, resolved.playSessionId)
         reporting = true
     }
@@ -534,7 +597,24 @@ class PlayerModel(
     private fun endReport(state: PlayerState, ended: Boolean) {
         if (!reporting) return
         reporting = false
+        tellTracks(state)
         reporter.end(reportablePosition(state), state.durationMs, ended)
+    }
+
+    private fun reportProgress(state: PlayerState, paused: Boolean) {
+        tellTracks(state)
+        reporter.progress(reportablePosition(state), state.durationMs, paused)
+    }
+
+    /** Tells the reporter the tracks in use; those that playback is about to start on count already. */
+    private fun tellTracks(state: PlayerState) {
+        val p = playing ?: return reporter.tracks(null, null)
+        val wanted = defaults
+        val subtitle = if (wanted?.subtitleDone == false) Chosen(wanted.subtitle) else subtitleInUse(p, state)
+        reporter.tracks(
+            audio = if (wanted?.audioDone == false) wanted.audio else audioInUse(p, state),
+            subtitle = subtitle?.let { it.index ?: SUBTITLES_OFF },
+        )
     }
 
     /**
@@ -625,7 +705,13 @@ class PlayerModel(
         if (rel >= 0 && rel < sent - TRANSCODE_EDGE_MS && !subtitleOn) seekPlayer(player, rel, ms) else reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
     }
 
-    private class DefaultTracks(val audio: Int?, val subtitle: Int?) {
+    private class DefaultTracks(
+        val audio: Int?,
+        val subtitle: Int?,
+        /** Each was chosen by the user (on another device, or before a restart of the stream) and not picked for them; false once they pick another. */
+        var audioCarried: Boolean,
+        var subtitleCarried: Boolean,
+    ) {
         var audioDone = audio == null
         var subtitleDone = subtitle == null
 
@@ -711,6 +797,9 @@ class PlayerModel(
     private var carryingSubtitle = false
     private var carriedSubtitle: Int? = null
 
+    /** The audio stream another device played, for what is opened next. */
+    private var carriedAudio: Int? = null
+
     /** The restart of the stream that is on its way (or waiting out its debounce), with what it asks for; null when none. */
     private var reopenJob: Job? = null
     private var pendingChoice: PlaybackChoice? = null
@@ -746,9 +835,10 @@ class PlayerModel(
             reopenLengthMs = latestPlayerState().durationMs.takeIf { it > 0 }
             // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
             val resolvedNow = playing
-            val subtitle = if (resolvedNow != null) subtitleInUse(resolvedNow, keep.player) else null
+            // A track that was carried here counts whatever the player says: it may not have it yet, or have failed before it did.
+            val subtitle = defaults?.takeIf { it.subtitleCarried }?.let { Chosen(it.subtitle) } ?: resolvedNow?.let { subtitleInUse(it, keep.player) }
             choice = base.copy(
-                audioStreamIndex = base.audioStreamIndex ?: resolvedNow?.let { audioInUse(it, keep.player) },
+                audioStreamIndex = base.audioStreamIndex ?: defaults?.takeIf { it.audioCarried }?.audio ?: resolvedNow?.let { audioInUse(it, keep.player) },
                 keepSubtitle = base.keepSubtitle || subtitle != null,
                 subtitleStreamIndex = if (base.keepSubtitle) base.subtitleStreamIndex else subtitle?.index,
             )
@@ -808,7 +898,7 @@ class PlayerModel(
         // Something else took the sound for a moment (a phone call), or gave it back: the server is told as of a pause and its
         // end, so the session doesn't say "playing" for as long as the call lasts. The screen shows what it did before.
         val waits = state.status == PlayerStatus.Playing && state.waitsForSound
-        if (waits != waited && reporting && state.status == PlayerStatus.Playing) reporter.progress(state.positionMs, state.durationMs, paused = waits)
+        if (waits != waited && reporting && state.status == PlayerStatus.Playing) reportProgress(state, paused = waits)
         if (state.status == previous) return
         when (state.status) {
             PlayerStatus.Ended -> {
@@ -819,7 +909,7 @@ class PlayerModel(
                 cutShort = mayBeCut && endedShort(shown.positionMs, shown.durationMs)
                 goOnAfterEnd()
             }
-            PlayerStatus.Paused -> if (reporting) reporter.progress(state.positionMs, state.durationMs, paused = true)
+            PlayerStatus.Paused -> if (reporting) reportProgress(state, paused = true)
             // Played again after the end, or by itself after an error, which took the media controls away.
             PlayerStatus.Playing -> if (!reporting && !asleep) {
                 playing?.let {
@@ -856,15 +946,11 @@ class PlayerModel(
      */
     private suspend fun fallAsleep(late: Boolean) {
         asleep = true
-        switchJob?.cancel()
-        reopenJob?.cancel()
         neighboursJob?.cancel()
         val inControls = controls != null
         stopKeepingControls()
         if (late && comesOnScreen()) return leave()
-        // The media controls wait for the report themselves, and are gone after it: on Android they are a service that the exit must not
-        // find running. So do those that a failure took away a moment ago and that still wait for its report.
-        if (inControls || leaving != null) leavingJob?.join() else afterStop()
+        awaitStopReport(inControls)
         if (late && onScreen()) return leave() // opened during that wait
         // Asks the screen to leave the player, which it does on its own time: exitApp follows at once, and the app's exit resets the back stack itself.
         current.update { it.copy(sleepExpired = true) }
@@ -878,6 +964,15 @@ class PlayerModel(
             delay(OPENING_CHECK_MS)
         }
         return onScreen()
+    }
+
+    /**
+     * Waits (bounded) for the stop report that [stopKeepingControls] made. [inControls]: the media controls were shown until then.
+     * They wait for the report themselves, and are gone after it: on Android they are a service that the exit must not
+     * find running. So do those that a failure took away a moment ago and that still wait for its report.
+     */
+    private suspend fun awaitStopReport(inControls: Boolean) {
+        if (inControls || leaving != null) leavingJob?.join() else afterStop()
     }
 
     /** A key or button; [PlayerAction.Close] is the screen's to handle (it leaves the player). */
@@ -1016,6 +1111,7 @@ class PlayerModel(
             return
         }
         defaults?.audioDone = true
+        defaults?.audioCarried = false
         created.value?.selectAudio(id)
     }
 
@@ -1027,6 +1123,7 @@ class PlayerModel(
             return
         }
         defaults?.subtitleDone = true
+        defaults?.subtitleCarried = false
         created.value?.selectSubtitle(id)
     }
 
@@ -1077,6 +1174,9 @@ class PlayerModel(
     }
 
     companion object {
+        /** The stream index that says in a playback report that no subtitle is on, as upstream's clients do. */
+        private const val SUBTITLES_OFF = -1
+
         const val UNSUPPORTED = "Playback isn't supported on this device yet."
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
