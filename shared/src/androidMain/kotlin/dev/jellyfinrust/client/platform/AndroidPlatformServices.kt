@@ -14,6 +14,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.download.AndroidDownloadBackground
+import dev.jellyfinrust.client.download.DownloadBackground
 import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.player.session.AndroidMediaControls
@@ -78,6 +80,9 @@ class AndroidPlatformServices(
 
     /** The brightness of the player's window and the device's media volume. */
     override val swipeLevels = SwipeLevels(AndroidScreenBrightness(context) { activity?.window }, AndroidMediaVolume(context))
+
+    /** The job or service that keeps downloads going in the background, and their notification. */
+    override val downloadBackground: DownloadBackground = AndroidDownloadBackground(context, visibility) { activity }
 
     private val capabilities by lazy { androidDeviceCapabilities() }
     override fun deviceCapabilities(): DeviceCapabilities = capabilities

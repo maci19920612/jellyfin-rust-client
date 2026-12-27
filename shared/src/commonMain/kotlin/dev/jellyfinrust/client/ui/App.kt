@@ -109,7 +109,7 @@ fun App(graph: AppGraph) {
 
     setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
     val libraries by graph.sidebarLibraries.libraries.collectAsState()
-    val downloadActions = remember(graph) { DownloadActions(graph.downloadManager, graph.scope) }
+    val downloadActions = remember(graph) { DownloadActions(graph.downloadManager, graph.scope, onAsked = graph.platform.downloadBackground::askToNotify) }
     // One query for every download on screen. Read only inside slots and posters, so progress redraws just them.
     val downloadRows = remember(graph) { graph.downloadManager.downloads() }.collectAsState(emptyList())
     val downloadsById = remember { derivedStateOf { downloadRows.value.associateBy { it.itemId } } }

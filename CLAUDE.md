@@ -126,3 +126,20 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
     released in the background stops its sound at once and frees its GPU objects and the mpv handle only when the app is
     back on screen (`IosMpvPlayer.release`). `IosAppState` is the one listener to iOS's background notifications and tells
     the players (`observe`); don't add a second observer that reads its state. The simulator has no sound and no lock screen: check this on a device.
+- Downloads go on in the background on Android and iOS. `DownloadManager` is the queue on every platform; `FileTransfer` fetches one
+  file, and `DownloadBackground` is what the platform does around it (`PlatformServices.fileTransfer`, `downloadBackground`; neither
+  does anything special on desktop). `DownloadManager.status` is what a notification shows, from the press of a download button on.
+  - Android: the app itself transfers (`DownloadTransfer`), and `BackgroundKeeper` (common and tested; `DownloadKeeper` puts Android behind it)
+    has Android keep it running: a user-initiated data transfer job on Android 14 and later, before that a `dataSync` foreground service with a job every ten
+    minutes that starts the app again if it was ended. The user-initiated job can only be scheduled while the app is on screen, so it
+    is at the press of the button. When Android stops the job (no network, say) with the app away, the queue is held
+    (`DownloadManager.hold`) and goes on from the part file when the job runs again. A server that doesn't answer for two minutes in the
+    background ends the job too, to be tried again after 1, 2, 3 minutes and so on (before Android 14 every ten minutes). After a restart of the phone downloads go on when the app is opened. Check with `adb shell dumpsys jobscheduler dev.jellyfinrust.client`; stop the job as
+    Android would with `adb shell cmd jobscheduler timeout dev.jellyfinrust.client 1`; end the app with
+    `adb shell run-as dev.jellyfinrust.client kill -9 <pid>` (`am kill` leaves an app alone that has a job running).
+  - iOS: `UrlSessionDownloads` hands files to a background `URLSession`, which goes on while the app is suspended or gone;
+    `SystemFileTransfer` (common, tested with a fake) keeps what came of it beside the part file until the queue asks for it. Up to ten queued
+    files are handed over ahead of their turn, as iOS delays what an app starts from the background. iOS starts the app when all it was handed is
+    done (`handleDownloadEvents`, called by `iOSApp.swift`), maybe without a screen: so with the app away, the notifications of a queue come together at
+    its end. iOS retries a lost connection by itself, during which the download stands still without "Waiting for the server". To go on after an interruption it needs a server that sends an `ETag`
+    or `Last-Modified`; without, the file starts over, as it does after a new sign-in. Check on a device: the simulator doesn't suspend apps as a phone does.

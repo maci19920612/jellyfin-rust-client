@@ -10,6 +10,7 @@ import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.authorizationHeader
 import dev.jellyfinrust.client.api.isDownloadable
 import dev.jellyfinrust.client.data.Session
+import dev.jellyfinrust.client.data.db.ActiveDownload
 import dev.jellyfinrust.client.data.db.DownloadDao
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.DownloadState
@@ -33,15 +34,19 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.io.files.FileSystem
 import kotlinx.io.files.Path
@@ -115,7 +120,7 @@ class DownloadManager(
     private val dao: DownloadDao,
     private val containers: OfflineContainerDao,
     private val api: JellyfinApi,
-    private val transfer: DownloadTransfer,
+    private val transfer: FileTransfer,
     private val assets: DownloadAssets,
     private val dirs: AppDirs,
     private val fs: FileSystem,
@@ -130,6 +135,8 @@ class DownloadManager(
      * else waits until it answers again and returns true.
      */
     private val waitForServer: suspend () -> Boolean = { false },
+    /** A download has finished, or failed for good. */
+    private val onEnded: (DownloadEnded) -> Unit = {},
     private val retryDelaysMs: List<Long> = listOf(2_000, 10_000, 30_000),
     private val progressIntervalMs: Long = 500,
     private val ioContext: CoroutineContext = Dispatchers.IO,
@@ -149,6 +156,21 @@ class DownloadManager(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var started = false
 
+    /** While true nothing is transferred: the system has taken back the app's time in the background. */
+    private val held = MutableStateFlow(false)
+
+    /** How many requests are asking the server right now, before their downloads are in the queue. */
+    private val requests = MutableStateFlow(0)
+
+    /** The queue of a transfer that runs ahead has changed: see [fetchAssetsAhead]. */
+    private val assetsAhead = Channel<Unit>(Channel.CONFLATED)
+
+    /** One fetch of posters and subtitles at a time: two of the same item would write the same files. */
+    private val fetchingAssets = Mutex()
+
+    /** One [prepareNext] at a time, so that the last one's answer is what stays. */
+    private val preparing = Mutex()
+
     private val owner: Flow<Owner?> = session.map { it?.owner() }.distinctUntilChanged()
 
     /** The current user's downloads, in queue order within each series. */
@@ -159,8 +181,26 @@ class DownloadManager(
     override fun containers(): Flow<List<OfflineContainerEntity>> =
         owner.flatMapLatest { o -> if (o == null) flowOf(emptyList()) else containers.observeForUser(o.serverId, o.userId) }
 
+    /** The current user's running and queued downloads. */
+    private fun active(): Flow<List<ActiveDownload>> =
+        owner.flatMapLatest { o -> if (o == null) flowOf(emptyList()) else dao.observeActive(o.serverId, o.userId) }
+
     fun observe(itemId: String): Flow<DownloadEntity?> =
         owner.flatMapLatest { o -> if (o == null) flowOf(null) else dao.observe(o.serverId, o.userId, itemId) }
+
+    /**
+     * What the queue is doing, for a notification; null when there is nothing to do, once that has lasted a
+     * moment: a request is over just before its downloads are seen in the queue, and the platform must not
+     * take that for the end.
+     */
+    val status: Flow<DownloadStatus?> =
+        combine(active(), requests) { rows, requesting -> downloadStatus(rows, requesting > 0) }
+            .distinctUntilChanged()
+            .transformLatest {
+                if (it == null) delay(END_MS)
+                emit(it)
+            }
+            .distinctUntilChanged()
 
     override fun localImage(itemId: String): String? {
         val o = currentOwner() ?: return null
@@ -190,6 +230,17 @@ class DownloadManager(
                     }
                 }
             }
+            launch { held.collect { if (it) keepGoing("Couldn't hold the download") { stopWhileHeld() } } }
+            if (transfer.runsAhead) launch {
+                val fetched = mutableSetOf<ItemKey>()
+                for (changed in assetsAhead) keepGoing("Couldn't save the posters or subtitles of the queued downloads") { fetchAssetsAhead(fetched) }
+            }
+            launch {
+                transfer.aheadLost.collect {
+                    delay(AHEAD_RETRY_MS)
+                    keepGoing("Couldn't prepare the queued downloads") { prepareNext() }
+                }
+            }
             while (true) keepGoing("Download queue error", pauseAfterError = true) { workOnce() }
         }
     }
@@ -197,12 +248,12 @@ class DownloadManager(
     // --- Requests -------------------------------------------------------------------------------
 
     /** Queues a movie or an episode (a series or season id queues all its episodes). */
-    override suspend fun requestItem(itemId: String): Unit = withContext(ioContext) {
+    override suspend fun requestItem(itemId: String): Unit = requesting {
         val s = requireSession()
         val item = api.item(itemId)
         when (item.type) {
-            "Series" -> return@withContext queueSeries(s, itemId)
-            "Season" -> return@withContext queueSeason(s, item.seriesId ?: throw ApiException.NotFound(), itemId)
+            "Series" -> return@requesting queueSeries(s, itemId)
+            "Season" -> return@requesting queueSeason(s, item.seriesId ?: throw ApiException.NotFound(), itemId)
         }
         if (!item.isDownloadable) throw NoMediaSource() // a missing episode: the row could only fail
         val o = s.owner()
@@ -222,10 +273,23 @@ class DownloadManager(
 
     /** Queues every episode the season has now. */
     override suspend fun requestSeason(seriesId: String, seasonId: String): Unit =
-        withContext(ioContext) { queueSeason(requireSession(), seriesId, seasonId) }
+        requesting { queueSeason(requireSession(), seriesId, seasonId) }
 
     /** Queues every episode the series has now. */
-    override suspend fun requestSeries(seriesId: String): Unit = withContext(ioContext) { queueSeries(requireSession(), seriesId) }
+    override suspend fun requestSeries(seriesId: String): Unit = requesting { queueSeries(requireSession(), seriesId) }
+
+    /**
+     * Runs a request, which [status] shows from its start: a long series takes the server a while, and the
+     * app may be left meanwhile, when it is too late to ask the system for time in the background.
+     */
+    private suspend fun requesting(block: suspend () -> Unit) {
+        requests.update { it + 1 }
+        try {
+            withContext(ioContext) { block() }
+        } finally {
+            requests.update { it - 1 }
+        }
+    }
 
     /** For the account of [s]: what the request started as, even if the session changes meanwhile. */
     private suspend fun queueSeason(s: Session, seriesId: String, seasonId: String) {
@@ -331,6 +395,7 @@ class DownloadManager(
             deletesDone.first { it != pendingDelete }
         }
         wake.trySend(Unit)
+        prepareNext()
     }
 
     /** Call under the lock. */
@@ -392,11 +457,13 @@ class DownloadManager(
             if (row.state != DownloadState.Queued && row.state != DownloadState.Downloading) return@withContext
             dao.updateState(o.serverId, o.userId, itemId, DownloadState.Paused, null)
             runningJob(o, itemId)?.also { it.cancel() }
-        } ?: return@withContext
-        job.join()
+        }
+        job?.join()
+        prepareNext() // it may be on its way ahead of its turn, or of its job
+        if (job == null) return@withContext
         // Show what is really on disk, not the last throttled progress write.
         val row = dao.get(o.serverId, o.userId, itemId) ?: return@withContext
-        dao.updateProgress(o.serverId, o.userId, itemId, sizeOf(dirs.partFile(o, itemId, row.container)))
+        dao.updateProgress(o.serverId, o.userId, itemId, transfer.kept(dirs.partFile(o, itemId, row.container)))
     }
 
     /** Re-queues a paused or failed download. */
@@ -409,6 +476,7 @@ class DownloadManager(
             dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null)
         }
         wake.trySend(Unit)
+        prepareNext()
     }
 
     /**
@@ -422,16 +490,71 @@ class DownloadManager(
     override suspend fun deleteItems(itemIds: List<String>): Unit = withContext(ioContext) {
         val o = currentOwner() ?: return@withContext
         val failures = mutableListOf<Exception>()
-        for (id in itemIds) {
-            try {
-                deleteItem(o, id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failures += e
+        heldBack(o, itemIds) {
+            for (id in itemIds) {
+                try {
+                    deleteItem(o, id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failures += e
+                }
             }
         }
         if (failures.isNotEmpty()) throw DownloadsNotDeleted(failures.size, itemIds.size, failures.first())
+    }
+
+    /**
+     * Runs [block], which deletes [itemIds] one by one. A transfer that runs ahead is told first that all of them are
+     * out of the queue: told at each, it would start one after the other only to have it deleted.
+     */
+    private suspend fun heldBack(o: Owner, itemIds: List<String>, block: suspend () -> Unit) {
+        if (!transfer.runsAhead) return block()
+        val keys = itemIds.map { ItemKey(o, it) }
+        mutex.withLock { keys.forEach { deleting[it] = (deleting[it] ?: 0) + 1 } }
+        try {
+            prepareNext()
+            block()
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    keys.forEach(::letGo)
+                    deletesDone.value++
+                }
+                wake.trySend(Unit)
+            }
+        }
+    }
+
+    /** Call under the lock. A delete of [key] is over. */
+    private fun letGo(key: ItemKey) {
+        val left = (deleting[key] ?: 1) - 1
+        if (left > 0) deleting[key] = left else deleting.remove(key)
+    }
+
+    /** Cancels a download that is running or queued. One that has finished meanwhile stays: a late press must not cost the file. */
+    suspend fun cancel(itemId: String): Unit = withContext(ioContext) {
+        val o = currentOwner() ?: return@withContext
+        val state = dao.get(o.serverId, o.userId, itemId)?.state
+        if (state == DownloadState.Downloading || state == DownloadState.Queued) deleteItem(o, itemId)
+    }
+
+    /** Cancels everything of the current user's that is downloading or queued; finished, paused and failed downloads stay. */
+    suspend fun cancelAll() = deleteItems(active().first().map { it.itemId })
+
+    /**
+     * Holds the queue, or lets it go on. Held, the running transfer stops as for a pause, but its row stays
+     * in the queue and goes on from where it was: the system has taken back the time it gave the app in the
+     * background, and gives it again later.
+     */
+    fun hold(held: Boolean) {
+        this.held.value = held
+    }
+
+    private suspend fun stopWhileHeld() {
+        mutex.withLock {
+            if (held.value) requeueRunning()
+        }
     }
 
     /** [delete] for [o], whoever is signed in by now. */
@@ -444,6 +567,7 @@ class DownloadManager(
         }
         try {
             job?.join() // the transfer has closed the part file before it goes
+            prepareNext() // nor is anything still fetched for it ahead of its turn
         } finally {
             // The item is held back from the worker until this is done, so it never starts on old files.
             withContext(NonCancellable) {
@@ -455,8 +579,7 @@ class DownloadManager(
                             dao.delete(o.serverId, o.userId, itemId)
                             row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
                         } finally {
-                            val left = (deleting[key] ?: 1) - 1
-                            if (left > 0) deleting[key] = left else deleting.remove(key)
+                            letGo(key)
                             deletesDone.value++
                         }
                     }
@@ -499,13 +622,16 @@ class DownloadManager(
         if (seriesId.isBlank()) return@withContext
         // One episode whose files can't go (open in a player) must not keep the others on disk.
         val failures = mutableListOf<Exception>()
-        for (row in dao.forSeries(o.serverId, o.userId, seriesId)) {
-            try {
-                deleteItem(o, row.itemId) // the account that asked, even if another signs in meanwhile
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failures += e
+        val rows = dao.forSeries(o.serverId, o.userId, seriesId)
+        heldBack(o, rows.map { it.itemId }) {
+            for (row in rows) {
+                try {
+                    deleteItem(o, row.itemId) // the account that asked, even if another signs in meanwhile
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failures += e
+                }
             }
         }
         mutex.withLock {
@@ -593,16 +719,18 @@ class DownloadManager(
 
     /** Runs the next queued download of the current user to its end, or waits for work. */
     private suspend fun workOnce() {
+        held.first { !it }
+        keepGoing("Couldn't prepare the queued downloads") { prepareNext() }
         val s = session.value
         val o = s?.owner()
-        val next = o?.let { dao.nextQueued(it.serverId, it.userId) }
+        val next = o?.let { nextComplete(it) ?: dao.nextQueued(it.serverId, it.userId) }
         if (s == null || o == null || next == null) {
             wake.receive()
             return
         }
         var deletePending = false
         val job = mutex.withLock {
-            if (session.value != s) return@withLock null
+            if (session.value != s || held.value) return@withLock null
             if (ItemKey(o, next.itemId) in deleting) {
                 deletePending = true // its old files are still being removed; the delete wakes the worker
                 return@withLock null
@@ -625,13 +753,23 @@ class DownloadManager(
             return
         }
         job.start()
+        keepGoing("Couldn't prepare the queued downloads") { prepareNext() } // one place further on
         job.join()
         mutex.withLock {
             if (running?.job === job) running = null
             // Every path ends in a state; a row still downloading here is a bug, never left spinning.
-            if (!job.isCancelled && dao.get(o.serverId, o.userId, next.itemId)?.state == DownloadState.Downloading) {
-                dao.updateState(o.serverId, o.userId, next.itemId, DownloadState.Failed, "Download stopped unexpectedly")
+            val left = dao.get(o.serverId, o.userId, next.itemId)
+            if (!job.isCancelled && left?.state == DownloadState.Downloading) {
+                fail(left, "Download stopped unexpectedly")
             }
+        }
+    }
+
+    /** The first queued download whose file is here in full already, from a transfer that runs ahead: it goes before the others. */
+    private suspend fun nextComplete(o: Owner, except: String? = null): DownloadEntity? {
+        if (!transfer.runsAhead) return null
+        return dao.queued(o.serverId, o.userId, PREPARED + 1).firstOrNull {
+            it.itemId != except && ItemKey(o, it.itemId) !in deleting && transfer.complete(dirs.partFile(o, it.itemId, it.container))
         }
     }
 
@@ -649,15 +787,86 @@ class DownloadManager(
 
     /** A sign-out or another user: stop the transfer and put it back in its owner's queue. */
     private suspend fun onSessionChanged() {
-        mutex.withLock {
-            val r = running ?: return@withLock
-            if (dao.get(r.owner.serverId, r.owner.userId, r.itemId)?.state == DownloadState.Downloading) {
-                dao.updateState(r.owner.serverId, r.owner.userId, r.itemId, DownloadState.Queued, null)
-            }
-            r.job.cancel()
-        }
+        mutex.withLock { requeueRunning() }
         wake.trySend(Unit)
+        prepareNext()
     }
+
+    /** Call under the lock. Stops the running transfer and puts its row back in the queue. */
+    private suspend fun requeueRunning() {
+        val r = running ?: return
+        val row = dao.get(r.owner.serverId, r.owner.userId, r.itemId)
+        if (row?.state == DownloadState.Downloading || row?.state == DownloadState.Queued) {
+            dao.updateState(r.owner.serverId, r.owner.userId, r.itemId, DownloadState.Queued, null)
+        }
+        r.job.cancel()
+    }
+
+    /** Call under the lock. */
+    private suspend fun fail(row: DownloadEntity, error: String) {
+        dao.updateState(row.serverId, row.userId, row.itemId, DownloadState.Failed, error)
+        onEnded(downloadEnded(row, error))
+    }
+
+    /**
+     * Tells a transfer that can fetch files ahead of their turn which ones come next, as they are now, and so
+     * also which don't any more. As the system fetches them without the app, only as many as there is room for.
+     */
+    private suspend fun prepareNext() {
+        if (!transfer.runsAhead) return
+        preparing.withLock {
+            var turn: Path? = null
+            val next = mutex.withLock {
+                val s = session.value ?: return@withLock emptyList()
+                val o = s.owner()
+                var room = freeBytes(dirs.root) - FREE_SPACE_MARGIN
+                suspend fun toFetch(row: DownloadEntity) =
+                    (row.expectedBytes - transfer.kept(dirs.partFile(Owner(row.serverId, row.userId), row.itemId, row.container))).coerceAtLeast(0)
+                running?.takeIf { it.job.isActive }?.let { r ->
+                    dao.get(r.owner.serverId, r.owner.userId, r.itemId)?.let {
+                        turn = dirs.partFile(r.owner, r.itemId, it.container)
+                        room -= toFetch(it)
+                    }
+                }
+                dao.queued(o.serverId, o.userId, PREPARED)
+                    .filter { ItemKey(o, it.itemId) !in deleting && runningJob(o, it.itemId) == null }
+                    .takeWhile { row ->
+                        room -= toFetch(row)
+                        room >= 0
+                    }
+                    .map { NextFile(ApiUrls.stream(s.serverUrl, it.itemId, it.mediaSourceId ?: it.itemId), streamHeaders(s), dirs.partFile(o, it.itemId, it.container)) }
+            }
+            transfer.prepare(next, turn)
+            assetsAhead.trySend(Unit)
+        }
+    }
+
+    /**
+     * Saves the posters and subtitles of the running file and those that come next while the server is there: a file
+     * the system fetches may be finished when it isn't any more, and nothing asks for them later. [fetched] are those done in this run of the app.
+     */
+    private suspend fun fetchAssetsAhead(fetched: MutableSet<ItemKey>) {
+        val s = session.value ?: return
+        val o = s.owner()
+        val turn = mutex.withLock { running?.takeIf { it.owner == o && it.job.isActive }?.itemId }?.let { dao.get(o.serverId, o.userId, it) }
+        for (row in listOfNotNull(turn) + dao.queued(o.serverId, o.userId, PREPARED)) {
+            val key = ItemKey(o, row.itemId)
+            suspend fun wanted() = key !in deleting && dao.get(o.serverId, o.userId, row.itemId) != null
+            if (key in fetched || session.value != s || !mutex.withLock { wanted() }) continue
+            val stored = try {
+                ApiJson.decodeFromString(StoredItem.serializer(), row.metadataJson)
+            } catch (_: Exception) {
+                continue
+            }
+            fetchingAssets.withLock { assets.fetch(s, stored, row.seriesId) }
+            mutex.withLock {
+                // Deleted meanwhile: what was saved after that goes too.
+                if (wanted()) fetched += key else if (key !in deleting) removeFiles(o, row.itemId)
+            }
+        }
+    }
+
+    private fun streamHeaders(s: Session) = mapOf(HttpHeaders.Authorization to authorizationHeader(clientInfo, s.token))
 
     private fun runningJob(o: Owner, itemId: String): Job? = running?.takeIf { it.owner == o && it.itemId == itemId }?.job
 
@@ -702,6 +911,11 @@ class DownloadManager(
                 delay(retryDelaysMs[attempt++])
                 continue
             }
+            if (isRetryable(e) && nextComplete(o, except = itemId) != null) {
+                // Files behind it are here in full, and can be finished and played meanwhile.
+                finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, null) }
+                return
+            }
             if (isRetryable(e)) {
                 // The whole server may be gone: hold the queue until it is back, instead of failing every item in turn.
                 finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Queued, WAITING_FOR_SERVER) }
@@ -713,17 +927,44 @@ class DownloadManager(
             }
             if (e is TransferException.SizeMismatch) deletePart(o, itemId)
             println("Download of $itemId failed: $e")
-            finish(s, itemId) { dao.updateState(o.serverId, o.userId, itemId, DownloadState.Failed, messageFor(e)) }
+            finish(s, itemId) { dao.get(o.serverId, o.userId, itemId)?.let { fail(it, messageFor(e)) } }
             return
         }
     }
 
+    /** What there is to download of an item, by the server's word. */
+    private data class Asked(val stored: StoredItem, val sourceId: String, val container: String, val expectedBytes: Long?)
+
+    /** The server's word from when the item was queued, if its file is here in full; else null. */
+    private suspend fun askedBefore(o: Owner, itemId: String): Asked? {
+        val row = dao.get(o.serverId, o.userId, itemId)?.takeIf { transfer.complete(dirs.partFile(o, itemId, it.container)) } ?: return null
+        val stored = try {
+            ApiJson.decodeFromString(StoredItem.serializer(), row.metadataJson)
+        } catch (_: Exception) {
+            return null
+        }
+        return Asked(stored, row.mediaSourceId ?: itemId, row.container, row.expectedBytes.takeIf { it > 0 })
+    }
+
     private suspend fun downloadOnce(s: Session, o: Owner, itemId: String, onBytes: () -> Unit) {
-        val item = api.item(itemId)
-        val source = item.mediaSources?.firstOrNull() ?: throw NoMediaSource()
-        val expected = source.size?.takeIf { it > 0 }
-        val container = source.container ?: dao.get(o.serverId, o.userId, itemId)?.container.orEmpty()
-        val stored = stored(item, source.id, source.mediaStreams)
+        var offline = false
+        val asked = try {
+            // What is here in full only asks for news of the item, and doesn't wait for a server that is out of reach.
+            val item = if (askedBefore(o, itemId) == null) api.item(itemId) else {
+                withTimeoutOrNull(COMPLETE_ASK_MS) { api.item(itemId) } ?: throw ApiException.Network(IOException("The server didn't answer in time"))
+            }
+            val source = item.mediaSources?.firstOrNull() ?: throw NoMediaSource()
+            val container = source.container ?: dao.get(o.serverId, o.userId, itemId)?.container.orEmpty()
+            Asked(stored(item, source.id, source.mediaStreams), source.id, container, source.size?.takeIf { it > 0 })
+        } catch (e: ApiException) {
+            // The system may have fetched the whole file while the app was away, and the server be out of reach by now: it is
+            // finished as it was queued, and can be played.
+            if (!isRetryable(e)) throw e
+            offline = true
+            askedBefore(o, itemId) ?: throw e
+        }
+        val (stored, sourceId, container, expected) = asked
+        val item = stored.item
         val part = dirs.partFile(o, itemId, container)
         var resumeSize: Long? = null
         finish(s, itemId) {
@@ -731,19 +972,19 @@ class DownloadManager(
             // Another container is another file name: the old part is of a file that has changed. Compared as
             // file names, not strings: "MKV,webm" and "mkv" name the same part.
             val oldPart = dirs.partFile(o, itemId, row.container)
-            if (oldPart.toString() != part.toString()) fs.delete(oldPart, mustExist = false)
+            if (oldPart.toString() != part.toString()) deletePart(oldPart)
             // A part is checked against the size the stream gave when it started (saved below), not the
             // metadata, which can be stale; a changed file then starts over in the transfer.
-            if (sizeOf(part) > 0 && row.expectedBytes > 0) resumeSize = row.expectedBytes
+            if (transfer.kept(part) > 0 && row.expectedBytes > 0) resumeSize = row.expectedBytes
             dao.upsert(
                 row.copy(
-                    title = item.name, metadataJson = storedJson(stored), mediaSourceId = source.id, container = container,
-                    expectedBytes = resumeSize ?: expected ?: 0, downloadedBytes = sizeOf(part),
+                    title = item.name, metadataJson = storedJson(stored), mediaSourceId = sourceId, container = container,
+                    expectedBytes = resumeSize ?: expected ?: 0, downloadedBytes = transfer.kept(part),
                 ),
             )
         }
         val size = resumeSize ?: expected
-        val existing = sizeOf(part)
+        val existing = transfer.kept(part)
         // Before asking, a resume is assumed; onTotal checks again once the stream says what it sends.
         val left = (size ?: 0) - existing
         // A complete part (streamed in full, only waiting for its rename) needs no room, margin included.
@@ -751,8 +992,8 @@ class DownloadManager(
 
         var lastWrite = clock()
         val total = transfer.run(
-            ApiUrls.stream(s.serverUrl, itemId, source.id),
-            mapOf(HttpHeaders.Authorization to authorizationHeader(clientInfo, s.token)),
+            ApiUrls.stream(s.serverUrl, itemId, sourceId),
+            streamHeaders(s),
             part,
             size,
             onTotal = { total, kept ->
@@ -778,7 +1019,8 @@ class DownloadManager(
             }
         }
         try {
-            assets.fetch(s, stored, item.seriesId)
+            suspend fun fetchAssets() = fetchingAssets.withLock { assets.fetch(s, stored, item.seriesId) }
+            if (offline) withTimeoutOrNull(OFFLINE_ASSETS_MS) { fetchAssets() } else fetchAssets()
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // really stopped: pass it on; a dropped call is like any failure here
             println("Couldn't save the posters or subtitles of $itemId: ${e.message}")
@@ -796,6 +1038,7 @@ class DownloadManager(
             }
             val row = dao.get(o.serverId, o.userId, itemId) ?: return@finish
             dao.upsert(row.copy(state = DownloadState.Done, error = null, downloadedBytes = total, expectedBytes = total))
+            onEnded(downloadEnded(row, error = null))
         }
     }
 
@@ -842,7 +1085,13 @@ class DownloadManager(
     private fun deletePart(o: Owner, itemId: String) {
         val dir = dirs.downloadDir(o, itemId)
         if (!fs.exists(dir)) return
-        fs.list(dir).filter { it.name.endsWith(".part") }.forEach { fs.delete(it, mustExist = false) }
+        fs.list(dir).filter { ".part" in it.name }.forEach { fs.delete(it, mustExist = false) }
+    }
+
+    /** Deletes [part] and what a transfer keeps beside it under its name. */
+    private fun deletePart(part: Path) {
+        val dir = part.parent?.takeIf(fs::exists) ?: return
+        fs.list(dir).filter { it.name.startsWith(part.name) }.forEach { fs.delete(it, mustExist = false) }
     }
 
     private fun currentOwner(): Owner? = session.value?.owner()
@@ -870,9 +1119,17 @@ class DownloadManager(
         const val FREE_SPACE_MARGIN = 500L * 1024 * 1024
         /** What a queued episode keeps: its file details, and its overview for browsing offline. */
         private val EPISODE_FIELDS = listOf("Overview", "MediaSources")
+        /** How many queued files a transfer that runs ahead is given: the system runs them without the app, in order. */
+        private const val PREPARED = 10
+        /** Not at once, as what made one fail (no server) makes the next one fail too. */
+        private const val AHEAD_RETRY_MS = 10_000L
+        /** For the posters of a file that is finished without the server, in case it does answer. */
+        private const val OFFLINE_ASSETS_MS = 5_000L
+        private const val COMPLETE_ASK_MS = 3_000L
+        private const val END_MS = 1_000L
         private const val ERROR_PAUSE_MS = 5_000L
         private const val MISSING_FILE = "File is missing"
-        private const val WAITING_FOR_SERVER = "Waiting for the server"
+        const val WAITING_FOR_SERVER = "Waiting for the server"
         /** The error of a row whose delete couldn't remove its files: the way on is to delete again, never to download. */
         const val CANT_DELETE = "Couldn't delete the files. Close what uses them and try again."
         private val RETRYABLE_STATUS = setOf(502, 503, 504)

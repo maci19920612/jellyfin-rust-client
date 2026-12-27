@@ -14,13 +14,18 @@ import kotlinx.coroutines.launch
  * What the download buttons do, run in [scope] (the app's, so leaving a screen doesn't cut a
  * series request short). A failure becomes a message on [errors] instead of being lost.
  */
-class DownloadActions(private val controls: DownloadControls, private val scope: CoroutineScope) {
+class DownloadActions(
+    private val controls: DownloadControls,
+    private val scope: CoroutineScope,
+    /** A download was just asked for, on the caller's thread: the moment to ask whether the app may notify about it. */
+    private val onAsked: () -> Unit = {},
+) {
     private val failures = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val errors: SharedFlow<String> = failures.asSharedFlow()
 
-    fun download(itemId: String) = run(START) { controls.requestItem(itemId) }
-    fun downloadSeason(seriesId: String, seasonId: String) = run(START) { controls.requestSeason(seriesId, seasonId) }
-    fun downloadSeries(seriesId: String) = run(START) { controls.requestSeries(seriesId) }
+    fun download(itemId: String) = request { controls.requestItem(itemId) }
+    fun downloadSeason(seriesId: String, seasonId: String) = request { controls.requestSeason(seriesId, seasonId) }
+    fun downloadSeries(seriesId: String) = request { controls.requestSeries(seriesId) }
     fun pause(itemId: String) = run("Couldn't pause the download") { controls.pause(itemId) }
     fun resume(itemId: String) = run("Couldn't resume the download") { controls.resume(itemId) }
     fun delete(itemId: String) = run(DELETE) { controls.delete(itemId) }
@@ -42,6 +47,11 @@ class DownloadActions(private val controls: DownloadControls, private val scope:
         }
     }
     fun deleteSeries(seriesId: String) = run(DELETE) { controls.deleteSeries(seriesId) }
+
+    private fun request(block: suspend () -> Unit) {
+        onAsked()
+        run(START, block)
+    }
 
     private fun run(failure: String, block: suspend () -> Unit) {
         scope.launch {

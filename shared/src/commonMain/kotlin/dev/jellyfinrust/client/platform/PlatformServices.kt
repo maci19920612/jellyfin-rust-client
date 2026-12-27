@@ -4,11 +4,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.download.DownloadBackground
+import dev.jellyfinrust.client.download.DownloadTransfer
+import dev.jellyfinrust.client.download.FileTransfer
+import dev.jellyfinrust.client.download.NoDownloadBackground
 import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
+import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 
 /** What each platform's entry point provides to the shared app. */
@@ -42,6 +47,12 @@ interface PlatformServices {
 
     /** The levels that swipes on the player's picture change; null where there is no touch screen. */
     val swipeLevels: SwipeLevels? get() = null
+
+    /** What keeps downloads going while the app is not on screen, and notifies about them; nothing on desktop. */
+    val downloadBackground: DownloadBackground get() = NoDownloadBackground
+
+    /** What fetches the files of downloads: the app itself, through [http], where it can go on in the background. */
+    fun fileTransfer(http: HttpClient): FileTransfer = DownloadTransfer(http)
 
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?

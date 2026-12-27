@@ -4,14 +4,21 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.download.BackgroundQueue
+import dev.jellyfinrust.client.download.DownloadBackground
+import dev.jellyfinrust.client.download.DownloadEnded
+import dev.jellyfinrust.client.download.DownloadStatus
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.MockServer
+import dev.jellyfinrust.client.testing.downloadRow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import io.ktor.client.engine.mock.respond
@@ -81,6 +88,36 @@ class AppGraphTest {
         assertEquals(AfterEpisode.Ask, restarted.settings.afterEpisode.value.value)
         restarted.close()
         second.cancel()
+    }
+
+    @Test
+    fun thePlatformIsToldOfTheDownloadsAndCanHoldAndCancelThem() = runBlocking {
+        class Background : DownloadBackground {
+            val statuses = MutableStateFlow<List<DownloadStatus?>>(emptyList())
+            lateinit var queue: BackgroundQueue
+            override fun attach(queue: BackgroundQueue) { this.queue = queue }
+            override fun show(status: DownloadStatus?) = statuses.update { it + status }
+            override fun ended(download: DownloadEnded) = Unit
+            override fun askToNotify() = Unit
+        }
+        val background = Background()
+        val server = MockServer().apply { publicInfo(); auth() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(downloadBackground = background), scope, createHttpClient(server.engine))
+        graph.start()
+        withTimeout(5_000) { background.statuses.first { it == listOf(null) } } // an app started for its downloads learns that there are none
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        val session = graph.sessionRepository.session.value!!
+        background.queue.hold(true)
+        val dao = graph.database.downloadDao()
+        for (id in listOf("m1", "m2", "m3")) dao.upsert(downloadRow(id, DownloadState.Queued).copy(serverId = session.serverId, userId = session.userId))
+        withTimeout(5_000) { background.statuses.first { it.last()?.waiting == 2 } }
+
+        background.queue.cancel("m1")
+        withTimeout(5_000) { background.statuses.first { it.last()?.itemId == "m2" } }
+        background.queue.cancel(null)
+        withTimeout(5_000) { background.statuses.first { it.last() == null } }
+        scope.cancel()
     }
 
     @Test
