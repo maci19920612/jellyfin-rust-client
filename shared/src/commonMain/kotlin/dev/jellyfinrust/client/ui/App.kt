@@ -70,6 +70,7 @@ import dev.jellyfinrust.client.ui.components.appInsets
 import dev.jellyfinrust.client.ui.components.imeInsets
 import dev.jellyfinrust.client.ui.components.withoutTop
 import dev.jellyfinrust.client.ui.components.NavShell
+import dev.jellyfinrust.client.ui.components.OfflineIndicator
 import dev.jellyfinrust.client.ui.components.ScreenTitle
 import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
@@ -149,7 +150,8 @@ fun App(graph: AppGraph) {
                     // Not on the player, which has its own way out; in the narrow bar it sits by the hamburger.
                     val backBar = navigator.canGoBack && route !is Route.Player && !compact
                     val barTitle = title.takeIf { !compact } // the narrow bar has it otherwise
-                    if (backBar || barTitle != null) {
+                    val topBar = backBar || barTitle != null
+                    if (topBar) {
                         // Below the status bar, so the button is not under it.
                         Row(
                             Modifier.padding(
@@ -163,8 +165,12 @@ fun App(graph: AppGraph) {
                             barTitle?.let { ScreenTitle(it, Modifier.padding(start = if (backBar) 12.dp else 20.dp, end = 24.dp, top = 6.dp, bottom = 6.dp)) }
                         }
                     }
-                    // The bar above the screen has taken the top inset; otherwise the screen keeps clear of it itself.
-                    CompositionLocalProvider(LocalContentInsets provides if (backBar || barTitle != null) insets.withoutTop() else insets) {
+                    // Home says why its items are greyed; not while the state is still Unknown, which would flash at startup.
+                    val offlineOnHome = route == Route.Home && connection.value == ConnectionState.Offline
+                    // In place on every screen in the shell, so coming back to Home from one of them changes its live region and is announced.
+                    OfflineIndicator(offlineOnHome, insets = if (topBar) insets.withoutTop() else insets)
+                    // The bar or the strip above the screen has taken the top inset; otherwise the screen keeps clear of it itself.
+                    CompositionLocalProvider(LocalContentInsets provides if (topBar || offlineOnHome) insets.withoutTop() else insets) {
                     Box(Modifier.weight(1f).fillMaxSize().dropDoubleClicksIntoSettings(navigator)) {
                         when (route) {
                             Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })

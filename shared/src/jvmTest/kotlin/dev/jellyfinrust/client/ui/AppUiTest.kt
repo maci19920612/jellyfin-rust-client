@@ -19,6 +19,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextContains
@@ -59,7 +60,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -917,5 +917,62 @@ class AppUiTest {
         onNodeWithTag("screen.movie").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
         waitUntil { onAllNodes(hasText("About New Name.")).fetchSemanticsNodes().isNotEmpty() }
         waitForTag("refresh.idle")
+    }
+
+    private val offlineMessage = hasText("Offline mode", substring = true)
+
+    /** Home in a window [width] wide, with the server gone from the start; returns once the app knows. */
+    private fun ComposeUiTest.homeWithoutServer(width: Int) {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        runBlocking { graph.start() } // watches the connection
+        // Home's calls fail too: one that succeeds says the server is there.
+        for (path in listOf("/System/Info/Public", "/UserViews", "/Users/u1/Items/Resume")) server.on(path) { throw java.io.IOException("offline") }
+        graph.connectivity.reportFailure()
+        setContent { Box(Modifier.size(width.dp, 800.dp)) { App(graph) } }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(offlineMessage).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun homeSaysThatTheAppIsOfflineAndStopsWhenTheServerIsBack() = runComposeUiTest {
+        homeWithoutServer(width = 1000)
+        onNodeWithTag("screen.home").assertExists()
+        server.publicInfo()
+        graph.connectivity.reportFailure() // the next periodic check, without the 30 s wait
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(offlineMessage).fetchSemanticsNodes().isEmpty() }
+        onNodeWithTag("screen.home").assertExists()
+    }
+
+    @Test
+    fun onAPhoneTheOfflineIndicatorSitsBetweenTheBarAndHome() = runComposeUiTest {
+        homeWithoutServer(width = 360)
+        val bar = onNodeWithTag("nav.bar").getUnclippedBoundsInRoot()
+        val indicator = onNode(offlineMessage).getUnclippedBoundsInRoot()
+        val home = onNodeWithTag("screen.home").getUnclippedBoundsInRoot()
+        assertEquals(bar.bottom, indicator.top)
+        assertEquals(indicator.bottom, home.top)
+    }
+
+    @Test
+    fun onlyHomeShowsTheOfflineIndicator() = runComposeUiTest {
+        homeWithoutServer(width = 1000)
+        runOnIdle { graph.navigator.resetTo(Route.Downloads) }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("screen.downloads")).fetchSemanticsNodes().isNotEmpty() }
+        onNode(offlineMessage).assertDoesNotExist()
+        // The live region stays, so the message coming back inside it is a change that screen readers announce.
+        val region = onNodeWithTag("offline.region").fetchSemanticsNode().id
+        runOnIdle { graph.navigator.resetTo(Route.Home) }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(offlineMessage).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(region, onNodeWithTag("offline.region").fetchSemanticsNode().id)
+    }
+
+    @Test
+    fun homeDoesNotSayOfflineBeforeTheFirstAnswer() = runComposeUiTest {
+        // Signed in, but the connection isn't checked yet and no call has an answer: Unknown.
+        for (path in listOf("/UserViews", "/Users/u1/Items/Resume")) server.on(path) { awaitCancellation() }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(ConnectionState.Unknown, graph.connectivity.state.value)
+        onNode(offlineMessage).assertDoesNotExist()
     }
 }
