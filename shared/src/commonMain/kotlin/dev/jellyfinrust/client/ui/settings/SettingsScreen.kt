@@ -22,10 +22,14 @@ import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.settings.SettingsStore
 import dev.jellyfinrust.client.ui.components.contentPadding
 
-/** Every setting of the app, in sections. A change takes effect at once; there is nothing to save. */
+/**
+ * Every setting of the app, in sections. A change takes effect at once; there is nothing to save.
+ * Without [platformHasOverscroll] (desktop) the setting for it isn't shown: it would change nothing.
+ */
 @Composable
-fun SettingsScreen(settings: SettingsStore) {
+fun SettingsScreen(settings: SettingsStore, platformHasOverscroll: Boolean = true) {
     val afterEpisode by settings.afterEpisode.value.collectAsState()
+    val overscrollEffects by settings.overscrollEffects.value.collectAsState()
     Column(
         Modifier.fillMaxSize().testTag("screen.settings").verticalScroll(rememberScrollState())
             .padding(contentPadding(PaddingValues(horizontal = 24.dp, vertical = 16.dp))),
@@ -41,6 +45,17 @@ fun SettingsScreen(settings: SettingsStore) {
                     selected = afterEpisode,
                     onSelect = settings.afterEpisode::set,
                 )
+            }
+            if (platformHasOverscroll) {
+                SettingsSection("Experimental") {
+                    SwitchSetting(
+                        title = "Overscroll effects",
+                        detail = "Lists stretch, glow or bounce when they are pulled past their end",
+                        tag = "settings.overscrollEffects",
+                        checked = overscrollEffects,
+                        onChange = settings.overscrollEffects::set,
+                    )
+                }
             }
         }
     }

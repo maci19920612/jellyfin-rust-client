@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -62,5 +64,24 @@ fun <T> ChoiceSetting(title: String, tag: String, options: List<SettingOption<T>
                 }
             }
         }
+    }
+}
+
+/** A setting that is on or off; [detail] says more about it on a second line. */
+@Composable
+fun SwitchSetting(title: String, tag: String, checked: Boolean, onChange: (Boolean) -> Unit, detail: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Switch(checked, onCheckedChange = null) // the whole row is the button
     }
 }

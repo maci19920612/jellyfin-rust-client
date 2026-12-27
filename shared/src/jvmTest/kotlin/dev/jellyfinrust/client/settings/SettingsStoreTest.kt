@@ -45,6 +45,20 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun overscrollEffectsAreOffUntilTheyAreTurnedOnAndThatIsRemembered() = runTest {
+        assertEquals(false, SettingsStore(dao, this).apply { load() }.overscrollEffects.value.value)
+        for (on in listOf(true, false)) {
+            SettingsStore(dao, this).overscrollEffects.set(on)
+            runCurrent()
+            assertEquals(on, SettingsStore(dao, this).apply { load() }.overscrollEffects.value.value)
+        }
+        SettingsStore(dao, this).overscrollEffects.set(true)
+        runCurrent()
+        dao.values.keys.toList().forEach { dao.values[it] = "only on Sundays" }
+        assertEquals(false, SettingsStore(dao, this).apply { load() }.overscrollEffects.value.value)
+    }
+
+    @Test
     fun theLastOfQuickChangesIsTheOneSaved() = runTest {
         val firstSave = CompletableDeferred<Unit>()
         var saves = 0

@@ -127,7 +127,7 @@ class ScreenInsetsUiTest {
         screen(height = low) { SettingsScreen(SettingsStore(FakeKeyValueDao(), CoroutineScope(Job()))) }
         assertTrue(onNodeWithText("Settings").getUnclippedBoundsInRoot().top >= top, "the title starts too high")
         onNodeWithTag("screen.settings").performTouchInput { repeat(4) { swipeUp() } }
-        assertTrue(onNodeWithTag("settings.afterEpisode.Exit").getUnclippedBoundsInRoot().bottom <= low - bottom, "the last option sits under the bar")
+        assertTrue(onNodeWithTag("settings.overscrollEffects").getUnclippedBoundsInRoot().bottom <= low - bottom, "the last setting sits under the bar")
     }
 
     @Test

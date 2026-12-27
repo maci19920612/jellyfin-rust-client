@@ -28,6 +28,9 @@ class SettingsStore(
     val afterEpisode: Setting<AfterEpisode> =
         setting("afterEpisode", AfterEpisode.PlayNext, read = { name -> AfterEpisode.entries.firstOrNull { it.name == name } }, write = { it.name })
 
+    /** Whether lists and scrolling screens stretch, glow or bounce at their end, as the platform does it. */
+    val overscrollEffects: Setting<Boolean> = setting("overscrollEffects", false, read = String::toBooleanStrictOrNull, write = Boolean::toString)
+
     /** Reads what was saved. Until then every setting has its default, so it is called before anything is shown. */
     suspend fun load() = all.forEach { it.load() }
 

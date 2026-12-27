@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,7 +127,9 @@ fun App(graph: AppGraph) {
     val restart: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id, restart = true)) }
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
 
-    JellyfinTheme {
+    val overscrollEffects by graph.settings.overscrollEffects.value.collectAsState()
+    val platformHasOverscroll = LocalOverscrollFactory.current != null // read outside the theme, which turns it off
+    JellyfinTheme(overscrollEffects) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val entry = navigator.current
             val route = entry.route
@@ -173,7 +176,7 @@ fun App(graph: AppGraph) {
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )
-                            Route.Settings -> SettingsScreen(graph.settings)
+                            Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll)
                             is Route.Library -> LibraryScreen(
                                 route.name,
                                 // Coming back after playback, the played items are refreshed once its stop report is in.

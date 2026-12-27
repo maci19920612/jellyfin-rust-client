@@ -1,6 +1,10 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.up
@@ -29,6 +33,7 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.PulledPastTheEnd
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import io.ktor.client.engine.mock.respond
@@ -46,6 +51,7 @@ import dev.jellyfinrust.client.playback.PlayerStatus
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -514,6 +520,36 @@ class AppUiTest {
         onNodeWithTag("screen.home").assertExists()
         onNodeWithTag("nav.settings").performClick()
         onNodeWithTag("settings.afterEpisode.Ask").assertIsSelected()
+    }
+
+    @Test
+    fun theOverscrollSwitchWorksAtOnceOnTheScreenAlreadyShown() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        val platform = PulledPastTheEnd()
+        setContent { CompositionLocalProvider(LocalOverscrollFactory provides platform) { Box(Modifier.size(400.dp, 300.dp)) { App(graph) } } }
+        waitUntil { onAllNodes(hasTestTag("nav.menu")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.resetTo(Route.Settings) }
+        val switch = onNodeWithTag("settings.overscrollEffects")
+        fun pull(): Boolean {
+            platform.pulled = false
+            onNodeWithTag("screen.settings").performTouchInput { swipeDown() }
+            return runOnIdle { platform.pulled }
+        }
+        assertFalse(pull(), "an effect although nobody turned it on")
+        for (on in listOf(true, false, true)) {
+            switch.performScrollTo().performClick()
+            assertEquals(on, pull())
+        }
+    }
+
+    @Test
+    fun onDesktopThereIsNoOverscrollSwitch() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("nav.settings")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.settings").performClick()
+        onNodeWithTag("screen.settings").assertExists()
+        onNodeWithTag("settings.overscrollEffects").assertDoesNotExist()
     }
 
     @Test
