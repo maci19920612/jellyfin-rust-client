@@ -38,6 +38,11 @@ fun interface PageSource {
     suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult
 }
 
+/** One page of a library's items as last seen from the server, or null when it isn't saved. Never asks the server. */
+fun interface SavedPageSource {
+    suspend fun savedPage(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult?
+}
+
 /** Some items again, as a library page has them, to refresh them in place. */
 fun interface ItemsByIdSource {
     suspend fun itemsByIds(ids: List<String>): List<BaseItemDto>
@@ -86,7 +91,7 @@ class LibraryRepository(
     private val cache: LibraryCache? = null,
     /** Tells sessions apart: an answer in flight is shared only by callers under the same key (the token). */
     private val sessionKey: () -> String? = { null },
-) : HomeSource, PageSource, ItemsByIdSource, SeriesSource {
+) : HomeSource, PageSource, SavedPageSource, ItemsByIdSource, SeriesSource {
     /**
      * The libraries this client can browse: movies and shows. The home, the sidebar and the background
      * sync ask at start-up together: calls made while one is in flight share its answer, one request.
@@ -307,7 +312,7 @@ class LibraryRepository(
         }
 
     private fun pageCall(libraryId: String, collectionType: String?, startIndex: Int, limit: Int) =
-        Call("page:$libraryId:$collectionType:$startIndex:$limit", ItemsResult.serializer(), { it.items }) {
+        Call(pageKey(libraryId, collectionType, startIndex, limit), ItemsResult.serializer(), { it.items }) {
             val type = if (collectionType == "tvshows") "Series" else "Movie"
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
         }
@@ -317,6 +322,12 @@ class LibraryRepository(
 
     /** [page] for a refresh: always asks the server, and fails when it does instead of giving the saved copy. */
     val pageFromServer = PageSource { libraryId, collectionType, startIndex, limit -> fetch(pageCall(libraryId, collectionType, startIndex, limit)) }
+
+    override suspend fun savedPage(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult? =
+        pageCall(libraryId, collectionType, startIndex, limit).kept()
+
+    private fun pageKey(libraryId: String, collectionType: String?, startIndex: Int, limit: Int) =
+        "page:$libraryId:$collectionType:$startIndex:$limit"
 
     /**
      * One Ids request, kept to the items asked for: a server that ignores `Ids` lists others

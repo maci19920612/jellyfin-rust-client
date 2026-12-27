@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.library
 
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ClientInfo
+import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ItemsResult
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
@@ -21,6 +22,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -687,5 +689,25 @@ class LibraryModelTest {
         runCurrent()
         assertEquals(emptyList(), starts)
         assertEquals(50, m.state.value.items.size)
+    }
+
+    @Test
+    fun whatIsAvailableOfflineIsListedWithoutChangingThePaging() = runTest {
+        val available = MutableStateFlow(emptyList<BaseItemDto>())
+        val m = LibraryModel(fake, "l1", "movies", StandardTestDispatcher(testScheduler), available = available)
+        runCurrent()
+        assertEquals(emptyList(), m.state.value.available)
+        available.value = listOf(movie("m3"), movie("m110"))
+        runCurrent()
+        assertEquals(listOf("m3", "m110"), m.state.value.available.map { it.id })
+        assertEquals(all.take(50), m.state.value.items)
+        assertEquals(listOf(0), starts)
+        m.loadMoreIfNeeded(lastVisibleIndex = 49)
+        runCurrent()
+        assertEquals(listOf(0, 50), starts)
+        available.value = emptyList()
+        runCurrent()
+        assertEquals(emptyList(), m.state.value.available)
+        assertEquals(all.take(100), m.state.value.items)
     }
 }

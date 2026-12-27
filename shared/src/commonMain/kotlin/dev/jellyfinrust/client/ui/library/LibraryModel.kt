@@ -16,10 +16,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
@@ -30,6 +32,8 @@ data class LibraryState(
     val endReached: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
+    /** Offline, what can be played, listed first (see [availableOffline]); some may not be in [items] yet. Empty online. */
+    val available: List<BaseItemDto> = emptyList(),
 )
 
 /** A library's items, fetched a page at a time as the grid nears its end. */
@@ -47,6 +51,8 @@ class LibraryModel(
     private val fromServer: PageSource = source,
     /** Asks the server whether it is there, whatever is known about it. Must not hang. */
     private val checkServer: suspend () -> Boolean = { true },
+    /** What can be played now, while offline (see [availableOffline]). */
+    available: Flow<List<BaseItemDto>> = emptyFlow(),
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = current.asStateFlow()
@@ -67,6 +73,7 @@ class LibraryModel(
     // After what a load sets, or the initial values would replace it.
     init {
         loadNext()
+        scope.launch { available.collect { list -> current.update { it.copy(available = list) } } }
     }
 
     fun loadMoreIfNeeded(lastVisibleIndex: Int) {
@@ -139,7 +146,8 @@ class LibraryModel(
         pageJob?.cancel()
         watched?.cancel()
         nextStart = first.nextStart
-        current.value = LibraryState(first.items, endReached = first.endReached)
+        // What is available offline is not from the pages: it goes on its own when the app is online.
+        current.update { LibraryState(first.items, endReached = first.endReached, available = it.available) }
         seen = upTo
         onShown() // what was played while the page was on its way
         loadMoreIfNeeded(lastVisible.coerceAtMost(first.items.lastIndex)) // the grid doesn't report an end already in view again
