@@ -131,7 +131,8 @@ class AppGraphTest {
         pendingWorkShutdownHook(graph, timeoutMs = 2_000).run() // what the JVM runs on Cmd+Q or System.exit
 
         assertTrue(logoutDone)
-        assertFalse(graph.http.coroutineContext[Job]!!.isActive) // closed once the work is done
+        // Closed once the work is done. The job ends a moment later, with the timeout timer of the last request.
+        withTimeout(5_000) { graph.http.coroutineContext[Job]!!.join() }
         scope.cancel()
     }
 

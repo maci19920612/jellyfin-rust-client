@@ -36,8 +36,8 @@ For a server to test against, start `../rust-impl` on its own port with scratch 
 ```
 
 The packages appear under `desktopApp/build/compose/binaries/`. Each one carries its own Java
-runtime and libmpv, so users install nothing else. CI (`.github/workflows/ci.yml`) runs the tests
-and builds a package on macOS, Windows and Linux.
+runtime and libmpv, so users install nothing else. CI (`.github/workflows/ci.yml`) doesn't build
+them: on every pull request it runs the tests and compiles the desktop, Android and iOS apps, on macOS.
 
 ## Where the app keeps its data
 

@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -139,6 +140,7 @@ val stagedMpvDir: String =
 
 val jvmTestTask = tasks.named<Test>("jvmTest") {
     systemProperty("jfr.mpv.dir", stagedMpvDir)
+    if (stagedMpvElsewhere == null) mustRunAfter(":desktopApp:prepareMpv")
 }
 
 tasks.register<Test>("mpvTest") {
@@ -150,6 +152,16 @@ tasks.register<Test>("mpvTest") {
     filter { includeTestsMatching("dev.jellyfinrust.client.player.mpv.*") }
     systemProperty("jfr.mpv.dir", stagedMpvDir)
     systemProperty("jfr.mpv.required", "true")
+}
+
+// Another libmpv means running its tests again, not taking the result from the build cache.
+tasks.withType<Test>().configureEach {
+    inputs.files(fileTree(stagedMpvDir)).withPropertyName("stagedMpv").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// A failed test's whole message and causes belong in the log: when libmpv doesn't load, they name the library.
+tasks.withType<Test>().configureEach {
+    testLogging { exceptionFormat = TestExceptionFormat.FULL }
 }
 
 // Live-server tests run only with -Pjfr.liveServer=http://127.0.0.1:8150 (see scripts/dev-server.sh).
