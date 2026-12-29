@@ -200,6 +200,23 @@ class LibraryCacheTest {
     }
 
     @Test
+    fun aLibraryPageFromTheServerIsNeverTheSavedOne() = runTest {
+        val repo = repo()
+        server.json("/Users/u1/Items", items(listOf(movie("m1"))))
+        repo.page("l1", "movies", 0, 50)
+        serverGoesDown()
+        assertEquals(listOf("m1"), repo.page("l1", "movies", 0, 50).items.map { it.id })
+        assertFailsWith<ApiException.Network> { repo.pageFromServer.page("l1", "movies", 0, 50) }
+        // It answers again, but is still thought to be offline: it is asked all the same, and its answer kept.
+        up = false
+        connectivity.check()
+        server.json("/Users/u1/Items", items(listOf(movie("m2"))))
+        assertEquals(listOf("m2"), repo.pageFromServer.page("l1", "movies", 0, 50).items.map { it.id })
+        serverGoesDown()
+        assertEquals(listOf("m2"), repo.page("l1", "movies", 0, 50).items.map { it.id })
+    }
+
+    @Test
     fun aServerKnownToBeOfflineIsAskedOnlyForWhatIsNotSaved() = runTest {
         val repo = repo()
         server.json("/Shows/s1/Seasons", items(listOf(BaseItemDto(id = "season-1", name = "Season 1", type = "Season"))))

@@ -306,11 +306,17 @@ class LibraryRepository(
             api.latest(library.id, LATEST_LIMIT)
         }
 
-    override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =
-        answer(Call("page:$libraryId:$collectionType:$startIndex:$limit", ItemsResult.serializer(), { it.items }) {
+    private fun pageCall(libraryId: String, collectionType: String?, startIndex: Int, limit: Int) =
+        Call("page:$libraryId:$collectionType:$startIndex:$limit", ItemsResult.serializer(), { it.items }) {
             val type = if (collectionType == "tvshows") "Series" else "Movie"
             api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
-        })
+        }
+
+    override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =
+        answer(pageCall(libraryId, collectionType, startIndex, limit))
+
+    /** [page] for a refresh: always asks the server, and fails when it does instead of giving the saved copy. */
+    val pageFromServer = PageSource { libraryId, collectionType, startIndex, limit -> fetch(pageCall(libraryId, collectionType, startIndex, limit)) }
 
     /**
      * One Ids request, kept to the items asked for: a server that ignores `Ids` lists others
