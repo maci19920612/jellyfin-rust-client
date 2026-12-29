@@ -68,6 +68,14 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
   sound and no hardware decoding: check both on a device.
+- Swipes up and down on the player's picture (`LevelSwipes`, touch only) change the brightness (left half) and the volume (right half), with
+  the level shown on that side and the controls hidden meanwhile (a finger shows hidden controls only once it is no such swipe), through
+  `PlatformServices.swipeLevels`: the window's brightness and the device's media volume on Android; on iOS the screen's
+  brightness, given back while the app is not active, and the player's own volume. The simulator's screen shows no brightness: check it on a device.
+- The player's lock (`PlayerLock.kt`, `PlayerUi.locked`) covers the picture with a layer that takes every touch and
+  Android's Back, and keeps the player's keys from it. A tap or key shows the unlock button for 3 s, a tap on it (or Enter)
+  unlocks. The button is always there for screen readers: check with `adb shell uiautomator dump`. An error screen is not
+  locked, nor is the question at the end of an episode (the lock goes on with the next one). The system's media controls and the volume buttons still work.
 - The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
   in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the
   player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's

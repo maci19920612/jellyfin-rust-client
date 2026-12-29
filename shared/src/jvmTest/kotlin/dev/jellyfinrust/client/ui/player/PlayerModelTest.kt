@@ -214,6 +214,74 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aLevelSwipeLeavesTheControlsAsTheyWereAndRestartsTheirTime() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(2_000)
+        m.setLevelSwiping(true)
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible) // the screen hides them meanwhile
+        m.setLevelSwiping(false)
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        // Hidden before: neither the swipe nor what it changes shows them.
+        m.setLevelSwiping(true)
+        m.setVolume(30)
+        m.onAction(PlayerAction.ToggleMute)
+        m.setLevelSwiping(false)
+        runCurrent()
+        assertFalse(m.ui.value.controlsVisible)
+        // But what shows them for good does, once the swipe is over.
+        m.setLevelSwiping(true)
+        play(PlayerStatus.Paused)
+        runCurrent()
+        m.setLevelSwiping(false)
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun aLevelSwipeThatEndsWithTheLockLeavesTheControlsTheirTimeAfterUnlocking() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLevelSwiping(true)
+        m.setLocked(true)
+        m.setLevelSwiping(false) // the lock ends the swipe
+        advanceTimeBy(10_000)
+        m.setLocked(false)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun aPauseToBufferDuringALevelSwipeDoesNotHideTheControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLevelSwiping(true)
+        play(PlayerStatus.Buffering)
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(5_000)
+        m.setLevelSwiping(false)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(3_001)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun aHeldHoverOrDragOnTheSeekBarKeepsTheControls() = runTest {
         val m = model()
         runCurrent()
@@ -1316,6 +1384,29 @@ class PlayerModelTest {
         assertEquals(1, fake.calls.count { it == "open" })
         assertEquals("exit", reporter.events.last())
         assertFalse("leave" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun theLockStaysOnWhenTheNextEpisodeStartsAndUnlockingShowsTheControls() = runTest {
+        val m = episodeModel("e1")
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLocked(true)
+        advanceTimeBy(5_000)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals("e2", m.ui.value.title.takeLast(2))
+        assertTrue(m.ui.value.locked)
+        play(PlayerStatus.Playing)
+        advanceTimeBy(5_000)
+        assertFalse(m.ui.value.controlsVisible)
+        m.setLocked(false)
+        assertFalse(m.ui.value.locked)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(3_100) // and they hide again as ever
+        assertFalse(m.ui.value.controlsVisible)
         m.dispose()
     }
 

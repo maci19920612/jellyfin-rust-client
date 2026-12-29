@@ -85,6 +85,8 @@ data class PlayerUi(
     val audioChoices: List<MenuTrack>? = null,
     /** A transcode's embedded subtitles that aren't loaded: the id is `-(stream index + 1)`, and choosing one restarts the stream with it loaded. */
     val unloadedSubtitles: List<MenuTrack> = emptyList(),
+    /** The user locked the player: the screen hides the controls and takes no touches (see [PlayerLockLayer]). */
+    val locked: Boolean = false,
 )
 
 /**
@@ -146,6 +148,7 @@ class PlayerModel(
 
     /** The pointer hovers or drags the seek bar. */
     private var seekBarActive = false
+    private var levelSwiping = false
 
     /** What is playing, once resolved; reporting begins again if the user replays it after the end. */
     private var playing: ResolvedPlayback? = null
@@ -880,6 +883,7 @@ class PlayerModel(
 
     /** The mouse moved or a key was pressed: show the controls, and hide them again 3 s later while playing. */
     fun onUserActivity() {
+        if (levelSwiping) return
         current.update { it.copy(controlsVisible = true) }
         scheduleHide()
     }
@@ -895,6 +899,15 @@ class PlayerModel(
         }
     }
 
+    /**
+     * A swipe for the brightness or the volume is under way: the screen hides the controls meanwhile. Nothing the swipe does
+     * shows them, and when it is over those that were shown get their full time again.
+     */
+    fun setLevelSwiping(active: Boolean) {
+        levelSwiping = active
+        if (active) hideJob?.cancel() else if (current.value.controlsVisible) onUserActivity()
+    }
+
     fun setMenuOpen(open: Boolean) {
         menuOpen = open
         if (open) {
@@ -903,6 +916,15 @@ class PlayerModel(
         } else {
             onUserActivity()
         }
+    }
+
+    /**
+     * Locks the screen's controls, or brings them back. The lock is only about the screen: the system's media controls go on
+     * working. It stays on from episode to episode, until the user unlocks or leaves the player.
+     */
+    fun setLocked(locked: Boolean) {
+        current.update { it.copy(locked = locked) }
+        if (!locked) onUserActivity()
     }
 
     private fun setFullscreen(fullscreen: Boolean) {
@@ -1018,7 +1040,7 @@ class PlayerModel(
         hideJob?.cancel()
         hideJob = scope.launch {
             delay(CONTROLS_TIMEOUT_MS)
-            if (!menuOpen && !seekBarActive && current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
+            if (!menuOpen && !seekBarActive && !levelSwiping && current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
         }
     }
 

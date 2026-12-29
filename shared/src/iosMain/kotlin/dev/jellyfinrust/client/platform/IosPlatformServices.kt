@@ -61,6 +61,9 @@ class IosPlatformServices : PlatformServices {
     /** The lock screen's and Control Centre's Now Playing, and the buttons of a headset. */
     override val mediaControls: MediaControls = IosMediaControls()
 
+    /** iOS has no way for an app to set the phone's volume: there the swipe changes the player's own. */
+    override val swipeLevels = SwipeLevels(iosScreenBrightness(), deviceVolume = null)
+
     override fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Permissive
 
     @Composable

@@ -241,6 +241,7 @@ fun App(graph: AppGraph) {
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
                                 // Not when the player left by itself (its end) a moment before the button was pressed.
                                 onClose = { if (navigator.current === entry) navigator.pop() },
+                                swipeLevels = graph.platform.swipeLevels,
                             )
                         }
                         DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))

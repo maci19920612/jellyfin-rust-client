@@ -320,6 +320,17 @@ class PlayerModelAfterEpisodeTest {
     }
 
     @Test
+    fun aLockedPlayerIsLeftAtTheEndToo() = runTest {
+        setting = AfterEpisode.Exit
+        val m = model()
+        m.setLocked(true)
+        playToTheEnd()
+        assertEquals(1, left)
+        assertEquals(1, opens())
+        m.dispose()
+    }
+
+    @Test
     fun exitDoesNotWaitForTheNextEpisodesLookup() = runTest {
         setting = AfterEpisode.Exit
         val m = model(episodes = { _, _ -> CompletableDeferred<List<BaseItemDto>>().await() })

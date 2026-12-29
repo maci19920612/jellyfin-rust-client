@@ -275,6 +275,22 @@ class AppUiTest {
     }
 
     @Test
+    fun theLockEndsWhenThePlayerCloses() = runComposeUiTest {
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie"}""")
+        val graph = openApp(FakeVideoPlayer())
+        fun shown(tag: String) = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitUntil { shown("player.lock") }
+        onNodeWithTag("player.lock").performClick()
+        waitUntil { shown("player.unlock") }
+        runOnIdle { graph.navigator.pop() }
+        waitUntil { shown("screen.home") }
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitUntil { shown("player.lock") }
+        onNodeWithTag("player.unlock").assertDoesNotExist()
+    }
+
+    @Test
     fun aMovieThatEndsShowsTheScreenItWasOpenedFromWithItsNewWatchedState() = runComposeUiTest {
         // The server knows that the movie is watched once it has the stop report, which takes it a moment.
         val watched = java.util.concurrent.atomic.AtomicBoolean(false)

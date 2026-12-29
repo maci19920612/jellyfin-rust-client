@@ -1,30 +1,38 @@
 package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.platform.ScreenBrightness
+import dev.jellyfinrust.client.platform.SwipeLevels
 import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackSource
@@ -35,10 +43,10 @@ import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
-import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
 
 @OptIn(ExperimentalTestApi::class)
 class NextEpisodeQuestionUiTest {
@@ -159,6 +167,94 @@ class NextEpisodeQuestionUiTest {
         assertEquals(1, closed)
         assertEquals(1, player.calls.count { it == "open" })
         model.dispose()
+    }
+
+    /** The first of two episodes on screen, playing, with a brightness and a volume to swipe. */
+    private inner class Playing(test: ComposeUiTest) {
+        val model = askingModel()
+        val brightness = mutableListOf<Float>()
+        var resets = 0
+        var closed = 0
+
+        init {
+            val levels = SwipeLevels(
+                object : ScreenBrightness {
+                    override fun get() = 0.5f
+                    override fun set(level: Float) = level.also { brightness += it }
+                    override fun reset() { resets++ }
+                },
+                deviceVolume = null,
+            )
+            test.setContent {
+                JellyfinTheme {
+                    CompositionLocalProvider(LocalGestureInsets provides WindowInsets(0)) {
+                        PlayerScreen(model, surface = { _, _ -> }, onClose = { closed++ }, swipeLevels = levels)
+                    }
+                }
+            }
+            player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 59_000, durationMs = 60_000)
+            test.waitForIdle()
+        }
+
+        fun end() {
+            player.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
+        }
+    }
+
+    private fun ComposeUiTest.swipeUp() = onNodeWithTag("screen.player").performTouchInput {
+        down(Offset(width * 0.25f, height * 0.5f))
+        repeat(10) { moveBy(Offset(0f, -height * 0.02f)) }
+    }
+
+    @Test
+    fun theQuestionGivesTheBrightnessBackAndEndsASwipeOnItsWay() = runComposeUiTest {
+        val playing = Playing(this)
+        swipeUp()
+        assertTrue(playing.brightness.isNotEmpty())
+        assertEquals(0, playing.resets)
+        playing.end()
+        onNodeWithTag("nextQuestion.play").assertIsDisplayed()
+        onNodeWithTag("player.level").assertDoesNotExist()
+        assertEquals(1, playing.resets)
+        onNodeWithTag("screen.nextQuestion").performTouchInput { up() } // which is no answer
+        assertEquals(1 to 0, player.calls.count { it == "open" } to playing.closed)
+        onNodeWithTag("nextQuestion.play").performClick()
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 1_000, durationMs = 60_000)
+        // The controls are neither kept away nor kept up by the swipe that the question ended.
+        onNodeWithTag("player.playPause").assertExists()
+        playing.model.onUserActivity()
+        waitUntil(timeoutMillis = 6_000) { !playing.model.ui.value.controlsVisible }
+        playing.brightness.clear()
+        swipeUp()
+        assertTrue(playing.brightness.isNotEmpty())
+        onNodeWithTag("screen.player").performTouchInput { up() }
+        playing.model.dispose()
+    }
+
+    @Test
+    fun theLockDoesNotCoverTheQuestionAndGoesOnWithTheNextEpisode() = runComposeUiTest {
+        val playing = Playing(this)
+        playing.model.setLocked(true)
+        onNodeWithTag("player.unlock").assertExists()
+        playing.end()
+        onNodeWithTag("nextQuestion.play").assertIsFocused()
+        onNodeWithTag("player.unlock").assertDoesNotExist()
+        onNodeWithTag("nextQuestion.play").performTouchInput { click() }
+        assertEquals("http://h/e2", (player.opened?.first as PlaybackSource.Remote).url)
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 1_000, durationMs = 60_000)
+        onNodeWithTag("player.unlock").assertExists()
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        playing.model.dispose()
+    }
+
+    @Test
+    fun exitClosesALockedPlayer() = runComposeUiTest {
+        val playing = Playing(this)
+        playing.model.setLocked(true)
+        playing.end()
+        onNodeWithTag("nextQuestion.exit").performTouchInput { click() }
+        assertEquals(1, playing.closed)
+        playing.model.dispose()
     }
 
     @Test

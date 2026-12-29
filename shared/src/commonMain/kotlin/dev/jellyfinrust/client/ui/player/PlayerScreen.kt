@@ -50,12 +50,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.platform.SwipeLevels
 
 @Composable
 fun PlayerScreen(
     model: PlayerModel,
     surface: @Composable (VideoPlayer, Modifier) -> Unit,
     onClose: () -> Unit,
+    swipeLevels: SwipeLevels? = null,
 ) {
     // The position ticks every 250 to 500 ms; everything else in the state changes rarely. Split, so a tick
     // reaches only the seek bar and the time texts (which read it lazily), not the whole screen.
@@ -92,7 +94,10 @@ fun PlayerScreen(
         onMenuOpenChanged = model::setMenuOpen,
         onSeekBarActive = model::setSeekBarActive,
         onSleepTimer = model::setSleepTimer,
+        onLock = model::setLocked,
+        onLevelSwipe = model::setLevelSwiping,
         positionMs = { position },
+        swipeLevels = swipeLevels,
     )
 }
 
@@ -115,19 +120,37 @@ fun PlayerContent(
     onMenuOpenChanged: (Boolean) -> Unit = {},
     onSeekBarActive: (Boolean) -> Unit = {},
     onSleepTimer: (Int?) -> Unit = {},
+    /** A swipe that changes one of [swipeLevels] begins (true) or is over; the controls are hidden meanwhile. */
+    onLevelSwipe: (Boolean) -> Unit = {},
     /** The playing position, read lazily; [ui]'s own is used when none is given. */
     positionMs: () -> Long = { ui.player.positionMs },
+    /** What swipes up and down on the picture change; null for no such swipes. */
+    swipeLevels: SwipeLevels? = null,
+    /** The lock button (true) and the unlock button (false). */
+    onLock: (Boolean) -> Unit = {},
 ) {
+    // An error screen isn't locked: it holds the way out. If the player plays on by itself, so does the lock.
+    val locked = ui.locked && ui.error == null
+    // Whatever shows the controls (a touch, a pause, the next episode) doesn't while locked.
+    @Suppress("NAME_SHADOWING")
+    val ui = if (locked) ui.copy(controlsVisible = false) else ui
+    val lock = remember(locked) { PlayerLock() }
+    val currentLocked by rememberUpdatedState(locked)
     val focus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(ui.fullscreen)
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnActivity by rememberUpdatedState(onActivity)
-    val controlsVisible by rememberUpdatedState(ui.controlsVisible)
+    var levelSwiping by remember { mutableStateOf(false) }
+    var seeking by remember { mutableStateOf(false) }
+    // Another finger may be on the seek bar, whose drag would end with the controls.
+    val showControls = ui.controlsVisible && (!levelSwiping || seeking)
+    val controlsVisible by rememberUpdatedState(showControls)
+    val swipes by rememberUpdatedState(swipeLevels != null && ui.error == null && !locked)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // A control that held focus (Tab, then Space) leaves with the controls, and focus would go
     // with it, taking the keys along: give it back to the player. The controls are the only other
     // focusable things here, so nothing else loses focus.
-    LaunchedEffect(ui.controlsVisible) { if (!ui.controlsVisible) focus.requestFocus() }
+    LaunchedEffect(showControls) { if (!showControls) focus.requestFocus() }
     // Likewise a previous or next button that was focused and is disabled by a switch. A control
     // the user focused stays focused, and an open audio or subtitle menu holds the focus itself.
     var focusInside by remember { mutableStateOf(false) }
@@ -140,6 +163,7 @@ fun PlayerContent(
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
+                if (locked) return@onPreviewKeyEvent lock.onKey(event) { onLock(false) }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val action = playerKeyAction(event.key, fullscreen, event.isShiftPressed) ?: return@onPreviewKeyEvent false
                 currentOnAction(action)
@@ -147,11 +171,13 @@ fun PlayerContent(
             }
             .pointerInput(Unit) {
                 val pointer = PointerActivity()
+                val touch = TouchActivity(viewConfiguration.touchSlop)
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         val position = event.changes.firstOrNull()?.position
-                        if (position != null && pointer.isActivity(event.type, position)) currentOnActivity()
+                        val moved = position != null && pointer.isActivity(event.type, position)
+                        if (touch.isActivity(event, levelSwiping, mayBeSwipe = swipes && !controlsVisible) ?: moved) currentOnActivity()
                         // Clicking anywhere keeps the keys working after a menu took focus.
                         if (event.type == PointerEventType.Press) focus.requestFocus()
                     }
@@ -163,7 +189,7 @@ fun PlayerContent(
         // so a full-size node here would take every press meant for the controls.
         surface(Modifier.fillMaxSize())
         // As on the web: a tap on the picture shows hidden controls, and toggles play/pause when
-        // they were already shown. A press shows the controls itself (see above), so whether they
+        // they were already shown. The touch shows the controls itself (see above), so whether they
         // were shown is read when the press starts. The controls sit above this layer and take
         // their own taps.
         Box(
@@ -178,13 +204,25 @@ fun PlayerContent(
                         if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         if (!change.pressed) {
                             // A swipe or drag is not a tap.
-                            if (!moved && shownAtPress) currentOnAction(PlayerAction.TogglePause)
+                            if (!moved && shownAtPress && !currentLocked) currentOnAction(PlayerAction.TogglePause)
                             break
                         }
                     }
                 }
             },
-        )
+        ) {
+            if (swipeLevels != null) {
+                LevelSwipes(
+                    swipeLevels, ui.player.volume, ui.player.muted, onVolume,
+                    onUnmute = { onAction(PlayerAction.ToggleMute) },
+                    onSwiping = {
+                        levelSwiping = it
+                        onLevelSwipe(it)
+                    },
+                    enabled = ui.error == null && !locked,
+                )
+            }
+        }
         val status = ui.player.status
         if (ui.error != null) {
             PlayerError(ui.error) { onAction(PlayerAction.Close) }
@@ -196,8 +234,9 @@ fun PlayerContent(
         }
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.
         ui.trickplay?.let { PreloadSheets(it, positionMs) }
-        if (ui.controlsVisible) {
-            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
+        if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
+        if (showControls) {
+            TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) { LockButton { onLock(true) } }
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
                 Modifier.align(Alignment.BottomStart).background(BOTTOM_SCRIM),
@@ -205,7 +244,10 @@ fun PlayerContent(
                     menuOpen = open
                     onMenuOpenChanged(open)
                 },
-                onSeekBarActive = onSeekBarActive,
+                onSeekBarActive = { active ->
+                    seeking = active
+                    onSeekBarActive(active)
+                },
                 onSleepTimer = onSleepTimer,
                 positionMs = positionMs,
             )
@@ -217,7 +259,7 @@ fun PlayerContent(
 internal fun Modifier.swallowTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
 
 @Composable
-private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
+private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().background(TOP_SCRIM).swallowTaps().padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -227,8 +269,9 @@ private fun TitleBar(title: String, onClose: () -> Unit, modifier: Modifier = Mo
         }
         Text(
             title, color = Color.White, style = MaterialTheme.typography.titleMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).weight(1f),
         )
+        end()
     }
 }
 
