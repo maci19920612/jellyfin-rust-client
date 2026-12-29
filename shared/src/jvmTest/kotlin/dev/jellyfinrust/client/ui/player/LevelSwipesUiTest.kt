@@ -440,7 +440,7 @@ class LevelSwipesUiTest {
     }
 
     @Test
-    fun aDragToTheSideAndASecondFingerStillShowHiddenControls() = runComposeUiTest {
+    fun aDragToTheSideAndTwoFingersStillShowHiddenControls() = runComposeUiTest {
         ui = ui.copy(controlsVisible = false)
         show()
         touch {
@@ -455,11 +455,69 @@ class LevelSwipesUiTest {
             down(0, Offset(width * 0.25f, height * 0.5f))
             down(1, Offset(width * 0.5f, height * 0.5f))
         }
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        touch { up(0) }
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        touch { up(1) }
         onNodeWithTag("player.playPause").assertExists()
+        // Two fingers that move are no level swipe, which shows before they are lifted.
+        ui = ui.copy(controlsVisible = false)
+        waitForIdle()
+        touch {
+            down(0, Offset(width * 0.25f, height * 0.5f))
+            down(1, Offset(width * 0.5f, height * 0.5f))
+            repeat(5) {
+                updatePointerBy(0, Offset(0f, -20f))
+                updatePointerBy(1, Offset(0f, 20f))
+                move()
+            }
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        assertEquals(0, brightness.sets)
         touch {
             up(0)
             up(1)
         }
+    }
+
+    @Test
+    fun aFingerLeftOnThePictureAfterASwipeDoesNotShowHiddenControls() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch {
+            down(0, Offset(width * 0.25f, height * 0.5f))
+            repeat(10) { moveBy(0, Offset(0f, -10f)) }
+            down(1, Offset(width * 0.75f, height * 0.5f))
+            repeat(5) { moveBy(0, Offset(0f, -10f)) }
+            up(0)
+        }
+        assertEquals(listOf(true, false), swiping)
+        touch { repeat(5) { moveBy(1, Offset(3f, 3f)) } }
+        assertEquals(0, activity)
+        touch { up(1) }
+        assertEquals(0, activity)
+        // The next touch counts again.
+        touch { click(Offset(width * 0.25f, height * 0.5f)) }
+        onNodeWithTag("player.playPause").assertExists()
+    }
+
+    @Test
+    fun aThumbRestingAtTheEdgeDoesNotShowHiddenControlsWhenAnotherFingerSwipes() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch {
+            down(0, Offset(5f, height * 0.5f))
+            down(1, Offset(width * 0.75f, height * 0.5f))
+        }
+        assertEquals(0, activity)
+        touch {
+            repeat(10) { moveBy(1, Offset(0f, -20f)) }
+            up(1)
+            up(0)
+        }
+        assertTrue(volume.step > 5)
+        assertEquals(0, activity)
+        onNodeWithTag("player.playPause").assertDoesNotExist()
     }
 
     @Test

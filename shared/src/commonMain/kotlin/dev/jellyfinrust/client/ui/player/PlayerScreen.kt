@@ -40,9 +40,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -154,29 +152,13 @@ fun PlayerContent(
             }
             .pointerInput(Unit) {
                 val pointer = PointerActivity()
-                // Where a finger was put down on the picture alone. It may begin a swipe, which leaves hidden controls
-                // hidden, so they wait until it is something else: a tap, a drag to the side, two fingers.
-                var undecided: Offset? = null
+                val touch = TouchActivity(viewConfiguration.touchSlop)
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull()
-                        val position = change?.position
-                        val activity = position != null && pointer.isActivity(event.type, position)
-                        val start = undecided
-                        val alone = event.changes.size == 1
-                        when {
-                            levelSwiping -> undecided = null
-                            event.type == PointerEventType.Press && alone && swipes && !controlsVisible &&
-                                (change?.type == PointerType.Touch || change?.type == PointerType.Stylus) -> undecided = position
-                            start != null -> if (
-                                !alone || event.type == PointerEventType.Release || position != null && (position - start).getDistance() > viewConfiguration.touchSlop
-                            ) {
-                                undecided = null
-                                currentOnActivity()
-                            }
-                            activity -> currentOnActivity()
-                        }
+                        val position = event.changes.firstOrNull()?.position
+                        val moved = position != null && pointer.isActivity(event.type, position)
+                        if (touch.isActivity(event, levelSwiping, mayBeSwipe = swipes && !controlsVisible) ?: moved) currentOnActivity()
                         // Clicking anywhere keeps the keys working after a menu took focus.
                         if (event.type == PointerEventType.Press) focus.requestFocus()
                     }
