@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,25 +58,32 @@ import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import dev.jellyfinrust.client.ui.components.LocalContentInsets
 import dev.jellyfinrust.client.ui.components.SystemBarScrims
 import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.heightIn
 import dev.jellyfinrust.client.ui.components.appInsets
 import dev.jellyfinrust.client.ui.components.imeInsets
 import dev.jellyfinrust.client.ui.components.withoutTop
 import dev.jellyfinrust.client.ui.components.NavShell
+import dev.jellyfinrust.client.ui.components.ScreenTitle
 import dev.jellyfinrust.client.ui.components.Sidebar
 import dev.jellyfinrust.client.ui.login.LoginModel
 import dev.jellyfinrust.client.ui.login.LoginScreen
 import dev.jellyfinrust.client.ui.navigation.Route
+import dev.jellyfinrust.client.ui.navigation.dropDoubleClicksIntoSettings
 import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.player.PlayerScreen
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import dev.jellyfinrust.client.ui.player.playerModel
+import dev.jellyfinrust.client.ui.settings.SettingDetailsScreen
+import dev.jellyfinrust.client.ui.settings.SettingsScreen
+import dev.jellyfinrust.client.ui.settings.settingsTitle
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
 /** The root of the UI on every platform. */
@@ -125,10 +133,13 @@ fun App(graph: AppGraph) {
     val restart: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id, restart = true)) }
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
 
-    JellyfinTheme {
+    val overscrollEffects by graph.settings.overscrollEffects.value.collectAsState()
+    val platformHasOverscroll = LocalOverscrollFactory.current != null // read outside the theme, which turns it off
+    JellyfinTheme(overscrollEffects) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val entry = navigator.current
             val route = entry.route
+            val title = settingsTitle(route)
             SystemBackHandler(enabled = navigator.handlesSystemBack) { navigator.systemBack() }
             val screen: @Composable (Boolean) -> Unit = { compact ->
                 Column(Modifier.fillMaxSize()) {
@@ -137,13 +148,24 @@ fun App(graph: AppGraph) {
                     // A bar of its own, so nothing overlaps the button (accessibility hit-tests ignore z-order).
                     // Not on the player, which has its own way out; in the narrow bar it sits by the hamburger.
                     val backBar = navigator.canGoBack && route !is Route.Player && !compact
-                    if (backBar) {
+                    val barTitle = title.takeIf { !compact } // the narrow bar has it otherwise
+                    if (backBar || barTitle != null) {
                         // Below the status bar, so the button is not under it.
-                        BackButton({ navigator.pop() }, Modifier.padding(start = 4.dp + insets.calculateStartPadding(direction), top = 4.dp + insets.calculateTopPadding()))
+                        Row(
+                            Modifier.padding(
+                                start = 4.dp + insets.calculateStartPadding(direction),
+                                top = 4.dp + insets.calculateTopPadding(),
+                                end = insets.calculateEndPadding(direction),
+                            ).then(if (barTitle != null) Modifier.heightIn(min = 52.dp) else Modifier),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (backBar) BackButton({ navigator.pop() })
+                            barTitle?.let { ScreenTitle(it, Modifier.padding(start = if (backBar) 12.dp else 20.dp, end = 24.dp, top = 6.dp, bottom = 6.dp)) }
+                        }
                     }
                     // The bar above the screen has taken the top inset; otherwise the screen keeps clear of it itself.
-                    CompositionLocalProvider(LocalContentInsets provides if (backBar) insets.withoutTop() else insets) {
-                    Box(Modifier.weight(1f).fillMaxSize()) {
+                    CompositionLocalProvider(LocalContentInsets provides if (backBar || barTitle != null) insets.withoutTop() else insets) {
+                    Box(Modifier.weight(1f).fillMaxSize().dropDoubleClicksIntoSettings(navigator)) {
                         when (route) {
                             Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
                             Route.Home -> HomeScreen(
@@ -172,6 +194,8 @@ fun App(graph: AppGraph) {
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )
+                            Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll, onOpen = { if (navigator.current === entry) navigator.push(it) })
+                            is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings)
                             is Route.Library -> LibraryScreen(
                                 route.name,
                                 // Coming back after playback, the played items are refreshed once its stop report is in.
@@ -215,7 +239,8 @@ fun App(graph: AppGraph) {
                             is Route.Player -> PlayerScreen(
                                 navigator.model(entry) { playerModel(graph, route.itemId, route.restart) },
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
-                                onClose = { navigator.pop() },
+                                // Not when the player left by itself (its end) a moment before the button was pressed.
+                                onClose = { if (navigator.current === entry) navigator.pop() },
                                 swipeLevels = graph.platform.swipeLevels,
                             )
                         }
@@ -246,6 +271,8 @@ fun App(graph: AppGraph) {
                                 onSignOut = { close(); graph.signOut() }, // outlives the window; desktop waits for it at exit
                                 modifier = modifier,
                                 insets = sideInsets,
+                                settingsSelected = route == Route.Settings || route is Route.SettingDetails,
+                                onSettings = { close(); navigator.resetTo(Route.Settings) },
                             ) {
                                 for (library in libraries) {
                                     SidebarItem(
@@ -258,8 +285,9 @@ fun App(graph: AppGraph) {
                                 }
                             }
                         },
+                        title = title,
                         barExtra = { if (navigator.canGoBack) BackButton({ navigator.pop() }) },
-                        topLevel = route == Route.Home || route is Route.Library || route == Route.Downloads,
+                        topLevel = route == Route.Home || route is Route.Library || route == Route.Downloads || route == Route.Settings,
                         content = screen,
                     )
                 }

@@ -75,23 +75,33 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - The player's lock (`PlayerLock.kt`, `PlayerUi.locked`) covers the picture with a layer that takes every touch and
   Android's Back, and keeps the player's keys from it. A tap or key shows the unlock button for 3 s, a tap on it (or Enter)
   unlocks. The button is always there for screen readers: check with `adb shell uiautomator dump`. An error screen is not
-  locked. The system's media controls and the volume buttons still work.
+  locked, nor is the question at the end of an episode (the lock goes on with the next one). The system's media controls and the volume buttons still work.
+- The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
+  in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the
+  player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's
+  screen on (Android for as long as it is shown, iOS while it plays), so the screen can turn off until the next episode plays. In the
+  background nothing starts: the media controls go once the stop report is sent, and the question is there when the app is opened again (unless the system ended the app meanwhile); a sleep timer that runs out during the question does nothing.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
-  screen for its reports, the sleep timer and the next episode. It shows its state in the system's media controls through
+  screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
+  end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made
+  once more if it failed), or leave. mpv (desktop, iOS) reports a lost connection as an end: a stream that ended well
+  before its length stays open, unless the next episode is known already and plays by itself. Leaving ends the sleep timer too, as closing the player does. The model leaves the player itself (`leave`), so it is closed also when the end came in
+  the background. The stop report is made before the screen behind shows, which waits for it (`awaitPlaybackReports`) before it
+  reads the watched state, and the player is released once the report is sent. `PlayerModel` shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
   A failure (the next episode, a restarted stream, a playback error) takes the media controls away, with the error
   left on the player screen; they come back when something is started there again, or the player plays on by itself. A playback error sends the stop report
-  then, not when the player is closed. Whenever playback ends where the app may be in the background (a failure, the sleep
-  timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
+  then, not when the player is closed. Whenever playback ends where the app may be in the background (its end with nothing to
+  follow or with the question, a failure, the sleep timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
   at most; at once when none is on its way): on Android they are what keeps the app alive and on the network. Closing the
   player on screen takes them away at once, except those that already wait for a stop report: they stay until it is sent.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)
     and `SessionPlayer`, a stand-in player for the session that mirrors the model. ExoPlayer has its video track off while
     no activity is started (`AppVisibility`, made in `Application.onCreate`; an activity made again for a configuration
     change doesn't count as stopped). The session outlives the service: the service
-    enters the foreground when the player opens, leaves it ten minutes into a pause and at once at the end of the last item,
+    enters the foreground when the player opens and leaves it ten minutes into a pause,
     and Android may end it after that. It then lets go of the session, and another one is started when the session plays
-    again (`playbackServiceStart`). Any start of the service may be a foreground service's (the play button of a paused
+    again (`playbackServiceStart`). At the end of the last item it stops with the session, once the stop report is sent. Any start of the service may be a foreground service's (the play button of a paused
     notification is one), which Android crashes the app for if no notification follows: so a service that is not in the
     foreground 2.5 s after a start that found it out of the foreground, or stops owing one, enters and leaves the foreground
     with an empty notification, and one that finds no session (the app died) also cancels the notification left behind.

@@ -1,6 +1,10 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.up
@@ -13,8 +17,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -28,6 +36,8 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.PulledPastTheEnd
+import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -39,9 +49,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
 import kotlin.test.AfterTest
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -252,6 +288,43 @@ class AppUiTest {
         runOnIdle { graph.navigator.push(Route.Player("m1")) }
         waitUntil { shown("player.lock") }
         onNodeWithTag("player.unlock").assertDoesNotExist()
+    }
+
+    @Test
+    fun aMovieThatEndsShowsTheScreenItWasOpenedFromWithItsNewWatchedState() = runComposeUiTest {
+        // The server knows that the movie is watched once it has the stop report, which takes it a moment.
+        val watched = java.util.concurrent.atomic.AtomicBoolean(false)
+        server.on("/Users/u1/Items/m1") {
+            val userData = if (watched.get()) """{"Played":true,"PlaybackPositionTicks":0}""" else """{"Played":false,"PlaybackPositionTicks":300000000}"""
+            respond(
+                """{"Id":"m1","Name":"Test Movie","Type":"Movie","RunTimeTicks":600000000,"UserData":$userData}""",
+                HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { delay(500); watched.set(true); respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Movie("m1")) }
+        waitUntil { onAllNodes(hasText("Resume", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitUntil { player.opened != null }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 59_000, durationMs = 60_000)
+        waitForIdle()
+        onNodeWithTag("screen.player").assertExists()
+        player.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("screen.player")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(Route.Movie("m1"), graph.navigator.current.route)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Resume", substring = true)).fetchSemanticsNodes().isEmpty() }
+        val paths = server.requests.map { it.url.encodedPath }
+        assertEquals(1, paths.count { it == "/Sessions/Playing/Stopped" })
+        assertTrue(paths.lastIndexOf("/Users/u1/Items/m1") > paths.indexOf("/Sessions/Playing/Stopped"), paths.toString())
+        waitUntil { player.released }
     }
 
     @Test
@@ -473,6 +546,231 @@ class AppUiTest {
         waitUntil { onAllNodes(hasTestTag("nav.downloads")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithTag("nav.downloads").performClick()
         waitUntil { onAllNodes(hasText("Nothing downloaded yet. Use Download on a movie or series.")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun settingsOpenFromTheSidebarAndAChoiceIsKept() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("nav.settings")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.settings").performClick()
+        onNodeWithTag("screen.title").assertTextEquals("Settings")
+        onNodeWithTag("nav.back").assertDoesNotExist()
+        onNodeWithTag("settings.afterEpisode").performClick()
+        onNodeWithTag("screen.settings").assertDoesNotExist()
+        onNodeWithTag("screen.title").assertTextEquals("When an episode ends")
+        onNodeWithTag("settings.afterEpisode.PlayNext").assertIsSelected()
+        mainClock.advanceTimeBy(500) // later than a double click
+        onNodeWithTag("settings.afterEpisode.Ask").performClick()
+        onNodeWithTag("settings.afterEpisode.Ask").assertIsSelected()
+        assertEquals(AfterEpisode.Ask, graph.settings.afterEpisode.value.value)
+        onNodeWithContentDescription("Back").performClick()
+        onNodeWithTag("settings.afterEpisode").assertTextContains("Ask") // the list says what was chosen
+        onNodeWithTag("settings.afterEpisode").performClick()
+        runOnIdle { assertTrue(graph.navigator.systemBack()) } // Android's Back leads to the list too
+        onNodeWithTag("screen.settings").assertExists()
+        runOnIdle { assertTrue(graph.navigator.systemBack()) } // Android's Back goes Home, as from every place of the sidebar
+        onNodeWithTag("screen.home").assertExists()
+        onNodeWithTag("screen.title").assertDoesNotExist() // Home has titles of its own
+        onNodeWithTag("nav.settings").performClick()
+        onNodeWithTag("settings.afterEpisode").assertTextContains("Ask")
+    }
+
+    @Test
+    fun theOverscrollSwitchWorksAtOnceOnTheScreenAlreadyShown() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        val platform = PulledPastTheEnd()
+        setContent { CompositionLocalProvider(LocalOverscrollFactory provides platform) { Box(Modifier.size(400.dp, 110.dp)) { App(graph) } } } // too low for the one switch, so it scrolls
+        waitUntil { onAllNodes(hasTestTag("nav.menu")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.resetTo(Route.Settings) }
+        onNodeWithTag("settings.experimental").performScrollTo().performClick()
+        mainClock.advanceTimeBy(500) // later than a double click
+        onNodeWithTag("screen.title").assertTextEquals("Experimental")
+        val switch = onNodeWithTag("settings.overscrollEffects")
+        fun pull(): Boolean {
+            platform.pulled = false
+            onNodeWithTag("screen.settings.experimental").performTouchInput { swipeDown() }
+            return runOnIdle { platform.pulled }
+        }
+        assertFalse(pull(), "an effect although nobody turned it on")
+        for (on in listOf(true, false, true)) {
+            switch.performScrollTo().performClick()
+            assertEquals(on, pull())
+        }
+    }
+
+    /** Signed in, on the settings list, with a platform that has an overscroll effect and so the Experimental row. */
+    private fun ComposeUiTest.openSettings(width: () -> Dp) {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { CompositionLocalProvider(LocalOverscrollFactory provides PulledPastTheEnd()) { Box(Modifier.requiredSize(width(), 700.dp)) { App(graph) } } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.resetTo(Route.Settings) }
+        onNodeWithTag("screen.settings").assertExists()
+    }
+
+    @Test
+    fun aDoubleClickOnTheRowOfASettingOnlyOpensIt() = runComposeUiTest {
+        openSettings { 1000.dp }
+        graph.settings.afterEpisode.set(AfterEpisode.Exit)
+        val row = onNodeWithTag("settings.afterEpisode")
+        val spot = row.fetchSemanticsNode().boundsInRoot
+        row.performMouseInput { doubleClick() }
+        val option = onNodeWithTag("settings.afterEpisode.PlayNext")
+        assertTrue(option.fetchSemanticsNode().boundsInRoot.contains(spot.center), "the second click does not land on an option: this test proves nothing")
+        assertEquals(AfterEpisode.Exit, graph.settings.afterEpisode.value.value)
+        assertEquals(2, graph.navigator.entries.size)
+        // Nor does a third click right after it; a click a moment later counts.
+        mainClock.advanceTimeBy(500)
+        option.performMouseInput { click() }
+        assertEquals(AfterEpisode.PlayNext, graph.settings.afterEpisode.value.value)
+    }
+
+    @Test
+    fun aBurstOfTapsOnTheRowOfASettingOnlyOpensIt() = runComposeUiTest {
+        openSettings { 400.dp }
+        graph.settings.afterEpisode.set(AfterEpisode.Exit)
+        val spot = onNodeWithTag("settings.afterEpisode").fetchSemanticsNode().boundsInRoot.center
+        onRoot().performTouchInput { repeat(4) { click(spot); advanceEventTime(100) } }
+        onNodeWithTag("screen.settings.afterEpisode").assertExists()
+        assertEquals(AfterEpisode.Exit, graph.settings.afterEpisode.value.value)
+        assertEquals(2, graph.navigator.entries.size)
+    }
+
+    @Test
+    fun aDoubleTapOnTheExperimentalRowTurnsNothingOn() = runComposeUiTest {
+        openSettings { 400.dp }
+        // The switch comes up where the first row was; tap the second row, then there.
+        val first = onNodeWithTag("settings.afterEpisode").fetchSemanticsNode().boundsInRoot.center
+        val row = onNodeWithTag("settings.experimental").fetchSemanticsNode().boundsInRoot.center
+        onRoot().performTouchInput { click(row); advanceEventTime(100); click(first) }
+        val switch = onNodeWithTag("settings.overscrollEffects")
+        assertTrue(switch.fetchSemanticsNode().boundsInRoot.contains(first))
+        switch.assertIsOff()
+        mainClock.advanceTimeBy(500)
+        switch.performClick()
+        switch.assertIsOn()
+    }
+
+    @Test
+    fun theKeyboardAndAScreenReaderCanChooseRightAfterTheScreenOpened() = runComposeUiTest {
+        openSettings { 1000.dp }
+        onNodeWithTag("settings.afterEpisode").performTouchInput { click() }
+        onNodeWithTag("settings.afterEpisode.Ask").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(AfterEpisode.Ask, graph.settings.afterEpisode.value.value)
+        onNodeWithTag("settings.afterEpisode.Exit").requestFocus().performKeyInput { pressKey(Key.Enter) }
+        assertEquals(AfterEpisode.Exit, graph.settings.afterEpisode.value.value)
+    }
+
+    @Test
+    fun theSidebarKeepsSettingsSelectedOnTheirOwnScreens() = runComposeUiTest {
+        openSettings { 1000.dp }
+        for (route in listOf(Route.AfterEpisodeSetting, Route.ExperimentalSettings)) {
+            onNodeWithTag("nav.settings").assertIsSelected()
+            onNodeWithTag("nav.home").assertIsNotSelected()
+            runOnIdle { graph.navigator.push(route) }
+            onNodeWithTag("nav.settings").assertIsSelected()
+            runOnIdle { graph.navigator.pop() }
+        }
+        runOnIdle { graph.navigator.resetTo(Route.Home) }
+        onNodeWithTag("nav.settings").assertIsNotSelected()
+        onNodeWithTag("nav.home").assertIsSelected()
+        onNodeWithTag("nav.signOut").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)) // an action, not a place
+    }
+
+    @Test
+    fun inANarrowWindowTheNamesOfTheSettingsScreensStartWhereTheRowsTextDoes() = runComposeUiTest {
+        openSettings { 400.dp }
+        val text = onNodeWithText("Play next automatically", useUnmergedTree = true).getUnclippedBoundsInRoot().left
+        val starts = listOf(Route.Settings, Route.AfterEpisodeSetting, Route.ExperimentalSettings).map { route ->
+            runOnIdle { graph.navigator.resetTo(Route.Settings); if (route != Route.Settings) graph.navigator.push(route) }
+            onNodeWithTag("screen.title").getUnclippedBoundsInRoot().left
+        }
+        assertEquals(listOf(text, text, text), starts)
+    }
+
+    @Test
+    fun aSettingsScreenStaysWhenTheWindowTurnsWideAndNarrowAgain() = runComposeUiTest {
+        var width by mutableStateOf(400.dp)
+        openSettings { width }
+        runOnIdle { graph.navigator.push(Route.AfterEpisodeSetting) }
+        for (next in listOf(400.dp, 1000.dp, 400.dp)) {
+            width = next
+            onNodeWithTag("sidebar").run { if (next == 1000.dp) assertExists() else assertDoesNotExist() }
+            onNodeWithTag("screen.title").assertTextEquals("When an episode ends") // fails if there are two
+            onNodeWithTag("nav.back").assertExists()
+            onNodeWithTag("screen.settings.afterEpisode").assertExists()
+        }
+    }
+
+    @Test
+    fun inAWideWindowALongNameKeepsClearOfTheLineUnderIt() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        // Letters so large that the name takes two lines.
+        setContent { CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 4f)) { Box(Modifier.requiredSize(800.dp, 700.dp)) { App(graph) } } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.resetTo(Route.Settings); graph.navigator.push(Route.AfterEpisodeSetting) }
+        onNodeWithTag("sidebar").assertExists()
+        val title = onNodeWithTag("screen.title").getUnclippedBoundsInRoot()
+        assertTrue(title.bottom - title.top > 150.dp, "the name is on one line: $title")
+        assertTrue(title.right <= 800.dp)
+        val line = onAllNodesWithTag("settings.divider")[0].getUnclippedBoundsInRoot()
+        assertTrue(line.top - title.bottom >= 6.dp, "$title touches $line")
+        assertTrue(title.top >= 6.dp, "$title")
+    }
+
+    @Test
+    fun onDesktopThereAreNoExperimentalSettings() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("nav.settings")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.settings").performClick()
+        onNodeWithTag("screen.settings").assertExists()
+        onNodeWithTag("settings.experimental").assertDoesNotExist()
+    }
+
+    @Test
+    fun onAPhoneSettingsOpenFromTheDrawer() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("nav.menu")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.menu").performClick()
+        waitUntil { onAllNodes(hasTestTag("nav.settings")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("nav.settings").performClick()
+        waitUntil { onAllNodes(hasTestTag("screen.settings")).fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithTag("sidebar").assertDoesNotExist()
+        onNodeWithTag("nav.menu").assertExists()
+        onNodeWithTag("settings.afterEpisode").performClick()
+        onNodeWithTag("nav.menu").assertDoesNotExist() // the way back takes its place
+        onNodeWithTag("screen.title").assertTextEquals("When an episode ends")
+        onNodeWithContentDescription("Back").performClick()
+        onNodeWithTag("screen.settings").assertExists()
+    }
+
+    @Test
+    fun theChoiceOnTheSettingsScreenIsWhatTheEndOfAnEpisodeDoes() = runComposeUiTest {
+        serveSeries(positionTicks = 0)
+        server.json("/Shows/s1/Episodes", """{"Items":[${episodeJson(0)},{"Id":"e2","Name":"Second","Type":"Episode","SeriesId":"s1","IndexNumber":2}],"TotalRecordCount":2}""")
+        val player = FakeVideoPlayer()
+        val g = openApp(player)
+        val ended = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
+        for (choice in listOf(AfterEpisode.Ask, AfterEpisode.Exit)) {
+            onNodeWithTag("nav.settings").performClick()
+            onNodeWithTag("settings.afterEpisode").performClick()
+            mainClock.advanceTimeBy(500) // later than a double click
+            onNodeWithTag("settings.afterEpisode.$choice").performClick()
+            runOnIdle { g.navigator.push(Route.Player("e1")) }
+            waitUntil { player.calls.count { it == "open" } == if (choice == AfterEpisode.Ask) 1 else 2 }
+            player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 59_000, durationMs = 60_000)
+            waitForIdle()
+            player.state.value = ended
+            if (choice == AfterEpisode.Ask) {
+                waitUntil { onAllNodes(hasTestTag("nextQuestion.play")).fetchSemanticsNodes().isNotEmpty() }
+                runOnIdle { assertTrue(g.navigator.systemBack()) } // Android's Back is "Exit"
+            }
+            waitUntil { onAllNodes(hasTestTag("screen.settings.afterEpisode")).fetchSemanticsNodes().isNotEmpty() }
+        }
+        assertEquals(2, player.calls.count { it == "open" }) // the second episode never played
     }
 
     @Test

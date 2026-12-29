@@ -4,6 +4,7 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.DownloadState
+import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.MockServer
 import kotlinx.coroutines.CoroutineScope
@@ -60,6 +61,26 @@ class AppGraphTest {
 
         withTimeout(2_000) { dao.observe("srv1", "u1", "m1").first { it?.state == DownloadState.Queued } }
         scope.cancel()
+    }
+
+    @Test
+    fun aSettingChangedRightBeforeQuittingIsThereAtTheNextStart() = runBlocking {
+        val file = java.io.File.createTempFile("jfr-settings", ".db").apply { delete(); deleteOnExit() }
+        val services = { FakePlatformServices(database = { Room.databaseBuilder<AppDatabase>(file.path) }) }
+        val first = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(services(), first, createHttpClient(MockServer().engine))
+        graph.start()
+        graph.settings.afterEpisode.set(AfterEpisode.Ask)
+        graph.finishPendingWork(2_000)
+        graph.close()
+        first.cancel()
+
+        val second = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val restarted = AppGraph.create(services(), second, createHttpClient(MockServer().engine))
+        restarted.start()
+        assertEquals(AfterEpisode.Ask, restarted.settings.afterEpisode.value.value)
+        restarted.close()
+        second.cancel()
     }
 
     @Test

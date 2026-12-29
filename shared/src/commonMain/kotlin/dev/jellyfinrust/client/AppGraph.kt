@@ -25,6 +25,7 @@ import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.SubtitlePrefsStore
 import dev.jellyfinrust.client.playback.WatchStateChanges
+import dev.jellyfinrust.client.settings.SettingsStore
 import dev.jellyfinrust.client.storage.freeBytes
 import dev.jellyfinrust.client.ui.images.imageHttpClient
 import dev.jellyfinrust.client.ui.navigation.Navigator
@@ -153,6 +154,9 @@ class AppGraph private constructor(
     /** For work that must not be cut off at exit (a sign-out, a playback stop report); [finishPendingWork] waits for it. */
     val pendingScope = CoroutineScope(scope.coroutineContext + pendingWork)
 
+    /** What the user chose on the settings screen; a change made right before the app quits is still saved. */
+    val settings = SettingsStore(database.keyValueDao(), pendingScope)
+
     /** Every player's reports, in order, as pending work. */
     val playbackReports = ReportQueue(pendingScope)
 
@@ -187,6 +191,7 @@ class AppGraph private constructor(
     suspend fun start() {
         // Listing the device's codecs takes a moment: done now, off the caller's thread, so the first play finds it ready.
         scope.launch(Dispatchers.Default) { runCatching { platform.deviceCapabilities() } } // a failure here is met again, and handled, at the first play
+        settings.load()
         sessionRepository.load()
         connectivity.start()
         downloadManager.start()

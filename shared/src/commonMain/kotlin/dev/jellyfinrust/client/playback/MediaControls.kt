@@ -40,7 +40,10 @@ enum class NowPlayingStatus {
     Loading,
     Paused,
 
-    /** It played to its end and nothing follows: it waits for the user as a pause does, but with nothing left to play on from. */
+    /**
+     * It played to its end and nothing follows: it waits for the user as a pause does, but with nothing left to play on from.
+     * The player is left at such an end, so only a stream that was cut short stays here (`afterEnd`).
+     */
     Ended,
 }
 

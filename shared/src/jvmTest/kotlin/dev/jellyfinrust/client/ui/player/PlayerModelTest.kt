@@ -59,13 +59,14 @@ class PlayerModelTest {
         afterStop: suspend () -> Unit = { reporter.events += "flushed" },
         exitApp: () -> Boolean = { reporter.events += "exit"; true },
         restart: Boolean = false,
+        leave: () -> Unit = { reporter.events += "leave" },
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
         return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, offline = offline,
             sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, afterStop = afterStop, exitApp = exitApp,
-            restart = restart,
+            restart = restart, leave = leave,
         )
     }
 
@@ -364,10 +365,7 @@ class PlayerModelTest {
         play(PlayerStatus.Paused)
         runCurrent()
         m.togglePause()
-        play(PlayerStatus.Ended)
-        runCurrent()
-        m.togglePause()
-        assertEquals(listOf("open", "pause=true", "pause=false", "seekTo=0", "pause=false"), fake.calls)
+        assertEquals(listOf("open", "pause=true", "pause=false"), fake.calls)
         m.dispose()
     }
 
@@ -559,29 +557,45 @@ class PlayerModelTest {
     }
 
     @Test
-    fun endReportedWhenPlaybackEnds() = runTest {
+    fun aMovieThatEndsIsReportedFinishedAndThePlayerIsLeft() = runTest {
         val m = model()
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 59_000)
         runCurrent()
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
-        m.close()
-        assertEquals(listOf("begin m1 ms1 local=false at=5000", "end 60000/60000 ended=true"), reporter.events)
+        // The report is made first: the screen behind waits for those that are on their way before it reads the watched state.
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "end 60000/60000 ended=true", "flushed", "leave"), reporter.events)
+        assertEquals("stop", fake.calls.last())
+        m.dispose()
+        assertEquals(1, reporter.events.count { it.startsWith("end") })
+    }
+
+    @Test
+    fun theEndLeavesTheFullscreenThePlayerEntered() = runTest {
+        val m = model()
+        runCurrent()
+        m.onAction(PlayerAction.ToggleFullscreen)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertFalse(window.isFullscreen.value)
         m.dispose()
     }
 
     @Test
-    fun replayAfterTheEndReportsAgain() = runTest {
-        val m = model()
+    fun aPlayerLeftAtTheEndIsReleasedOnceItsStopReportIsSent() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
         runCurrent()
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
-        play(PlayerStatus.Playing, positionMs = 0)
-        runCurrent()
-        // Played again from where the player is now, not from the first start position.
-        assertEquals(listOf("begin m1 ms1 local=false at=5000", "end 60000/60000 ended=true", "begin m1 ms1 local=false at=0"), reporter.events)
+        assertEquals("leave", reporter.events.last()) // at once, whatever the report takes
         m.dispose()
+        runCurrent()
+        assertFalse(fake.released) // stopped, but still there: on iOS it is what gives the app time in the background
+        sent.complete(Unit)
+        runCurrent()
+        assertTrue(fake.released)
     }
 
     @Test
@@ -1087,13 +1101,289 @@ class PlayerModelTest {
     }
 
     @Test
-    fun theLastEpisodeEndingStaysOnItsEnd() = runTest {
+    fun theLastEpisodeEndingLeavesThePlayer() = runTest {
         val m = episodeModel("e3")
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_000)
         runCurrent()
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
         assertEquals(1, fake.calls.count { it == "open" })
-        assertEquals("end 60000/60000 ended=true", reporter.events.last())
+        assertEquals(listOf("begin e3 ms-e3 local=false at=7000", "end 60000/60000 ended=true", "flushed", "leave"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun thePlayerStaysWhileTheNextEpisodeIsLookedUpAndThenPlaysIt() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = episodeModel("e1", episodes = { _, _ -> found.await() })
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        advanceTimeBy(20_000)
+        assertFalse("leave" in reporter.events)
+        assertTrue(m.ui.value.waitsForNext)
+        assertEquals("end 60000/60000 ended=true", reporter.events.last()) // reported at once, not when the answer is there
+        found.complete(series)
+        runCurrent()
+        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertFalse(m.ui.value.waitsForNext)
+        assertFalse("leave" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun aLookupThatFindsNothingAfterTheEndLeavesThePlayer() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = episodeModel("e3", episodes = { _, _ -> found.await() })
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertFalse("leave" in reporter.events)
+        found.complete(series)
+        runCurrent()
+        assertEquals("leave", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aLookupThatFailedIsMadeAgainAtTheEnd() = runTest {
+        var asked = 0
+        val m = episodeModel("e1", episodes = { _, _ -> if (asked++ == 0) throw IOException("a hiccup") else series })
+        runCurrent()
+        assertNull(m.ui.value.next)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(3, asked) // the first, the one at the end, and e2's own
+        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertFalse("leave" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun aLookupThatFailsAgainAtTheEndLeavesThePlayer() = runTest {
+        var asked = 0
+        val m = episodeModel("e1", episodes = { _, _ -> asked++; throw IOException("offline") })
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(2, asked)
+        assertEquals("leave", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun offlineTheEndOfTheLastDownloadedEpisodeLeavesThePlayer() = runTest {
+        val m = model(resolver = episodeResolver, startId = "e1", offline = flowOf(true), episodes = { _, off -> if (off) listOf(series[0]) else series })
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals("leave", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun theConnectionChangingAtTheEndWaitsForTheNewAnswer() = runTest {
+        val offline = MutableStateFlow(false)
+        val onDevice = CompletableDeferred<List<BaseItemDto>>()
+        val m = model(resolver = episodeResolver, startId = "e1", offline = offline, episodes = { _, off -> if (off) onDevice.await() else series })
+        runCurrent()
+        assertEquals("e2", m.ui.value.next?.id)
+        offline.value = true
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" }) // not e2, which was the next only while the server was there
+        onDevice.complete(listFor(offline = true))
+        runCurrent()
+        assertEquals("Series s1 - S2:E1 - Episode e3", m.ui.value.title)
+        m.dispose()
+    }
+
+    @Test
+    fun aReplayWhileTheNextEpisodeIsLookedUpIsReportedAgainAndPlaysOn() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = episodeModel("e1", episodes = { _, _ -> found.await() })
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        m.togglePause()
+        assertEquals(listOf("seekTo=0", "pause=false"), fake.calls.takeLast(2))
+        play(PlayerStatus.Playing, positionMs = 0)
+        runCurrent()
+        // Played again from where the player is now, not from the first start position.
+        assertEquals(listOf("begin e1 ms-e1 local=false at=0", "end 60000/60000 ended=true", "begin e1 ms-e1 local=false at=0"), reporter.events)
+        assertFalse(m.ui.value.waitsForNext)
+        found.complete(series)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" }) // the answer doesn't take the replay away
+        assertEquals("e2", m.ui.value.next?.id)
+        m.dispose()
+    }
+
+    @Test
+    fun anEndThatArrivesDuringASwitchIsTheOldEpisodesAndLeavesNothing() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val m = model(resolver = { id -> if (id == "e2") gate.await(); episodeResolver.resolve(id) }, startId = "e1", episodes = { _, _ -> series })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_900)
+        runCurrent()
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertFalse("leave" in reporter.events)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertFalse("leave" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun aStreamThatWasCutShortDoesNotCloseThePlayer() = runTest {
+        val cut = FakeVideoPlayer(endsWhenCutOff = true) // as mpv: a lost connection is an end to it
+        val m = model(createPlayer = { cut })
+        runCurrent()
+        cut.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 12_000, durationMs = 58_000)
+        runCurrent()
+        assertFalse("leave" in reporter.events)
+        assertFalse("stop" in cut.calls)
+        assertEquals("end 12000/58000 ended=true", reporter.events.last())
+        m.togglePause() // the user can go back in it
+        assertEquals(listOf("seekTo=0", "pause=false"), cut.calls.takeLast(2))
+        cut.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 0, durationMs = 58_000)
+        runCurrent()
+        cut.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 58_000, durationMs = 58_000)
+        runCurrent()
+        assertEquals("leave", reporter.events.last()) // its real end
+        m.dispose()
+    }
+
+    @Test
+    fun aCutOffStreamStaysWhileTheNextEpisodeIsNotKnown() = runTest {
+        val cut = FakeVideoPlayer(endsWhenCutOff = true)
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = model(resolver = episodeResolver, createPlayer = { cut }, startId = "e1", episodes = { _, _ -> found.await() })
+        runCurrent()
+        cut.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 12_000, durationMs = 58_000)
+        runCurrent()
+        assertFalse(m.ui.value.waitsForNext)
+        found.complete(series) // the connection is back: the user stays in the middle of e1
+        runCurrent()
+        assertEquals(1, cut.calls.count { it == "open" })
+        assertFalse("leave" in reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun aLookupIsMadeAgainAtEveryEndOfAnItemThatIsPlayedAgain() = runTest {
+        var asked = 0
+        val gate = CompletableDeferred<Unit>()
+        val m = episodeModel("e1", episodes = { _, _ -> if (asked++ == 1) gate.await(); throw IOException("offline") })
+        runCurrent()
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(2, asked)
+        play(PlayerStatus.Playing, positionMs = 0) // replayed while it is asked again
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse("leave" in reporter.events)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        assertEquals(3, asked)
+        assertEquals("leave", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aPlayerThatIsDisposedWhileAReportIsWaitedForStopsAtOnce() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        runCurrent()
+        play(PlayerStatus.Error)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 1_000) // it plays on by itself after the error
+        runCurrent()
+        assertFalse("stop" in fake.calls)
+        m.dispose() // Android's Back
+        assertEquals("stop", fake.calls.last())
+        runCurrent()
+        assertFalse(fake.released)
+        sent.complete(Unit)
+        runCurrent()
+        assertTrue(fake.released)
+    }
+
+    @Test
+    fun aDownloadThatEndsShortOfItsLengthClosesThePlayerUnlessItHasNoSound() = runTest {
+        // Its declared length is too long (a subtitle track that goes on): it has no connection to lose.
+        for (sound in listOf(true, false)) {
+            val p = FakeVideoPlayer(endsWhenCutOff = true)
+            reporter.events.clear()
+            val m = model(resolver = { resolved.copy(source = PlaybackSource.Local("/d/m1.mkv")) }, createPlayer = { p })
+            runCurrent()
+            val tracks = if (sound) listOf(Track(1, null, "eng", "aac", selected = true, external = false)) else emptyList()
+            p.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 40_000, durationMs = 58_000, audioTracks = tracks)
+            runCurrent()
+            assertEquals(sound, "leave" in reporter.events)
+            m.dispose()
+        }
+    }
+
+    @Test
+    fun anEndRightAfterASeekIsReportedWhereTheSeekWent() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 20_000)
+        runCurrent()
+        m.seekTo(60_000)
+        play(PlayerStatus.Ended, positionMs = 20_300) // mpv: the end is there before its position
+        runCurrent()
+        assertTrue("end 60000/60000 ended=true" in reporter.events, reporter.events.toString())
+        assertEquals("leave", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aFailedListKeepsThePreviousEpisodeThatIsDownloaded() = runTest {
+        val m = episodeModel("e3", episodes = { _, _ -> throw SeriesListFailed(listOf(series[1], series[2]), IOException("a hiccup")) })
+        runCurrent()
+        assertEquals("e2", m.ui.value.previous?.id)
+        assertNull(m.ui.value.next)
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerEndsWithThePlayerThatWasLeftAtTheEnd() = runTest {
+        lateinit var m: PlayerModel
+        m = model(leave = { m.dispose() }) // as the app: leaving disposes the player's model
+        runCurrent()
+        m.setSleepTimer(30)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertFalse("exit" in reporter.events) // nothing plays that it would have to stop
+        assertTrue(fake.released)
+    }
+
+    @Test
+    fun theSleepTimerEndsTheWaitForTheNextEpisode() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = episodeModel("e1", episodes = { _, _ -> found.await() })
+        runCurrent()
+        m.setSleepTimer(30)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        found.complete(series)
+        runCurrent()
+        assertEquals(1, fake.calls.count { it == "open" })
+        assertEquals("exit", reporter.events.last())
+        assertFalse("leave" in reporter.events)
         m.dispose()
     }
 

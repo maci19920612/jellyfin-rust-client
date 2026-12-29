@@ -9,7 +9,7 @@ import platform.UIKit.UIBackgroundTaskInvalid
  * Time to go on in the background while nothing sounds. iOS keeps an app with the `audio`
  * background mode running for as long as it plays, and suspends it soon after: between two
  * episodes (the end of one, asking the server for the next, loading it) it would stop for good.
- * [begin] asks for the time before the sound stops, [end] gives it back once it sounds again.
+ * [begin] asks for the time as the sound stops, [end] gives it back once it sounds again.
  * Both may be called from any thread, and more than once.
  */
 interface BackgroundTime {

@@ -58,11 +58,12 @@ class PlayerModelMediaControlsTest {
         artwork: suspend (BaseItemDto) -> Artwork? = { null },
         exitApp: () -> Boolean = { false },
         afterStop: suspend () -> Unit = {},
+        episodes: suspend (BaseItemDto, Boolean) -> List<BaseItemDto> = { _, _ -> series },
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
         return PlayerModel(
-            startId, resolver, { fake }, reporter, context = context, io = dispatcher, episodes = { _, _ -> series },
+            startId, resolver, { fake }, reporter, context = context, io = dispatcher, episodes = episodes,
             sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, afterStop = afterStop, exitApp = exitApp,
             mediaControls = controls, artwork = artwork, leave = { left++ },
         )
@@ -260,15 +261,48 @@ class PlayerModelMediaControlsTest {
     }
 
     @Test
-    fun theEndOfTheLastItemIsShownEndedAndPlayStartsItAgain() = runTest {
-        val m = model()
+    fun theEndOfTheLastItemLeavesThePlayerAndKeepsTheControlsUntilTheStopReportIsSent() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model("e3", afterStop = { sent.await() })
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 59_000)
         play(PlayerStatus.Ended, positionMs = 60_000)
-        assertEquals(NowPlayingStatus.Ended, controls.shown.last().status) // nothing follows: nothing keeps the app in the background
+        // No screen did this: when the app is opened again the player is closed already.
+        assertEquals(1, left)
         assertEquals("end 60000 ended=true", reports.last())
-        controls.send(RemoteCommand.Play)
-        assertEquals(listOf("seekTo=0", "pause=false"), fake.calls.takeLast(2))
+        assertEquals("stop", fake.calls.last())
+        // In the background they are what keeps the app alive while the report is on its way.
+        assertEquals(0, controls.closed)
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        val before = controls.shown.size
+        controls.send(RemoteCommand.Play) // deaf meanwhile
+        assertEquals("stop", fake.calls.last())
+        m.dispose() // what leaving does; the wait goes on without the player
+        runCurrent()
+        assertEquals(0, controls.closed)
+        assertEquals(before, controls.shown.size)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(1, controls.opened)
+        assertEquals(2, reports.size) // one end
+    }
+
+    @Test
+    fun theControlsSayThatItGoesOnWhileTheNextEpisodeIsLookedUp() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = model("e1", episodes = { _, _ -> found.await() })
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 59_000)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status) // "paused" or "ended" would let the system stop the app before the answer
+        assertEquals(0, controls.closed)
+        assertEquals(0, left)
+        found.complete(series)
+        runCurrent()
+        assertEquals("S1:E2 · Two", controls.shown.last().title)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        assertEquals(0, left)
         m.dispose()
     }
 

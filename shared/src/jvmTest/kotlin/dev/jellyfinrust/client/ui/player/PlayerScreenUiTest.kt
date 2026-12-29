@@ -327,4 +327,14 @@ class PlayerScreenUiTest {
         setContent { JellyfinTheme { PlayerContent(loading, surface = {}, onAction = {}, onSeek = {}) } }
         onNodeWithTag("player.loading").assertExists()
     }
+
+    @Test
+    fun anEndedEpisodeShowsASpinnerOnlyWhileTheNextOneIsLookedUp() = runComposeUiTest {
+        var ui by mutableStateOf(playing.copy(player = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000), isEpisode = true))
+        setContent { JellyfinTheme { PlayerContent(ui, surface = {}, onAction = {}, onSeek = {}) } }
+        onNodeWithTag("player.loading").assertDoesNotExist()
+        ui = ui.copy(waitsForNext = true)
+        onNodeWithTag("player.loading").assertExists()
+        onNodeWithTag("player.playPause").assertExists() // it can be played again meanwhile
+    }
 }
