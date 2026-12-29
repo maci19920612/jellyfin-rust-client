@@ -19,6 +19,7 @@ import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.player.session.AndroidMediaControls
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.player.exo.ExoVideoPlayer
+import dev.jellyfinrust.client.player.exo.followCaptionStyle
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
@@ -90,11 +91,12 @@ class AndroidPlatformServices(
                     useController = false
                     keepScreenOn = true
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    subtitleView?.let(::followCaptionStyle)
                 }
             },
             // The ExoPlayer is built on the main thread just after the player object: attach it once it exists.
-            update = { view -> if (view.player == null) view.post { view.player = exo.exo } },
-            onRelease = { view -> view.player = null },
+            update = { view -> if (view.player == null) view.post { exo.attach(view) } },
+            onRelease = { view -> exo.detach(view) },
             modifier = modifier,
         )
     }

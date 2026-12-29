@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.player.mpv
 
 import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * Options set before `mpv_initialize`: render through the render API, decode in hardware as [hwdec]
@@ -38,6 +39,14 @@ fun fileOptions(startMs: Long): List<Pair<String, String>> = listOf(
     // Subtitles start off, as in the web; the player model turns on the one the preferences ask for.
     "sid" to "no",
 )
+
+/**
+ * mpv's `sub-pos` for subtitles raised by [lift], a part (0..1) of the picture's height. It moves what every mpv version we bundle takes
+ * for a subtitle: text (ASS too) aligned to the bottom, which then ends at least [lift] above the picture's bottom and never leaves its top, and
+ * images that start in the lower half. Positioned ASS text, and what is at the top or in the middle, stays. Whole numbers, as the older
+ * versions take no others.
+ */
+fun mpvSubtitlePosition(lift: Float): String = floor(100 * (1 - lift.coerceIn(0f, 1f))).toInt().toString()
 
 /** [text] with the value of every `ApiKey` or `api_key` URL parameter hidden, for logs. */
 fun withoutTokens(text: String): String = TOKEN_PARAMETER.replace(text) { "${it.groupValues[1]}<hidden>" }

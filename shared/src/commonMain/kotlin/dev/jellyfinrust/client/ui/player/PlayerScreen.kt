@@ -43,14 +43,17 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.platform.SwipeLevels
+import dev.jellyfinrust.client.playback.subtitleLift
 
 @Composable
 fun PlayerScreen(
@@ -75,6 +78,8 @@ fun PlayerScreen(
             fullscreen = ui.fullscreen, onToggleFullscreen = { model.onAction(PlayerAction.ToggleFullscreen) },
         )
     }
+    var lift by remember { mutableStateOf(0f) }
+    LaunchedEffect(player, lift) { player?.setSubtitleLift(lift) }
     PlayerContent(
         ui = ui,
         surface = { modifier -> player?.let { surface(it, modifier) } },
@@ -96,6 +101,7 @@ fun PlayerScreen(
         onSleepTimer = model::setSleepTimer,
         onLock = model::setLocked,
         onLevelSwipe = model::setLevelSwiping,
+        onSubtitleLift = { lift = it },
         positionMs = { position },
         swipeLevels = swipeLevels,
     )
@@ -122,6 +128,8 @@ fun PlayerContent(
     onSleepTimer: (Int?) -> Unit = {},
     /** A swipe that changes one of [swipeLevels] begins (true) or is over; the controls are hidden meanwhile. */
     onLevelSwipe: (Boolean) -> Unit = {},
+    /** How far the subtitles must rise to clear the controls, 0 while those are hidden (see [subtitleLift]). */
+    onSubtitleLift: (Float) -> Unit = {},
     /** The playing position, read lazily; [ui]'s own is used when none is given. */
     positionMs: () -> Long = { ui.player.positionMs },
     /** What swipes up and down on the picture change; null for no such swipes. */
@@ -156,8 +164,14 @@ fun PlayerContent(
     var focusInside by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     LaunchedEffect(ui.previous == null, ui.next == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var controlsHeight by remember { mutableStateOf(0) }
+    val lift = if (!showControls || ui.error != null) 0f
+    else subtitleLift(controlsHeight, size.width, size.height, ui.player.videoWidth, ui.player.videoHeight)
+    val currentOnSubtitleLift by rememberUpdatedState(onSubtitleLift)
+    LaunchedEffect(lift) { currentOnSubtitleLift(lift) }
     Box(
-        Modifier.fillMaxSize().background(Color.Black).testTag("screen.player")
+        Modifier.fillMaxSize().onSizeChanged { size = it }.background(Color.Black).testTag("screen.player")
             .pointerHoverIcon(playerPointerIcon(ui))
             .onFocusChanged { focusInside = it.hasFocus }
             .focusRequester(focus)
@@ -239,7 +253,7 @@ fun PlayerContent(
             TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) { LockButton { onLock(true) } }
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
-                Modifier.align(Alignment.BottomStart).background(BOTTOM_SCRIM),
+                Modifier.align(Alignment.BottomStart).onSizeChanged { controlsHeight = it.height }.background(BOTTOM_SCRIM),
                 { open ->
                     menuOpen = open
                     onMenuOpenChanged(open)

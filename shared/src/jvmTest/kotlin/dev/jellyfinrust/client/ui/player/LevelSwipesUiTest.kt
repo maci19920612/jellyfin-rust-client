@@ -74,6 +74,7 @@ class LevelSwipesUiTest {
     private var shown by mutableStateOf(true)
     private var activity = 0
     private val swiping = mutableListOf<Boolean>()
+    private val lifts = mutableListOf<Float>()
 
     private fun ComposeUiTest.show(deviceVolume: DeviceLevel? = volume, edges: WindowInsets = WindowInsets(0), modifier: Modifier = Modifier) {
         val levels = SwipeLevels(brightness, deviceVolume)
@@ -88,6 +89,7 @@ class LevelSwipesUiTest {
                                 ui = ui.copy(controlsVisible = true)
                             },
                             onLevelSwipe = { swiping += it },
+                            onSubtitleLift = { lifts += it },
                             swipeLevels = levels,
                         )
                     }
@@ -118,6 +120,28 @@ class LevelSwipesUiTest {
         mainClock.advanceTimeBy(2_000)
         onNodeWithTag("player.level").assertDoesNotExist()
         assertTrue(actions.isEmpty(), "a swipe is not a tap")
+    }
+
+    @Test
+    fun theSubtitlesAreDownWhileASwipeOrTheLockHidesTheControls() = runComposeUiTest {
+        show()
+        waitForIdle()
+        val raised = lifts.last()
+        assertTrue(raised > 0f, "the controls show")
+        touch { dragUp(x = 0.25f, by = 0.3f) }
+        waitForIdle()
+        onNodeWithTag("player.seek").assertDoesNotExist()
+        assertEquals(0f, lifts.last(), "during the swipe")
+        touch { up() }
+        waitForIdle()
+        onNodeWithTag("player.seek").assertExists()
+        assertEquals(raised, lifts.last(), "after the swipe")
+        ui = ui.copy(locked = true)
+        waitForIdle()
+        assertEquals(0f, lifts.last(), "locked")
+        ui = ui.copy(locked = false)
+        waitForIdle()
+        assertEquals(raised, lifts.last(), "unlocked")
     }
 
     @Test

@@ -59,6 +59,15 @@ class MpvOptionsTest {
     }
 
     @Test
+    fun raisedSubtitlesAreAWholePercentageNeverTooLow() {
+        assertEquals("100", mpvSubtitlePosition(0f))
+        assertEquals("75", mpvSubtitlePosition(0.25f))
+        assertEquals("74", mpvSubtitlePosition(0.251f)) // rounded up the picture
+        assertEquals("0", mpvSubtitlePosition(1f))
+        assertEquals("0", mpvSubtitlePosition(3f))
+    }
+
+    @Test
     fun logsNeverShowTheToken() {
         assertEquals(
             "Opening failed: http://h/Videos/1/stream?static=true&ApiKey=<hidden>&x=1 (api_key=<hidden>)",

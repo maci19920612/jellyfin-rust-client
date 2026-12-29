@@ -18,6 +18,10 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -29,6 +33,7 @@ import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class PlayerScreenUiTest {
@@ -178,6 +183,46 @@ class PlayerScreenUiTest {
         }
         onNodeWithTag("player.playPause").assertDoesNotExist()
         onNodeWithTag("player.close").assertDoesNotExist()
+    }
+
+    @Test
+    fun subtitlesAreLiftedByTheHeightOfTheControlsWhileTheyShow() = runComposeUiTest {
+        // The picture as wide as the window is, and as high: what the controls cover of the window they cover of the picture.
+        fun DpSize.filled(ui: PlayerUi) = ui.copy(player = ui.player.copy(videoWidth = width.value.toInt(), videoHeight = height.value.toInt()))
+        var window by mutableStateOf(DpSize(900.dp, 500.dp))
+        var ui by mutableStateOf(window.filled(playing))
+        val lifts = mutableListOf<Float>()
+        setContent {
+            JellyfinTheme { Box(Modifier.requiredSize(window)) { PlayerContent(ui, surface = {}, onAction = {}, onSeek = {}, onSubtitleLift = { lifts += it }) } }
+        }
+        waitForIdle()
+        // The seek bar is the top of the controls.
+        fun covered(): Float {
+            val screen = onNodeWithTag("screen.player").getUnclippedBoundsInRoot()
+            return (screen.bottom - onNodeWithTag("player.seek").getUnclippedBoundsInRoot().top) / (screen.bottom - screen.top)
+        }
+        val wide = lifts.last()
+        assertTrue(wide > covered() && wide < covered() + 0.1f, "lifted by $wide, the controls cover ${covered()}")
+        ui = ui.copy(controlsVisible = false)
+        waitForIdle()
+        assertEquals(0f, lifts.last())
+        // A narrow window has two rows of buttons.
+        window = DpSize(400.dp, 500.dp)
+        ui = window.filled(playing)
+        waitForIdle()
+        val narrow = lifts.last()
+        assertTrue(narrow > wide && narrow > covered(), "lifted by $narrow, the controls cover ${covered()}")
+        // The same controls below a small picture in a black window cover nothing of it.
+        ui = ui.copy(player = ui.player.copy(videoWidth = 400, videoHeight = 100))
+        waitForIdle()
+        assertEquals(0f, lifts.last())
+        // An error takes the controls away.
+        ui = window.filled(playing)
+        waitForIdle()
+        assertEquals(narrow, lifts.last())
+        ui = ui.copy(error = "Playback failed")
+        waitForIdle()
+        assertEquals(0f, lifts.last())
     }
 
     @Test
