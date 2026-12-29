@@ -76,6 +76,7 @@ class PlayerLockUiTest {
         },
     )
     private val actions = mutableListOf<PlayerAction>()
+    private val swiping = mutableListOf<Boolean>()
     private var ui by mutableStateOf(
         PlayerUi(title = "Test Movie", player = PlayerState(status = PlayerStatus.Playing, positionMs = 60_000, durationMs = 600_000)),
     )
@@ -88,6 +89,7 @@ class PlayerLockUiTest {
                     // As the model does.
                     onActivity = { ui = ui.copy(controlsVisible = true) },
                     swipeLevels = swipeLevels,
+                    onLevelSwipe = { swiping += it },
                     onLock = { ui = ui.copy(locked = it, controlsVisible = true) },
                 )
             }
@@ -261,6 +263,66 @@ class PlayerLockUiTest {
         waitForIdle()
         assertTrue(levels.isEmpty())
         assertTrue(actions.isEmpty())
+    }
+
+    @Test
+    fun controlsThatASwipeHidStayAwayWhenItEndsWithTheLockAndAllWorksAfterUnlocking() = runComposeUiTest {
+        show()
+        fun swipeUp() = onNodeWithTag("screen.player").performTouchInput {
+            down(Offset(width * 0.25f, height * 0.5f))
+            repeat(10) { moveBy(Offset(0f, -height * 0.02f)) }
+        }
+        swipeUp()
+        onNodeWithTag("player.level").assertExists()
+        ui = ui.copy(locked = true, controlsVisible = true)
+        waitForIdle()
+        assertEquals(listOf(true, false), swiping)
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithTag("player.level").assertDoesNotExist() // with the finger still down
+        assertNoControls()
+        onNodeWithTag("screen.player").performTouchInput { up() }
+        waitForIdle()
+        assertNoControls()
+        tap()
+        assertTrue(unlockIsSeen())
+        assertNoControls()
+        onNodeWithTag("player.unlock").performTouchInput { click() }
+        waitForIdle()
+        onNodeWithTag("player.playPause").assertExists()
+        levels.clear()
+        swipeUp()
+        assertTrue(levels.isNotEmpty())
+        assertNoControls()
+        onNodeWithTag("screen.player").performTouchInput { up() }
+        onNodeWithTag("player.playPause").assertExists()
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test
+    fun theLockButtonGoesWithTheOtherControlsDuringASwipe() = runComposeUiTest {
+        show()
+        onNodeWithTag("screen.player").performTouchInput {
+            down(Offset(width * 0.75f, height * 0.5f))
+            repeat(10) { moveBy(Offset(0f, -height * 0.02f)) }
+        }
+        onNodeWithTag("player.lock").assertDoesNotExist()
+        onNodeWithTag("screen.player").performTouchInput { up() }
+        onNodeWithTag("player.lock").assertExists()
+    }
+
+    @Test
+    fun aFingerOnALockedPlayerShowsTheUnlockButtonWhenItIsLifted() = runComposeUiTest {
+        showLocked()
+        ui = ui.copy(controlsVisible = false) // as after their time
+        waitForIdle()
+        onNodeWithTag("screen.player").performTouchInput { down(Offset(width * 0.3f, height * 0.5f)) }
+        waitForIdle()
+        assertFalse(unlockIsSeen())
+        assertNoControls()
+        onNodeWithTag("screen.player").performTouchInput { up() }
+        waitForIdle()
+        assertTrue(unlockIsSeen())
+        assertNoControls()
     }
 
     @Test

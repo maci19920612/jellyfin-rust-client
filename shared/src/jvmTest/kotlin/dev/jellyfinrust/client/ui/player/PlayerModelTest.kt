@@ -244,6 +244,25 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aLevelSwipeThatEndsWithTheLockLeavesTheControlsTheirTimeAfterUnlocking() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLevelSwiping(true)
+        m.setLocked(true)
+        m.setLevelSwiping(false) // the lock ends the swipe
+        advanceTimeBy(10_000)
+        m.setLocked(false)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun aPauseToBufferDuringALevelSwipeDoesNotHideTheControls() = runTest {
         val m = model()
         runCurrent()
