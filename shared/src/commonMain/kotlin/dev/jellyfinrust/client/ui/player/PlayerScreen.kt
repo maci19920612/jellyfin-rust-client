@@ -166,7 +166,7 @@ fun PlayerContent(
     LaunchedEffect(ui.previous == null, ui.next == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableStateOf(0) }
-    val lift = if (!ui.controlsVisible || ui.error != null) 0f
+    val lift = if (!showControls || ui.error != null) 0f
     else subtitleLift(controlsHeight, size.width, size.height, ui.player.videoWidth, ui.player.videoHeight)
     val currentOnSubtitleLift by rememberUpdatedState(onSubtitleLift)
     LaunchedEffect(lift) { currentOnSubtitleLift(lift) }
