@@ -16,8 +16,8 @@ import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
@@ -388,7 +388,18 @@ class LevelSwipesUiTest {
             assertTrue(filled(x, up = 0.28f), "at $x")
             assertFalse(filled(x, up = 0.33f), "at $x")
         }
-        onNode(hasText("%", substring = true)).assertDoesNotExist()
+        touch { up() }
+    }
+
+    @Test
+    fun belowItsIconTheIndicatorHoldsNothingButTheColour() = runComposeUiTest {
+        show()
+        touch { dragUp(x = 0.75f, by = -0.18f) }
+        val pixels = onNodeWithTag("player.level").captureToImage().toPixelMap()
+        fun whites(rows: IntRange) = rows.sumOf { y -> (0 until pixels.width).count { x -> pixels[x, y].run { minOf(red, green, blue) } > 0.7f } }
+        val belowTheIcon = with(density) { 36.dp.roundToPx() }
+        assertTrue(whites(0 until belowTheIcon) > 0, "the icon is white")
+        assertEquals(0, whites(belowTheIcon until pixels.height), "no text: the semantics of the indicator would hide it from a test")
         touch { up() }
     }
 
@@ -518,6 +529,29 @@ class LevelSwipesUiTest {
         assertTrue(volume.step > 5)
         assertEquals(0, activity)
         onNodeWithTag("player.playPause").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSwipeByAnotherFingerLeavesADragOnTheSeekBarItsControls() = runComposeUiTest {
+        show()
+        val bar = onNodeWithTag("player.seek").getBoundsInRoot()
+        val y = with(density) { ((bar.top + bar.bottom) / 2).toPx() }
+        touch {
+            down(0, Offset(width * 0.3f, y))
+            repeat(5) { moveBy(0, Offset(20f, 0f)) }
+        }
+        touch {
+            down(1, Offset(width * 0.25f, height * 0.4f))
+            repeat(10) { moveBy(1, Offset(0f, -10f)) }
+        }
+        assertTrue(brightness.sets > 0)
+        onNodeWithTag("player.seek").assertExists()
+        touch {
+            up(1)
+            repeat(5) { moveBy(0, Offset(20f, 0f)) }
+            up(0)
+        }
+        assertEquals(1, seeks.size)
     }
 
     @Test

@@ -244,6 +244,24 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aPauseToBufferDuringALevelSwipeDoesNotHideTheControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLevelSwiping(true)
+        play(PlayerStatus.Buffering)
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(5_000)
+        m.setLevelSwiping(false)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(3_001)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun aHeldHoverOrDragOnTheSeekBarKeepsTheControls() = runTest {
         val m = model()
         runCurrent()
