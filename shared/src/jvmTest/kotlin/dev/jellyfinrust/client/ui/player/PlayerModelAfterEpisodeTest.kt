@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.platform.FullscreenState
 import dev.jellyfinrust.client.playback.NowPlayingStatus
 import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackReporting
@@ -50,6 +51,7 @@ class PlayerModelAfterEpisodeTest {
     }
     private val series = listOf(episode("e1", number = 1, name = "One"), episode("e2", number = 2, name = "Two"), episode("e3", number = 3, name = "Three"))
     private val items = (series + movie("m1", "Test Movie")).associateBy { it.id }
+    private val window = FullscreenState()
     private var setting = AfterEpisode.Ask
     private var left = 0
     private var exits = 0
@@ -67,7 +69,7 @@ class PlayerModelAfterEpisodeTest {
         return PlayerModel(
             startId, resolver, { player }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
             episodes = episodes, offline = offline, sleepClock = clock, sleepMinuteMs = 1_000, afterStop = afterStop,
-            exitApp = { exits++; true }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting },
+            exitApp = { exits++; true }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window,
         ).also { runCurrent() }
     }
 
@@ -129,6 +131,24 @@ class PlayerModelAfterEpisodeTest {
         assertEquals(listOf("begin e1", "end 60000 ended=true"), reports)
         assertEquals(1, opens())
         assertTrue(fake.released)
+    }
+
+    @Test
+    fun fullscreenStaysForTheQuestionAndTheNextEpisodeUntilNoClosesThePlayer() = runTest {
+        val m = model()
+        m.onAction(PlayerAction.ToggleFullscreen)
+        playToTheEnd()
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        assertTrue(window.isFullscreen.value) // a phone doesn't turn for the question
+        m.playAskedFor()
+        runCurrent()
+        assertTrue(window.isFullscreen.value) // nor for the next episode
+        playToTheEnd()
+        assertEquals("e3", m.ui.value.asksForNext?.id)
+        assertTrue(window.isFullscreen.value)
+        m.close() // no
+        assertFalse(window.isFullscreen.value)
+        m.dispose()
     }
 
     @Test

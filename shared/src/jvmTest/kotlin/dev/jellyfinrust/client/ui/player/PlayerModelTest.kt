@@ -694,19 +694,6 @@ class PlayerModelTest {
     }
 
     @Test
-    fun fullscreenStaysAtTheEndUntilThePlayerIsClosed() = runTest {
-        val m = model()
-        runCurrent()
-        m.onAction(PlayerAction.ToggleFullscreen)
-        play(PlayerStatus.Ended, positionMs = 60_000)
-        runCurrent()
-        assertTrue(window.isFullscreen.value)
-        m.close()
-        assertFalse(window.isFullscreen.value)
-        m.dispose()
-    }
-
-    @Test
     fun fullscreenTheUserChoseBeforeStays() = runTest {
         window.setFullscreen(true) // the user went fullscreen on the home screen
         val m = model()
