@@ -109,11 +109,13 @@ class LibraryScreenUiTest {
     private var items = (0 until 50).map { movie("m$it", "Movie $it") }
     private var up = true
     private var requests = 0
+    /** How often a refresh asked whether the server is there. */
+    private var checks = 0
 
     private fun ComposeUiTest.showScreen(): LibraryModel {
         val model = LibraryModel(
             { _, _, start, limit -> requests++; if (up) ItemsResult(items.drop(start).take(limit), items.size, start) else throw ApiException.Network(IOException("x")) },
-            "l1", "movies", checkServer = { up },
+            "l1", "movies", checkServer = { checks++; up },
         )
         setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { LibraryScreen("Movies", model, { null }, {}) } } }
         return model
@@ -173,6 +175,7 @@ class LibraryScreenUiTest {
         showScreen()
         waitFor(hasText("Retry"))
         swipeDownOn(hasScrollAction())
+        waitUntil { checks == 1 }
         waitFor(hasTestTag("refresh.idle"))
         onNodeWithText("Can't reach the server").assertExists() // still
         up = true
@@ -186,7 +189,7 @@ class LibraryScreenUiTest {
         waitFor(hasTestTag("poster.Movie 0"))
         up = false
         swipeDownOn(hasTestTag("library.grid"))
-        waitForIdle()
+        waitUntil { checks == 1 }
         waitFor(hasTestTag("refresh.idle"))
         onNodeWithTag("poster.Movie 0").assertIsDisplayed()
         onNodeWithText("Retry").assertDoesNotExist()
