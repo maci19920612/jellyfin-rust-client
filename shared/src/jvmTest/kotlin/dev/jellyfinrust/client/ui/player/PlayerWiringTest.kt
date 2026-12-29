@@ -316,6 +316,7 @@ class PlayerWiringTest {
                 graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", restart) }
             }
             withTimeout(2_000) { model.ui.first { it.title == "Test Movie" } }
+            withTimeout(2_000) { while (player.opened == null) delay(10) } // it is opened just after the title is shown
             return player.opened?.third
         }
         assertEquals(30_000L, openedAt(restart = false))
