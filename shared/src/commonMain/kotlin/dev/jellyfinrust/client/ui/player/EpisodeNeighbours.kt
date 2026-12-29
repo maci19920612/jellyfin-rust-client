@@ -37,7 +37,10 @@ fun episodeNeighbours(episodes: List<BaseItemDto>, current: BaseItemDto): Episod
 /**
  * Where the player looks for the episodes around the playing one: the server's list of the
  * series while it can be reached, and only what is downloaded while it can't, since nothing else
- * can be played then.
+ * can be played then. An episode that plays without being downloaded comes from the server, so the
+ * server is asked for its neighbours even while it seems away. When the server fails, the downloads
+ * answer only if they know an episode after the playing one. Otherwise the lookup has failed
+ * ([SeriesListFailed]), and has not found that nothing follows.
  */
 class SeriesEpisodes(
     private val fromServer: suspend (seriesId: String) -> List<BaseItemDto>,
@@ -45,16 +48,21 @@ class SeriesEpisodes(
 ) {
     suspend operator fun invoke(item: BaseItemDto, offline: Boolean): List<BaseItemDto> {
         val seriesId = item.seriesId ?: return emptyList()
-        if (offline) return downloaded(seriesId)
+        if (offline) downloaded(seriesId).takeIf { list -> list.any { it.id == item.id } }?.let { return it }
         return try {
             fromServer(seriesId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            downloaded(seriesId) // the server went away meanwhile
+            // The server went away meanwhile.
+            val onDevice = downloaded(seriesId)
+            if (episodeNeighbours(onDevice, item).next != null) onDevice else throw SeriesListFailed(onDevice, e)
         }
     }
 }
+
+/** The server couldn't list the series, and what is [downloaded] has nothing after the playing episode; it may have the one before. */
+class SeriesListFailed(val downloaded: List<BaseItemDto>, cause: Exception) : Exception(cause.message, cause)
 
 /** Whether the server can't be reached, changing only when that does (Unknown to Online is no change). */
 fun offlineFlag(state: Flow<ConnectionState>): Flow<Boolean> = state.map { it == ConnectionState.Offline }.distinctUntilChanged()

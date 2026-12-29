@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import dev.jellyfinrust.client.data.ConnectionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class SeriesEpisodesTest {
     private val all = listOf(episode("e1", number = 1), episode("e2", number = 2), episode("e3", number = 3))
@@ -38,6 +39,24 @@ class SeriesEpisodesTest {
     fun aServerThatFailsFallsBackToTheDownloads() = runTest {
         assertEquals(downloaded, source(serverDown = true)(all[0], false))
         assertEquals(listOf("server s1", "device s1"), asked)
+    }
+
+    @Test
+    fun aServerThatFailsForAnEpisodeThatIsNotDownloadedFailsTheLookup() = runTest {
+        // The downloads would say that nothing follows it, and the player would close at its end.
+        assertFailsWith<SeriesListFailed> { source(serverDown = true)(all[1], false) }
+    }
+
+    @Test
+    fun aServerThatFailsForTheLastDownloadedEpisodeFailsTheLookup() = runTest {
+        // Others may follow on the server: the lookup is made again at the end, and the player doesn't close for one failure.
+        assertEquals(downloaded, assertFailsWith<SeriesListFailed> { source(serverDown = true)(all[2], false) }.downloaded)
+    }
+
+    @Test
+    fun aStreamedEpisodeIsAskedOfTheServerAlsoWhileItSeemsAway() = runTest {
+        assertEquals(all, source()(all[1], true))
+        assertFailsWith<SeriesListFailed> { source(serverDown = true)(all[1], true) }
     }
 
     @Test

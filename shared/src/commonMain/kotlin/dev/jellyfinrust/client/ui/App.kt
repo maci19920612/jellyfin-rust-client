@@ -215,7 +215,8 @@ fun App(graph: AppGraph) {
                             is Route.Player -> PlayerScreen(
                                 navigator.model(entry) { playerModel(graph, route.itemId, route.restart) },
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
-                                onClose = { navigator.pop() },
+                                // Not when the player left by itself (its end) a moment before the button was pressed.
+                                onClose = { if (navigator.current === entry) navigator.pop() },
                             )
                         }
                         DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))

@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -46,6 +47,62 @@ class MpvPlayerTest {
         assertEquals(2_000.0, ended.durationMs.toDouble(), 100.0)
         assertEquals(64 to 36, ended.videoWidth to ended.videoHeight)
         assertEquals(1, ended.audioTracks.size)
+    }
+
+    /** A skip into the end or past it, where a relative seek ends differently from version to version. */
+    private fun aSkipEnds(deltaMs: Long, paused: Boolean, startMs: Long = 0) = runBlocking<Unit> {
+        val p = newPlayer()
+        p.setPaused(paused)
+        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), emptyList(), startMs)
+        p.awaitState { it.status == (if (paused) PlayerStatus.Paused else PlayerStatus.Playing) && it.durationMs > 0 }
+        p.seekBy(deltaMs)
+        // Long before the clip (2 s) would have played to its end.
+        val ended = p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Ended }
+        assertTrue(ended.positionMs > 1_800, "position ${ended.positionMs}")
+        // And it is no end any more once it plays again.
+        p.seekTo(0)
+        p.setPaused(false)
+        p.awaitState { it.status == PlayerStatus.Playing && it.positionMs < 1_000 }
+        p.awaitState { it.status == PlayerStatus.Ended }
+    }
+
+    @Test
+    fun aSkipPastTheEndEnds() = aSkipEnds(30_000, paused = false)
+
+    @Test
+    fun aSkipBehindTheLastKeyframeEnds() = aSkipEnds(1_200, paused = false, startMs = 700)
+
+    @Test
+    fun aSkipPastTheEndWhilePausedEnds() = aSkipEnds(30_000, paused = true)
+
+    @Test
+    fun aSkipIntoTheMiddleOfAShortFileStaysThere() = runBlocking<Unit> {
+        // The clip has no keyframe after its first: a relative seek would run into the end.
+        val p = newPlayer()
+        p.setPaused(true)
+        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), emptyList(), 0)
+        p.awaitState { it.status == PlayerStatus.Paused && it.durationMs > 0 }
+        p.seekBy(1_000)
+        p.awaitState { it.positionMs in 900..1_100 }
+        delay(500)
+        assertEquals(PlayerStatus.Paused, p.state.value.status)
+        assertTrue(p.state.value.positionMs in 900..1_100, "position ${p.state.value.positionMs}")
+    }
+
+    @Test
+    fun aSeekToTheEndEndsThere() = aSeekEnds(paused = false)
+
+    @Test
+    fun aSeekToTheEndWhilePausedEndsThere() = aSeekEnds(paused = true)
+
+    private fun aSeekEnds(paused: Boolean) = runBlocking<Unit> {
+        val p = newPlayer()
+        p.setPaused(paused)
+        p.open(PlaybackSource.Local(MpvTestSupport.clipPath), emptyList(), 0)
+        val length = p.awaitState { it.status == (if (paused) PlayerStatus.Paused else PlayerStatus.Playing) && it.durationMs > 0 }.durationMs
+        p.seekTo(length)
+        val ended = p.awaitState(timeoutMs = 1_000) { it.status == PlayerStatus.Ended }
+        assertTrue(ended.positionMs > 1_800, "position ${ended.positionMs}")
     }
 
     @Test

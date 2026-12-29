@@ -39,6 +39,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -235,6 +237,43 @@ class AppUiTest {
             listOf("/Sessions/Playing", "/Sessions/Playing/Stopped"),
             server.requests.map { it.url.encodedPath }.filter { it.startsWith("/Sessions/Playing") },
         )
+        waitUntil { player.released }
+    }
+
+    @Test
+    fun aMovieThatEndsShowsTheScreenItWasOpenedFromWithItsNewWatchedState() = runComposeUiTest {
+        // The server knows that the movie is watched once it has the stop report, which takes it a moment.
+        val watched = java.util.concurrent.atomic.AtomicBoolean(false)
+        server.on("/Users/u1/Items/m1") {
+            val userData = if (watched.get()) """{"Played":true,"PlaybackPositionTicks":0}""" else """{"Played":false,"PlaybackPositionTicks":300000000}"""
+            respond(
+                """{"Id":"m1","Name":"Test Movie","Type":"Movie","RunTimeTicks":600000000,"UserData":$userData}""",
+                HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { delay(500); watched.set(true); respond("", HttpStatusCode.NoContent) }
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Movie("m1")) }
+        waitUntil { onAllNodes(hasText("Resume", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitUntil { player.opened != null }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 59_000, durationMs = 60_000)
+        waitForIdle()
+        onNodeWithTag("screen.player").assertExists()
+        player.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("screen.player")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(Route.Movie("m1"), graph.navigator.current.route)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Resume", substring = true)).fetchSemanticsNodes().isEmpty() }
+        val paths = server.requests.map { it.url.encodedPath }
+        assertEquals(1, paths.count { it == "/Sessions/Playing/Stopped" })
+        assertTrue(paths.lastIndexOf("/Users/u1/Items/m1") > paths.indexOf("/Sessions/Playing/Stopped"), paths.toString())
         waitUntil { player.released }
     }
 

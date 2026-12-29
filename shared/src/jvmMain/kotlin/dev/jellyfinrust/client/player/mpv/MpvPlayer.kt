@@ -4,6 +4,7 @@ import com.sun.jna.Pointer
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.externalSubtitleIndex
 import dev.jellyfinrust.client.playback.VideoPlayer
@@ -31,6 +32,8 @@ class MpvPlayer(
     private val reducer = MpvStateReducer()
     private val current = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = current.asStateFlow()
+    override val endsWhenCutOff: Boolean get() = true
+    private val skips = MpvSkips()
     private val released = AtomicBoolean(false)
     private val commands = Executors.newSingleThreadExecutor { task -> Thread(task, "mpv-commands").apply { isDaemon = true } }
 
@@ -67,6 +70,7 @@ class MpvPlayer(
         if (released.get()) return
         update { reducer.onOpen(it, startPositionMs) }
         submit {
+            skips.forget()
             pendingSubtitles = subtitles
             for ((name, value) in fileOptions(startPositionMs)) setProperty(name, value)
             command(
@@ -81,9 +85,20 @@ class MpvPlayer(
 
     override fun setPaused(paused: Boolean) = submit { setProperty("pause", flag(paused)) }
 
-    override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
+    override fun seekTo(ms: Long) = submit {
+        skips.onSeek(ms, milliseconds("duration"), System.nanoTime() / 1_000_000)
+        leaveEnd()
+        command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute")
+    }
 
-    override fun seekBy(deltaMs: Long) = submit { command("seek", mpvSeconds(deltaMs), "relative") }
+    override fun seekBy(deltaMs: Long) = submit {
+        val target = skips.onSkip(milliseconds("time-pos"), deltaMs, milliseconds("duration"), System.nanoTime() / 1_000_000)
+        leaveEnd()
+        if (target != null) command("seek", mpvSeconds(target), "absolute") else command("seek", mpvSeconds(deltaMs), "relative")
+    }
+
+    /** A property that mpv gives in seconds. */
+    private fun milliseconds(name: String): Long? = property(name)?.toDoubleOrNull()?.let { (it * 1000).toLong() }
 
     override fun setVolume(percent: Int) = submit { setProperty("volume", percent.coerceIn(0, 100).toString()) }
 
@@ -138,15 +153,43 @@ class MpvPlayer(
         val value = property.value()
         when (property.name) {
             "time-pos" -> {
+                // At its end some versions of mpv go back to an earlier picture by themselves, which is not where the user is.
+                if (current.value.status == PlayerStatus.Ended && (value as? Double ?: 0.0) < (latestPosition ?: 0.0)) return
                 latestPosition = value as? Double
                 positionDirty = true
+                if (skips.toTheEnd) askForEnd()
             }
+            "pause" -> if (!skips.toTheEnd || !askForEnd { reducer.onProperty(it, property.name, value) }) update { reducer.onProperty(it, property.name, value) }
+            "eof-reached" -> if (value == true) reachEnd(latestPosition) else update { reducer.onProperty(it, property.name, value) }
             "track-list" -> {
                 val (audio, subtitles) = readTracks()
                 update { reducer.onTracks(it, audio, subtitles) }
             }
             else -> update { reducer.onProperty(it, property.name, value) }
         }
+    }
+
+    /**
+     * Asks mpv whether it is at the end, which it may not tell of after a skip or seek there ([MpvSkips]), and answers whether it is.
+     * [change] is what happened, published in one with the end.
+     */
+    private fun askForEnd(change: (PlayerState) -> PlayerState = { it }): Boolean {
+        if (property("eof-reached") != "yes") return false
+        reachEnd(property("time-pos")?.toDoubleOrNull() ?: latestPosition, change)
+        return true
+    }
+
+    /** It is at the end, and that with its position, which is otherwise published a moment later. */
+    private fun reachEnd(position: Double?, change: (PlayerState) -> PlayerState = { it }) {
+        latestPosition = position
+        positionDirty = false
+        update { reducer.onProperty(reducer.onProperty(change(it), "time-pos", position), "eof-reached", true) }
+    }
+
+    /** Before a seek, on the command thread: mpv may not tell that it is no longer at the end either. */
+    private fun leaveEnd() {
+        if (current.value.status != PlayerStatus.Ended) return
+        update { reducer.onProperty(it, "eof-reached", false) }
     }
 
     /** Position changes reach [state] at most every 250 ms; the latest one is never lost. */

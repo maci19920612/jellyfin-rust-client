@@ -83,6 +83,19 @@ class IosMpvPlayerTest {
     }
 
     @Test
+    fun aSkipPastTheEndEnds() = runBlocking<Unit> {
+        // Made as a seek to the end: a relative one there ends differently from version to version.
+        val p = playing()
+        p.seekBy(30_000)
+        val ended = p.awaitState { it.status == PlayerStatus.Ended }
+        assertTrue(ended.positionMs > 1_800, "position ${ended.positionMs}")
+        // And it is no end any more once it plays again.
+        p.seekTo(0)
+        p.setPaused(false)
+        p.awaitState { it.status == PlayerStatus.Playing && it.positionMs < 1_000 }
+    }
+
+    @Test
     fun startsAtTheGivenPositionPausesSeeksAndSetsTheVolume() = runBlocking<Unit> {
         val p = newPlayer()
         p.setPaused(true)
@@ -93,7 +106,7 @@ class IosMpvPlayerTest {
         p.awaitState { it.positionMs in 200..300 }
         p.seekTo(1_000)
         p.awaitState { it.positionMs in 900..1_100 }
-        p.seekBy(-10_000) // relative seeks land on a key frame: the clip's only one is its first
+        p.seekBy(-10_000) // past the start: it stops there
         p.awaitState { it.positionMs == 0L }
         p.setVolume(40)
         p.awaitState { it.volume == 40 }
@@ -208,8 +221,10 @@ class IosMpvPlayerTest {
         val p = playing()
         post(UIApplicationDidEnterBackgroundNotification)
         try {
-            p.awaitState { it.status == PlayerStatus.Ended }
             assertTrue("begin" !in backgroundTime.calls, "while it sounds, iOS keeps the app running by itself")
+            p.awaitState { it.status == PlayerStatus.Ended }
+            // At the end, before anyone asks for the next file: it may still be looked up.
+            withTimeout(WAIT_MS) { while (backgroundTime.calls.lastOrNull() != "begin") delay(10) }
             p.stop()
             p.setPaused(false)
             p.open(PlaybackSource.Local(clip), emptyList(), 0)
@@ -219,8 +234,7 @@ class IosMpvPlayerTest {
             p.setPaused(true)
             p.awaitState { it.status == PlayerStatus.Paused }
             assertTrue(!p.videoTrackOn, "and stays off")
-            // Time was asked for before the sound stopped, and given back once the next file sounded.
-            assertTrue("begin" in backgroundTime.calls)
+            // The time is given back once the next file sounds.
             withTimeout(WAIT_MS) { while (backgroundTime.calls.lastOrNull() != "end") delay(10) }
         } finally {
             post(UIApplicationWillEnterForegroundNotification)
@@ -229,6 +243,35 @@ class IosMpvPlayerTest {
         p.awaitState { it.videoWidth == 64 } // decoded again
         p.setPaused(false)
         p.awaitState { it.status == PlayerStatus.Ended } // and it plays on to its end with its picture
+    }
+
+    @Test
+    fun aFilePlayedAgainInTheBackgroundGivesTheTimeBack() = runBlocking<Unit> {
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            p.awaitState { it.status == PlayerStatus.Ended }
+            withTimeout(WAIT_MS) { while (backgroundTime.calls.lastOrNull() != "begin") delay(10) }
+            p.setPaused(true) // held where the seek lands, so the clip doesn't end again meanwhile
+            p.seekTo(0)
+            withTimeout(WAIT_MS) { while (backgroundTime.calls.lastOrNull() != "end") delay(10) }
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+    }
+
+    @Test
+    fun anAppThatIsLeftAtTheEndOfAFileAsksForTime() = runBlocking<Unit> {
+        val p = playing()
+        p.awaitState { it.status == PlayerStatus.Ended }
+        assertTrue("begin" !in backgroundTime.calls, "no time is asked for on screen")
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            assertTrue("begin" in backgroundTime.calls, "before the notification returned")
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        assertEquals("end", backgroundTime.calls.last())
     }
 
     @Test

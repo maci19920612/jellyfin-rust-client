@@ -183,7 +183,7 @@ fun PlayerContent(
             TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart))
             return@Box
         }
-        if (status == PlayerStatus.Idle || status == PlayerStatus.Loading || status == PlayerStatus.Buffering) {
+        if (status == PlayerStatus.Idle || status == PlayerStatus.Loading || status == PlayerStatus.Buffering || ui.waitsForNext) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("player.loading"), color = Color.White)
         }
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.

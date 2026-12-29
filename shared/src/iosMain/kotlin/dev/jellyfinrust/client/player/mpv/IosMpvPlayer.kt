@@ -5,6 +5,7 @@ package dev.jellyfinrust.client.player.mpv
 import dev.jellyfinrust.client.playback.ExternalSubtitle
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.platform.IosAppState
@@ -77,6 +78,9 @@ class IosMpvPlayer(
     private val reducerLock = NSLock()
     private val current = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = current.asStateFlow()
+    override val endsWhenCutOff: Boolean get() = true
+    private val skips = MpvSkips()
+    private val started = TimeSource.Monotonic.markNow()
     private val released = AtomicBoolean(false)
     private val commands = dispatch_queue_create("dev.jellyfinrust.mpv.commands", null)
 
@@ -141,6 +145,7 @@ class IosMpvPlayer(
         if (released.load()) return
         update { reducer.onOpen(it, startPositionMs) }
         submit {
+            skips.forget()
             if (!mayPlay()) setProperty("pause", flag(true))
             pendingSubtitles = subtitles
             for ((name, value) in fileOptions(startPositionMs)) setProperty(name, value)
@@ -186,6 +191,8 @@ class IosMpvPlayer(
         toldWhereTheAppIs = true
         inBackground = background
         if (background) {
+            // Left at the end of an episode, while the next one is still looked up: nothing sounds that would keep the app running.
+            if (current.value.status == PlayerStatus.Ended) backgroundTime.begin()
             submit { setProperty("vid", videoTrack()) }
             renderer.setInBackground(true)
         } else {
@@ -213,9 +220,20 @@ class IosMpvPlayer(
     /** Whether mpv is told to pause, whatever it is doing at the moment; for tests. */
     internal val pauseOn: Boolean get() = handle.property("pause") == "yes"
 
-    override fun seekTo(ms: Long) = submit { command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute") }
+    override fun seekTo(ms: Long) = submit {
+        skips.onSeek(ms, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
+        leaveEnd()
+        command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute")
+    }
 
-    override fun seekBy(deltaMs: Long) = submit { command("seek", mpvSeconds(deltaMs), "relative") }
+    override fun seekBy(deltaMs: Long) = submit {
+        val target = skips.onSkip(milliseconds("time-pos"), deltaMs, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
+        leaveEnd()
+        if (target != null) command("seek", mpvSeconds(target), "absolute") else command("seek", mpvSeconds(deltaMs), "relative")
+    }
+
+    /** A property that mpv gives in seconds. */
+    private fun milliseconds(name: String): Long? = handle.property(name)?.toDoubleOrNull()?.let { (it * 1000).toLong() }
 
     override fun setVolume(percent: Int) = submit { setProperty("volume", percent.coerceIn(0, 100).toString()) }
 
@@ -298,9 +316,13 @@ class IosMpvPlayer(
     private fun onPropertyChange(name: String, value: Any?) {
         when (name) {
             "time-pos" -> {
+                // At its end some versions of mpv go back to an earlier picture by themselves, which is not where the user is.
+                if (current.value.status == PlayerStatus.Ended && (value as? Double ?: 0.0) < (latestPosition ?: 0.0)) return
                 latestPosition = value as? Double
                 positionDirty = true
+                if (skips.toTheEnd) askForEnd()
             }
+            "pause" -> if (!skips.toTheEnd || !askForEnd { reducer.onProperty(it, name, value) }) update { reducer.onProperty(it, name, value) }
             "track-list" -> {
                 val (audio, subtitles) = readTracks()
                 update { reducer.onTracks(it, audio, subtitles) }
@@ -308,8 +330,41 @@ class IosMpvPlayer(
             // mpv opened its sound output, and with it made the session one that mixes with other apps' sound: take it back
             // (in the background too: a mixing session has no lock-screen controls).
             "current-ao" -> submit { session.activate() }
+            "eof-reached" -> if (value == true) {
+                reachEnd(latestPosition)
+            } else {
+                update { reducer.onProperty(it, name, value) }
+                if (value == false) backgroundTime.end() // it sounds again
+            }
             else -> update { reducer.onProperty(it, name, value) }
         }
+    }
+
+    /**
+     * Asks mpv whether it is at the end, which it may not tell of after a skip or seek there ([MpvSkips]), and answers whether it is.
+     * [change] is what happened, published in one with the end.
+     */
+    private fun askForEnd(change: (PlayerState) -> PlayerState = { it }): Boolean {
+        if (handle.property("eof-reached") != "yes") return false
+        reachEnd(handle.property("time-pos")?.toDoubleOrNull() ?: latestPosition, change)
+        return true
+    }
+
+    /** It is at the end, and that with its position, which is otherwise published a moment later. */
+    private fun reachEnd(position: Double?, change: (PlayerState) -> PlayerState = { it }) {
+        latestPosition = position
+        positionDirty = false
+        update { reducer.onProperty(reducer.onProperty(change(it), "time-pos", position), "eof-reached", true) }
+        // Nothing sounds from here on, and the next episode may still be looked up: the app must not be suspended before the
+        // answer. Only after the state: an app that is left at this moment finds the end there ([setInBackground]), or is seen as left here.
+        if (inBackground) backgroundTime.begin()
+    }
+
+    /** Before a seek, on the command thread: mpv may not tell that it is no longer at the end either. */
+    private fun leaveEnd() {
+        if (current.value.status != PlayerStatus.Ended) return
+        update { reducer.onProperty(it, "eof-reached", false) }
+        backgroundTime.end()
     }
 
     /** Position changes reach [state] at most every 250 ms; the latest one is never lost. */
