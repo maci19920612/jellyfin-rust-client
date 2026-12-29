@@ -9,6 +9,7 @@ import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.series
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -315,6 +316,295 @@ class LibraryModelTest {
         stale.complete(Unit)
         runCurrent()
         assertNull(m.state.value.error)
+        assertEquals(50, m.state.value.items.size)
+    }
+
+    // Swipe to refresh. [serverItems] is what the server has now; [calls] is what the refresh asked it for.
+    private var serverItems = all
+    private val calls = mutableListOf<String>()
+    private var reachable = true
+    private var checkGate = CompletableDeferred(Unit)
+    private var answerGate = CompletableDeferred(Unit)
+    private var answerFails = false
+    private val paged = PageSource { _, _, start, limit ->
+        starts += start
+        ItemsResult(serverItems.drop(start).take(limit), serverItems.size, start)
+    }
+
+    private fun TestScope.pullable(source: PageSource = paged) = LibraryModel(
+        source, "l1", "movies", StandardTestDispatcher(testScheduler),
+        beforeRefresh = { calls += "reports" }, changes = changes, byIds = byIds,
+        fromServer = { _, _, start, limit ->
+            calls += "page $start"
+            val answer = ItemsResult(serverItems.drop(start).take(limit), serverItems.size, start)
+            answerGate.await()
+            if (answerFails) throw ApiException.Network(IOException("x"))
+            answer
+        },
+        checkServer = { calls += "check"; checkGate.await(); reachable },
+    )
+
+    private fun TestScope.loadAll(m: LibraryModel) {
+        runCurrent()
+        repeat(2) { m.loadMoreIfNeeded(m.state.value.items.lastIndex); runCurrent() }
+        assertEquals(120, m.state.value.items.size)
+        assertTrue(m.state.value.endReached)
+        m.loadMoreIfNeeded(lastVisibleIndex = 8) // scrolled back up
+        starts.clear()
+    }
+
+    private fun LibraryModel.ids() = state.value.items.map { it.id }
+
+    @Test
+    fun aRefreshPutsTheServersFirstPageInPlaceOfTheItems() = runTest {
+        val m = pullable()
+        loadAll(m)
+        serverItems = listOf(movie("new")) + all.filter { it.id != "m3" }
+        answerGate = CompletableDeferred()
+        m.refresh()
+        runCurrent()
+        assertEquals(listOf("check", "reports", "page 0"), calls)
+        assertTrue(m.refreshing.value)
+        assertEquals(all.map { it.id }, m.ids()) // they stay until the answer is in
+        assertEquals(false, m.state.value.loadingMore)
+        answerGate.complete(Unit)
+        runCurrent()
+        assertEquals(false, m.refreshing.value)
+        assertEquals(serverItems.take(50).map { it.id }, m.ids())
+        assertEquals(false, m.state.value.endReached)
+        repeat(3) { m.loadMoreIfNeeded(m.state.value.items.lastIndex); runCurrent() }
+        assertEquals(listOf(50, 100), starts)
+        assertEquals(serverItems.map { it.id }, m.ids())
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun aFailedRefreshLeavesTheItemsAndThePagingAsTheyWere() = runTest {
+        val m = pullable()
+        runCurrent()
+        val before = m.state.value
+        serverItems = all.drop(1)
+        reachable = false
+        m.refresh()
+        runCurrent()
+        assertEquals(listOf("check"), calls) // a server that isn't there is asked nothing more
+        assertEquals(before, m.state.value)
+        assertEquals(false, m.refreshing.value)
+        reachable = true
+        answerFails = true
+        m.refresh()
+        runCurrent()
+        assertEquals(listOf("check", "check", "reports", "page 0"), calls)
+        assertEquals(before, m.state.value)
+        assertEquals(false, m.refreshing.value)
+        starts.clear()
+        m.loadMoreIfNeeded(lastVisibleIndex = 49)
+        runCurrent()
+        assertEquals(listOf(50), starts)
+    }
+
+    @Test
+    fun anErrorWithNothingLoadedStaysWhileARefreshRunsAndWhenItFails() = runTest {
+        reachable = false
+        var up = false
+        val m = pullable { l, c, start, limit -> if (up) paged.page(l, c, start, limit) else throw ApiException.Network(IOException("x")) }
+        runCurrent()
+        assertEquals("Can't reach the server", m.state.value.error)
+        checkGate = CompletableDeferred()
+        m.refresh()
+        runCurrent()
+        assertEquals("Can't reach the server", m.state.value.error)
+        checkGate.complete(Unit)
+        runCurrent()
+        assertEquals("Can't reach the server", m.state.value.error)
+        assertEquals(false, m.refreshing.value)
+        up = true
+        reachable = true
+        m.refresh()
+        runCurrent()
+        assertNull(m.state.value.error)
+        assertEquals(50, m.state.value.items.size)
+    }
+
+    @Test
+    fun aLibraryThatWasEmptiedIsEmptyAfterARefresh() = runTest {
+        val m = pullable()
+        runCurrent()
+        serverItems = emptyList()
+        m.refresh()
+        runCurrent()
+        assertEquals(LibraryState(endReached = true), m.state.value)
+        serverItems = all
+        m.refresh() // and it fills again
+        runCurrent()
+        assertEquals(50, m.state.value.items.size)
+        assertEquals(false, m.state.value.endReached)
+    }
+
+    @Test
+    fun onlyOneRefreshRunsAtATime() = runTest {
+        val m = pullable()
+        runCurrent()
+        checkGate = CompletableDeferred()
+        m.refresh()
+        m.refresh()
+        runCurrent()
+        m.refresh()
+        checkGate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("check", "reports", "page 0"), calls)
+        m.refresh() // the next one can start
+        runCurrent()
+        assertEquals(6, calls.size)
+    }
+
+    @Test
+    fun aPageOnItsWayIsDroppedWhenTheRefreshReplacesTheList() = runTest {
+        val second = CompletableDeferred<Unit>()
+        var hang = true
+        val m = pullable { l, c, start, limit ->
+            val answer = paged.page(l, c, start, limit) // as the server had it when it was asked
+            if (start == 50 && hang) second.await()
+            answer
+        }
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 8) // scrolled back up, and pulled
+        serverItems = (0 until 70).map { movie("n$it") }
+        m.refresh()
+        runCurrent()
+        assertEquals(serverItems.take(50).map { it.id }, m.ids())
+        assertEquals(false, m.state.value.loadingMore)
+        second.complete(Unit) // the old page lands after all
+        runCurrent()
+        assertEquals(serverItems.take(50).map { it.id }, m.ids())
+        hang = false
+        starts.clear()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        assertEquals(listOf(50), starts)
+        assertEquals(serverItems.map { it.id }, m.ids())
+    }
+
+    @Test
+    fun aFirstPageOnItsWayIsDroppedToo() = runTest {
+        val first = CompletableDeferred<Unit>()
+        val m = pullable { l, c, start, limit -> paged.page(l, c, start, limit).also { first.await() } }
+        runCurrent()
+        serverItems = listOf(movie("new"))
+        m.refresh()
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("new"), m.ids())
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun aDroppedPageThatFailsShowsNoErrorOverTheNewList() = runTest {
+        val m = pullable { l, c, start, limit ->
+            if (start == 50) try { awaitCancellation() } catch (_: Exception) { throw ApiException.Network(IOException("closed")) }
+            paged.page(l, c, start, limit)
+        }
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 8)
+        m.refresh()
+        runCurrent()
+        assertEquals(LibraryState(all.take(50)), m.state.value)
+    }
+
+    @Test
+    fun aPageOnItsWayStillArrivesWhenTheRefreshFails() = runTest {
+        val second = CompletableDeferred<Unit>()
+        val m = pullable { l, c, start, limit -> if (start == 50) second.await(); paged.page(l, c, start, limit) }
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        reachable = false
+        m.refresh()
+        runCurrent()
+        assertTrue(m.state.value.loadingMore)
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(100, m.state.value.items.size)
+        assertEquals(false, m.state.value.loadingMore)
+    }
+
+    @Test
+    fun theNextPageComesByItselfWhenTheEndOfTheNewListIsInView() = runTest {
+        // A screen that shows nearly the whole first page: the grid reports its last item once, not again for a list of the same size.
+        val m = pullable()
+        runCurrent()
+        checkGate = CompletableDeferred()
+        m.refresh()
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 45)
+        checkGate.complete(Unit)
+        runCurrent()
+        assertEquals(100, m.state.value.items.size)
+        assertEquals(50, starts.last())
+    }
+
+    @Test
+    fun aWatchStateAskedForBeforeTheRefreshDoesNotReplaceItsNewerOne() = runTest {
+        val reportsIn = CompletableDeferred<Unit>()
+        var askedAgain = 0
+        val m = LibraryModel(
+            paged, "l1", "movies", StandardTestDispatcher(testScheduler), changes = changes,
+            byIds = { ids -> askedAgain++; reportsIn.await(); ids.map { movie(it, positionTicks = 1) } },
+            fromServer = paged,
+        )
+        runCurrent()
+        changes.record(listOf("m3"))
+        m.onShown() // hangs
+        runCurrent()
+        serverItems = all.map { if (it.id == "m3") movie("m3", positionTicks = 2) else it }
+        m.refresh()
+        runCurrent()
+        reportsIn.complete(Unit)
+        runCurrent()
+        assertEquals(2, m.state.value.items[3].userData?.playbackPositionTicks)
+        m.onShown() // the refresh brought it already
+        runCurrent()
+        assertEquals(1, askedAgain)
+    }
+
+    @Test
+    fun whatWasPlayedWhileARefreshRanIsAskedForAgain() = runTest {
+        answerGate = CompletableDeferred()
+        val m = pullable()
+        runCurrent()
+        m.refresh() // its answer is from before the playback
+        runCurrent()
+        changes.record(listOf("m3"))
+        positions = mapOf("m3" to 7L)
+        m.onShown()
+        runCurrent()
+        assertEquals(7, m.state.value.items[3].userData?.playbackPositionTicks)
+        answerGate.complete(Unit)
+        runCurrent()
+        assertEquals(7, m.state.value.items[3].userData?.playbackPositionTicks)
+    }
+
+    @Test
+    fun theServerComingBackDuringARefreshAsksForNothingTwice() = runTest {
+        var up = false
+        val m = pullable { l, c, start, limit -> if (up) paged.page(l, c, start, limit) else throw ApiException.Network(IOException("x")) }
+        runCurrent()
+        up = true
+        answerGate = CompletableDeferred()
+        m.refresh()
+        runCurrent()
+        m.onServerBack() // what the refresh's own check found
+        runCurrent()
+        assertEquals(emptyList(), starts)
+        assertEquals("Can't reach the server", m.state.value.error)
+        answerGate.complete(Unit)
+        runCurrent()
+        assertEquals(emptyList(), starts)
         assertEquals(50, m.state.value.items.size)
     }
 }
