@@ -26,11 +26,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.testing.PulledPastTheEnd
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -39,9 +42,12 @@ class PullRefreshUiTest {
     private var refreshes = 0
     private val list = LazyListState()
 
+    /** Desktop has no overscroll effect of its own, so this stands in for the one of Android or iOS. */
+    private val platform = PulledPastTheEnd()
+
     private fun ComposeUiTest.show(rows: Int = 50, overscroll: Boolean = true, onRefresh: () -> Unit = { refreshing = true }) = setContent {
-        JellyfinTheme {
-            CompositionLocalProvider(LocalOverscrollFactory provides if (overscroll) LocalOverscrollFactory.current else null) {
+        CompositionLocalProvider(LocalOverscrollFactory provides platform) {
+            JellyfinTheme(overscrollEffects = overscroll) {
                 Box(Modifier.size(400.dp, 800.dp)) {
                     PullRefresh(refreshing, { refreshes++; onRefresh() }) {
                         LazyColumn(Modifier.fillMaxSize().testTag("list"), list) {
@@ -80,6 +86,20 @@ class PullRefreshUiTest {
         show(overscroll = false)
         swipe()
         waitForIdle()
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun theOverscrollEffectGetsOnlyWhatTheRefreshLeaves() = runComposeUiTest {
+        show()
+        swipe()
+        waitForIdle()
+        assertEquals(1, refreshes)
+        assertFalse(platform.pulled, "the list stretches while the indicator is pulled")
+        refreshing = false
+        runOnIdle { list.requestScrollToItem(49) }
+        onNodeWithTag("list").performTouchInput { swipeUp() }
+        assertTrue(runOnIdle { platform.pulled }, "no effect at the other end")
         assertEquals(1, refreshes)
     }
 
