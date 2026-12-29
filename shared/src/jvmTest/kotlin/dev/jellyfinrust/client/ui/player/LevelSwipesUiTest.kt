@@ -353,7 +353,7 @@ class LevelSwipesUiTest {
         touch { dragUp(x = 0.4f, by = 0.2f) }
         val left = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
         assertEquals(24f, left.left.value, 1f)
-        assertEquals(52f, left.width.value, 1f)
+        assertEquals(40f, left.width.value, 1f)
         assertEquals(188f, left.height.value, 1f)
         assertEquals(200f, (left.top + left.bottom).value / 2, 1f)
         touch {

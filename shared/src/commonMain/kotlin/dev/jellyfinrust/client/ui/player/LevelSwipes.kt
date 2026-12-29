@@ -219,7 +219,7 @@ private data class ShownLevel(val brightness: Boolean, val level: Float)
 private fun LevelIndicator(shown: ShownLevel, muted: Boolean, modifier: Modifier = Modifier) {
     val percent = (shown.level * 100).roundToInt()
     Box(
-        modifier.width(52.dp).heightIn(max = 188.dp).fillMaxHeight().clip(CircleShape).background(EMPTY).clearAndSetSemantics {
+        modifier.width(40.dp).heightIn(max = 188.dp).fillMaxHeight().clip(CircleShape).background(EMPTY).clearAndSetSemantics {
             testTag = "player.level"
             contentDescription = "${if (shown.brightness) "Brightness" else "Volume"} $percent%"
         },
@@ -227,7 +227,7 @@ private fun LevelIndicator(shown: ShownLevel, muted: Boolean, modifier: Modifier
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(shown.level.coerceIn(0f, 1f)).background(JfColors.Accent))
         Icon(
             levelIcon(shown.brightness, percent, muted), contentDescription = null, tint = Color.White,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(24.dp),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).size(22.dp),
         )
     }
 }
