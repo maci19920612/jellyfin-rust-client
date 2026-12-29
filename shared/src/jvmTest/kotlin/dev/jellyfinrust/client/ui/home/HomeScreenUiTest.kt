@@ -1,5 +1,15 @@
 package dev.jellyfinrust.client.ui.home
 
+import dev.jellyfinrust.client.api.ApiException
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import dev.jellyfinrust.client.data.HomeSource
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -138,5 +148,73 @@ class HomeScreenUiTest {
         onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3)
         onNodeWithTag("poster.Test Movie").assertIsEnabled().performClick()
         assertEquals(listOf("m1"), opened)
+    }
+
+    private val manyRows = data.copy(latest = (1..12).map { n -> LatestRow(library("l$n", "Library $n", "movies"), (1..12).map { movie("m$n-$it", "Movie $n-$it") }) })
+
+    @Test
+    fun aSwipeDownRefreshesInPlace() = runComposeUiTest {
+        var answer = CompletableDeferred(data)
+        val model = HomeModel(HomeSource { answer.await() })
+        setContent { JellyfinTheme { HomeScreen(model, { null }, {}) } }
+        waitUntil { onAllNodes(hasTestTag("home.list")).fetchSemanticsNodes().isNotEmpty() }
+        answer = CompletableDeferred()
+        onNodeWithTag("home.list").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitUntil { onAllNodes(hasTestTag("refresh.running")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("poster.Pilot").assertExists() // the rows stay
+        onNodeWithTag("loading").assertDoesNotExist()
+        answer.complete(data.copy(resume = listOf(episode("e9", name = "Finale"))))
+        waitUntil { onAllNodes(hasTestTag("poster.Finale")).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil { onAllNodes(hasTestTag("refresh.idle")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun anEmptyHomeCanBeSwipedDownToo() = runComposeUiTest {
+        var fetches = 0
+        val model = HomeModel(HomeSource { fetches++; HomeData(emptyList(), emptyList()) })
+        setContent { JellyfinTheme { HomeScreen(model, { null }, {}) } }
+        waitUntil { onAllNodes(hasText("Nothing here yet", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        val before = fetches
+        onNodeWithTag("screen.home").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitUntil { fetches > before }
+    }
+
+    @Test
+    fun newDataKeepsTheScrollPosition() = runComposeUiTest {
+        var state by mutableStateOf<Loadable<HomeData>>(Loadable.Ready(manyRows))
+        setContent { JellyfinTheme { HomeContent(state, { null }, {}, {}) } }
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(8)
+        val before = onNodeWithText("Recently Added in Library 6").fetchSemanticsNode().boundsInRoot
+        state = Loadable.Ready(manyRows.copy(resume = listOf(episode("e7", name = "Newer")) + manyRows.resume))
+        waitForIdle()
+        assertEquals(before, onNodeWithText("Recently Added in Library 6").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun somethingNewAtTheFrontOfARowIsInView() = runComposeUiTest {
+        fun home(ids: IntRange) = Loadable.Ready(data.copy(resume = ids.map { episode("e$it", name = "Part $it") }))
+        var state by mutableStateOf<Loadable<HomeData>>(home(5..12))
+        setContent { JellyfinTheme { HomeContent(state, { null }, {}, {}) } }
+        val first = onNodeWithTag("poster.Part 5").fetchSemanticsNode().positionInRoot
+        state = home(4..12)
+        waitForIdle()
+        assertEquals(first, onNodeWithTag("poster.Part 4").fetchSemanticsNode().positionInRoot)
+        // A row that was scrolled stays where it is.
+        onNode(hasScrollToNodeAction() and hasAnyDescendant(hasTestTag("poster.Part 4")) and !hasTestTag("home.list")).performScrollToIndex(5)
+        val before = onNodeWithTag("poster.Part 9").fetchSemanticsNode().boundsInRoot
+        state = home(3..12)
+        waitForIdle()
+        assertEquals(before, onNodeWithTag("poster.Part 9").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun aFailedHomeCanBeSwipedDownToo() = runComposeUiTest {
+        var up = false
+        val model = HomeModel(HomeSource { if (up) data else throw ApiException.Network(java.io.IOException("x")) })
+        setContent { JellyfinTheme { HomeScreen(model, { null }, {}) } }
+        waitUntil { onAllNodes(hasText("Retry")).fetchSemanticsNodes().isNotEmpty() }
+        up = true
+        onNodeWithTag("screen.home").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitUntil { onAllNodes(hasTestTag("home.list")).fetchSemanticsNodes().isNotEmpty() }
     }
 }

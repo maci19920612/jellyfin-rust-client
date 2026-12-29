@@ -42,6 +42,31 @@ class LibraryCache(
         dao.upsertAll(entries)
     }
 
+    suspend fun has(key: String): Boolean {
+        val (serverId, userId) = owner() ?: return false
+        return dao.has(serverId, userId, key)
+    }
+
+    /** Keeps the watch state [items] came with, and the rest of each item as it was kept before. */
+    suspend fun writeWatchState(items: List<BaseItemDto>) {
+        for (item in items) {
+            val kept = read(itemKey(item.id), BaseItemDto.serializer()) ?: item
+            write(itemKey(item.id), BaseItemDto.serializer(), kept.copy(userData = item.userData))
+        }
+    }
+
+    /** [items] of the list kept under [key], with the watch state of those that were kept again since. */
+    suspend fun withLaterWatchState(key: String, items: List<BaseItemDto>): List<BaseItemDto> {
+        val (serverId, userId) = owner() ?: return items
+        val later = dao.newer(serverId, userId, items.map { itemKey(it.id) }, than = key)
+        if (later.isEmpty()) return items
+        return withContext(Dispatchers.Default) {
+            val states = later.mapNotNull { json -> runCatching { ApiJson.decodeFromString(BaseItemDto.serializer(), json) }.getOrNull() }
+                .associate { it.id to it.userData }
+            items.map { item -> states[item.id]?.let { item.copy(userData = it) } ?: item }
+        }
+    }
+
     companion object {
         fun itemKey(id: String) = "item:$id"
     }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -34,13 +35,15 @@ import androidx.compose.ui.unit.dp
 
 /** Data that is loading, loaded, or failed to load. */
 sealed interface Loadable<out T> {
+    /** The saved copy is being read: over in an instant, so nothing is shown for it. */
+    data object Opening : Loadable<Nothing>
     data object Loading : Loadable<Nothing>
     data class Ready<T>(val value: T) : Loadable<T>
     data class Failed(val message: String) : Loadable<Nothing>
 }
 
 fun Loadable<*>.status(): LoadStatus = when (this) {
-    Loadable.Loading -> LoadStatus.Loading
+    Loadable.Opening, Loadable.Loading -> LoadStatus.Loading
     is Loadable.Failed -> LoadStatus.Failed
     is Loadable.Ready -> LoadStatus.Loaded
 }
@@ -48,10 +51,14 @@ fun Loadable<*>.status(): LoadStatus = when (this) {
 @Composable
 fun <T> LoadableContent(state: Loadable<T>, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
     when (state) {
+        Loadable.Opening -> Box(Modifier.fillMaxSize())
         Loadable.Loading -> Box(Modifier.fillMaxSize().testTag("loading"), contentAlignment = Alignment.Center) {
             PageSpinner()
         }
-        is Loadable.Failed -> ErrorView(state.message, onRetry)
+        // In a list, so it can be swiped down like the content (see PullRefresh).
+        is Loadable.Failed -> LazyColumn(Modifier.fillMaxSize()) {
+            item { Box(Modifier.fillParentMaxSize()) { ErrorView(state.message, onRetry) } }
+        }
         is Loadable.Ready -> content(state.value)
     }
 }

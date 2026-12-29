@@ -7,6 +7,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,26 +23,18 @@ class Connectivity(
     private val scope: CoroutineScope,
     private val probe: suspend () -> Boolean?,
     private val retryIntervalMs: Long = 30_000,
+    private val checkTimeoutMs: Long = 10_000,
 ) {
     private val current = MutableStateFlow(ConnectionState.Unknown)
     val state: StateFlow<ConnectionState> = current.asStateFlow()
     private val probeRequests = Channel<Unit>(Channel.CONFLATED)
+    /** How many calls and probes the server has answered with success. */
+    private val answers = MutableStateFlow(0)
 
     fun start() {
         scope.launch {
             while (isActive) {
-                val reachable = try {
-                    probe()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    false
-                }
-                current.value = when (reachable) {
-                    null -> ConnectionState.Unknown
-                    true -> ConnectionState.Online
-                    false -> ConnectionState.Offline
-                }
+                val reachable = ask { probe() }
                 if (reachable == false) {
                     withTimeoutOrNull(retryIntervalMs) { probeRequests.receive() }
                 } else {
@@ -51,11 +44,54 @@ class Connectivity(
         }
     }
 
+    /**
+     * Runs a probe and shows what it says. It can hang on a dead connection long after the server is
+     * back, so when another request was answered meanwhile its failure decides nothing: that answer
+     * stands, and the server is probed again (it may also have gone away just after answering).
+     */
+    private suspend fun ask(probe: suspend () -> Boolean?): Boolean? {
+        val before = answers.value
+        val answer = try {
+            probe()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (answer == false && answers.value != before) {
+            reportFailure()
+            return true
+        }
+        if (answer == true) answers.update { it + 1 }
+        current.value = when (answer) {
+            null -> ConnectionState.Unknown
+            true -> ConnectionState.Online
+            false -> ConnectionState.Offline
+        }
+        return answer
+    }
+
+    /**
+     * Asks the server now, whatever is known about it, and tells whether it answered; a server that
+     * hasn't after [checkTimeoutMs] counts as gone. For a refresh the user asks for, which must
+     * neither wait for the next retry nor hang.
+     */
+    suspend fun check(): Boolean {
+        val reachable = ask {
+            var answer: Boolean? = false
+            withTimeoutOrNull(checkTimeoutMs) { answer = probe() }
+            answer
+        }
+        if (reachable == false) reportFailure() // so the retries go on from here
+        return reachable != false
+    }
+
     fun reportFailure() {
         probeRequests.trySend(Unit)
     }
 
     fun reportSuccess() {
+        answers.update { it + 1 }
         current.value = ConnectionState.Online
     }
 

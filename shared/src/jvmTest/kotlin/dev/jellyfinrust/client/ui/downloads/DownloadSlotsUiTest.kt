@@ -1,5 +1,9 @@
 package dev.jellyfinrust.client.ui.downloads
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -155,5 +159,32 @@ class DownloadSlotsUiTest {
         val bar = onNodeWithText("Couldn't start the download", substring = true).getUnclippedBoundsInRoot()
         assertTrue(bar.bottom <= 700.dp - 48.dp, "the message ends at ${bar.bottom}, under the navigation bar")
         assertTrue(bar.left >= 40.dp && bar.right <= 400.dp - 30.dp, "the message spans ${bar.left} to ${bar.right}")
+    }
+
+    @Test
+    fun theCountsAreAskedForWithEachLoadFromTheServerAndNotForTheSavedCopy() = runComposeUiTest {
+        val rows = listOf(ep("e1", "season-1"))
+        var onServer = setOf("e1")
+        var asked = 0
+        var shown by mutableStateOf(data.copy(serverLoads = 0))
+        setContent {
+            JellyfinTheme {
+                Column {
+                    SeasonDownloadSlot(shown, rows, actions) { _, _ -> asked++; onServer }
+                    SeriesDownloadSlot(shown, rows, actions) { asked++; onServer.size }
+                }
+            }
+        }
+        waitForIdle()
+        assertEquals(0, asked)
+        shown = data.copy(serverLoads = 1)
+        waitForIdle()
+        onNodeWithTag("download.season.delete").assertExists()
+        onNodeWithTag("download.series.delete").assertExists()
+        onServer = setOf("e1", "e2") // a new episode
+        shown = data.copy(serverLoads = 2)
+        waitForIdle()
+        onNodeWithTag("download.season.start").assertExists()
+        onNodeWithTag("download.series.start").assertExists()
     }
 }

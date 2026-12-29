@@ -2,7 +2,7 @@ package dev.jellyfinrust.client.playback
 
 /**
  * The items whose watch state playback may have changed: each played item and, for an episode, its
- * series. A screen coming back refreshes just those, and nothing when nothing was played. Each
+ * series, noted when it starts and again when it ends. A screen coming back refreshes just those, and nothing when nothing was played. Each
  * screen keeps its own [mark] and asks what changed since. Use it from the main thread.
  */
 class WatchStateChanges {

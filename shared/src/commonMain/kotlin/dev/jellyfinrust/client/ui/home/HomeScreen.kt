@@ -25,12 +25,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,7 @@ import dev.jellyfinrust.client.ui.components.EmptyView
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.components.LoadableContent
 import dev.jellyfinrust.client.ui.components.PosterCard
+import dev.jellyfinrust.client.ui.components.PullRefresh
 import dev.jellyfinrust.client.ui.components.isPlayed
 import dev.jellyfinrust.client.ui.components.posterSubtitle
 import dev.jellyfinrust.client.ui.components.watchedFraction
@@ -56,8 +60,11 @@ fun HomeScreen(
     available: (BaseItemDto) -> Boolean = { true },
 ) {
     val state by model.state.collectAsState()
+    val refreshing by model.refreshing.collectAsState()
     LaunchedEffect(model) { model.onShown() }
-    HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary, available)
+    PullRefresh(refreshing, model::refresh) {
+        HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary, available)
+    }
 }
 
 @Composable
@@ -76,7 +83,10 @@ fun HomeContent(
     Box(Modifier.fillMaxSize().testTag("screen.home")) {
         LoadableContent(state, onRetry) { data ->
             if (data.resume.isEmpty() && data.latest.isEmpty() && data.nextUp.isEmpty()) {
-                EmptyView("Nothing here yet. Add media to a library on the server.")
+                // In a list, so it can be swiped down to look again.
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item { Box(Modifier.fillParentMaxSize()) { EmptyView("Nothing here yet. Add media to a library on the server.") } }
+                }
                 return@LoadableContent
             }
             // The web home's sections, in its order.
@@ -87,7 +97,7 @@ fun HomeContent(
             ) {
                 if (data.libraries.isNotEmpty()) {
                     item(key = "media") {
-                        Section("My Media") {
+                        Section("My Media", data.libraries) {
                             items(data.libraries, key = { it.id }) { library -> LibraryTile(library, libraryModel(library, data.latest.firstOrNull { it.library.id == library.id }?.items?.firstOrNull())) { onOpenLibrary(library) } }
                         }
                     }
@@ -99,7 +109,7 @@ fun HomeContent(
                     item(key = "nextUp") { LandscapeRow("Next Up", data.nextUp, landscapeModel, onOpen, downloaded, available) }
                 }
                 items(data.latest, key = { "latest-${it.library.id}" }) { row ->
-                    Section("Recently Added in ${row.library.name}") {
+                    Section("Recently Added in ${row.library.name}", row.items) {
                         items(row.items, key = { it.id }) { item ->
                             PosterCard(
                                 title = item.name,
@@ -119,10 +129,15 @@ fun HomeContent(
 }
 
 @Composable
-private fun Section(title: String, content: LazyListScope.() -> Unit) {
+private fun Section(title: String, items: List<BaseItemDto>, content: LazyListScope.() -> Unit) {
+    val row = rememberLazyListState()
+    // A row at its start stays there when a refresh puts something new first; it would come in out of sight, before the first card.
+    remember(items.firstOrNull()?.id) {
+        Snapshot.withoutReadObservation { if (row.firstVisibleItemIndex == 0 && row.firstVisibleItemScrollOffset == 0) row.requestScrollToItem(0) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
     }
 }
 
@@ -136,7 +151,7 @@ private fun LandscapeRow(
     downloaded: (BaseItemDto) -> Boolean,
     available: (BaseItemDto) -> Boolean,
 ) {
-    Section(title) {
+    Section(title, items) {
         items(items, key = { it.id }) { item ->
             val episode = item.type == "Episode"
             PosterCard(
