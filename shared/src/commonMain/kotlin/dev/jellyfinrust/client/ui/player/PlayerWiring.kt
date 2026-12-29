@@ -77,6 +77,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         },
         // The player is the top screen whenever it plays.
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
+        afterEpisode = { graph.settings.afterEpisode.value.value },
     )
 }
 

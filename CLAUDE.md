@@ -68,18 +68,23 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
   sound and no hardware decoding: check both on a device.
+- The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
+  in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the
+  player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's
+  screen on (Android for as long as it is shown, iOS while it plays), so the screen can turn off until the next episode plays. In the
+  background nothing starts: the media controls go once the stop report is sent, and the question is there when the app is opened again (unless the system ended the app meanwhile); a sleep timer that runs out during the question does nothing.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
-  end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, wait for its lookup (made
+  end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made
   once more if it failed), or leave. mpv (desktop, iOS) reports a lost connection as an end: a stream that ended well
-  before its length stays open, unless the next episode is known already. Leaving ends the sleep timer too, as closing the player does. The model leaves the player itself (`leave`), so it is closed also when the end came in
+  before its length stays open, unless the next episode is known already and plays by itself. Leaving ends the sleep timer too, as closing the player does. The model leaves the player itself (`leave`), so it is closed also when the end came in
   the background. The stop report is made before the screen behind shows, which waits for it (`awaitPlaybackReports`) before it
   reads the watched state, and the player is released once the report is sent. `PlayerModel` shows its state in the system's media controls through
   `MediaControls` (`playback/MediaControls.kt`) and takes their commands (`RemoteCommand`) as the screen's own buttons.
   A failure (the next episode, a restarted stream, a playback error) takes the media controls away, with the error
   left on the player screen; they come back when something is started there again, or the player plays on by itself. A playback error sends the stop report
   then, not when the player is closed. Whenever playback ends where the app may be in the background (its end with nothing to
-  follow, a failure, the sleep timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
+  follow or with the question, a failure, the sleep timer, the system's stop), the controls stay, paused and deaf, until the stop report is sent (`afterStop`, a few seconds
   at most; at once when none is on its way): on Android they are what keeps the app alive and on the network. Closing the
   player on screen takes them away at once, except those that already wait for a stop report: they stay until it is sent.
   - Android: `player/session` holds `PlaybackService` (a Media3 `MediaSessionService`, foreground type `mediaPlayback`)

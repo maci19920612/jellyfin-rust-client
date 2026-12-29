@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.player
 
+import dev.jellyfinrust.client.settings.AfterEpisode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -7,6 +8,9 @@ import kotlin.test.assertTrue
 
 class AfterEndTest {
     private val next = EpisodeLink("e2", "S1:E2")
+
+    /** With the setting as it is until the user changes it. */
+    private fun afterEnd(next: NextEpisode, retried: Boolean, cutShort: Boolean) = afterEnd(next, retried, cutShort, AfterEpisode.PlayNext)
 
     @Test
     fun theNextEpisodePlays() {
@@ -36,6 +40,32 @@ class AfterEndTest {
         assertEquals(AfterEnd.Stay, afterEnd(NextEpisode.Unknown, retried = false, cutShort = true))
         assertEquals(AfterEnd.Stay, afterEnd(NextEpisode.LookingUp, retried = false, cutShort = true))
         assertEquals(AfterEnd.PlayNext(next), afterEnd(NextEpisode.Found(next), retried = false, cutShort = true))
+    }
+
+    @Test
+    fun askedForTheNextEpisodeIsAskedAboutOnceItIsKnown() {
+        assertEquals(AfterEnd.Ask(next), afterEnd(NextEpisode.Found(next), retried = false, cutShort = false, AfterEpisode.Ask))
+        assertEquals(AfterEnd.Stay, afterEnd(NextEpisode.Found(next), retried = false, cutShort = true, AfterEpisode.Ask)) // the user can go on where it stopped
+        // Everything else is as when it plays by itself: there is no question without an episode to ask about.
+        for (known in listOf(NextEpisode.Found(null), NextEpisode.LookingUp, NextEpisode.Unknown)) {
+            for (retried in listOf(false, true)) for (cutShort in listOf(false, true)) {
+                assertEquals(afterEnd(known, retried, cutShort), afterEnd(known, retried, cutShort, AfterEpisode.Ask), "$known $retried $cutShort")
+            }
+        }
+    }
+
+    @Test
+    fun exitLeavesWhateverFollowsButNotInTheMiddle() {
+        for (known in listOf(NextEpisode.Found(next), NextEpisode.Found(null), NextEpisode.LookingUp, NextEpisode.Unknown)) {
+            assertEquals(AfterEnd.Leave, afterEnd(known, retried = false, cutShort = false, AfterEpisode.Exit))
+            assertEquals(AfterEnd.Stay, afterEnd(known, retried = false, cutShort = true, AfterEpisode.Exit))
+        }
+    }
+
+    @Test
+    fun onlyPlayingOnAndALookupGoOnByThemselves() {
+        for (then in listOf(AfterEnd.PlayNext(next), AfterEnd.Wait, AfterEnd.LookUpAgain)) assertTrue(then.goesOn, "$then")
+        for (then in listOf(AfterEnd.Ask(next), AfterEnd.Leave, AfterEnd.Stay)) assertFalse(then.goesOn, "$then")
     }
 
     @Test

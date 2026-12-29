@@ -1,0 +1,356 @@
+package dev.jellyfinrust.client.ui.player
+
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.NowPlayingStatus
+import dev.jellyfinrust.client.playback.PlayMethod
+import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.settings.AfterEpisode
+import dev.jellyfinrust.client.testing.FakeMediaControls
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.movie
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The setting for the end of an episode, in the player. Nothing here has a screen, so all of it holds in the background too. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerModelAfterEpisodeTest {
+    private val fake = FakeVideoPlayer().apply { stopState = PlayerState(status = PlayerStatus.Idle, positionMs = 60_000, durationMs = 60_000) }
+    private val controls = FakeMediaControls()
+    private val reports = mutableListOf<String>()
+    private val reporter = object : PlaybackReporting {
+        override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long, playMethod: PlayMethod, playSessionId: String?) {
+            reports += "begin ${item.id}"
+        }
+        override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) = Unit
+        override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
+            reports += "end $positionMs ended=$ended"
+        }
+    }
+    private val series = listOf(episode("e1", number = 1, name = "One"), episode("e2", number = 2, name = "Two"), episode("e3", number = 3, name = "Three"))
+    private val items = (series + movie("m1", "Test Movie")).associateBy { it.id }
+    private var setting = AfterEpisode.Ask
+    private var left = 0
+    private var exits = 0
+
+    private fun TestScope.model(
+        startId: String = "e1",
+        resolver: PlaybackResolver = PlaybackResolver { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") },
+        player: FakeVideoPlayer = fake,
+        afterStop: suspend () -> Unit = {},
+        offline: Flow<Boolean> = flowOf(false),
+        clock: () -> Long = { testScheduler.currentTime },
+        episodes: suspend (BaseItemDto, Boolean) -> List<BaseItemDto> = { _, _ -> series },
+    ): PlayerModel {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        return PlayerModel(
+            startId, resolver, { player }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
+            episodes = episodes, offline = offline, sleepClock = clock, sleepMinuteMs = 1_000, afterStop = afterStop,
+            exitApp = { exits++; true }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting },
+        ).also { runCurrent() }
+    }
+
+    private fun TestScope.play(status: PlayerStatus, positionMs: Long = 0, player: FakeVideoPlayer = fake) {
+        player.state.value = PlayerState(status = status, positionMs = positionMs, durationMs = 60_000)
+        runCurrent()
+    }
+
+    private fun TestScope.playToTheEnd() {
+        play(PlayerStatus.Playing, 59_000)
+        play(PlayerStatus.Ended, 60_000)
+    }
+
+    private fun opens() = fake.calls.count { it == "open" }
+
+    @Test
+    fun askStopsAtTheEndAndAsksForTheNextEpisode() = runTest {
+        val m = model()
+        playToTheEnd()
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        assertEquals("stop", fake.calls.last())
+        advanceTimeBy(3_600_000) // nobody answers: nothing starts by itself
+        runCurrent()
+        assertEquals(1, opens())
+        assertEquals(0, left)
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        assertEquals(listOf("begin e1", "end 60000 ended=true"), reports)
+        m.dispose()
+        assertEquals(2, reports.size)
+    }
+
+    @Test
+    fun yesPlaysTheNextEpisodeAndItIsAskedAgainAtItsEnd() = runTest {
+        val m = model()
+        playToTheEnd()
+        m.playAskedFor()
+        assertNull(m.ui.value.asksForNext) // the player is back at once, and with it the picture that keeps the screen on
+        m.playAskedFor() // a second press does nothing
+        runCurrent()
+        assertEquals(2, opens())
+        assertEquals("begin e2", reports.last())
+        playToTheEnd()
+        assertEquals("e3", m.ui.value.asksForNext?.id)
+        m.playAskedFor()
+        runCurrent()
+        playToTheEnd()
+        assertNull(m.ui.value.asksForNext) // the last one: nothing to ask
+        assertEquals(1, left)
+        m.dispose()
+    }
+
+    @Test
+    fun noClosesThePlayerWithoutASecondReport() = runTest {
+        val m = model()
+        playToTheEnd()
+        m.close()
+        m.dispose()
+        runCurrent()
+        assertEquals(listOf("begin e1", "end 60000 ended=true"), reports)
+        assertEquals(1, opens())
+        assertTrue(fake.released)
+    }
+
+    @Test
+    fun theControlsGoAwayWithTheQuestionOnceTheReportIsSentAndComeBackWithTheNextEpisode() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        playToTheEnd()
+        assertEquals(0, controls.closed) // in the background they keep the app alive until the server has the report
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        val before = fake.calls.size
+        for (command in listOf(RemoteCommand.Play, RemoteCommand.TogglePause, RemoteCommand.Next, RemoteCommand.SeekTo(0))) controls.send(command)
+        runCurrent()
+        assertEquals(before, fake.calls.size) // deaf: only the question goes on from here
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        m.playAskedFor()
+        runCurrent()
+        assertEquals(2, controls.opened)
+        play(PlayerStatus.Playing, 1_000)
+        assertEquals(NowPlayingStatus.Playing, controls.shown.last().status)
+        assertEquals("S1:E2 · Two", controls.shown.last().title)
+        m.dispose()
+    }
+
+    @Test
+    fun theControlsAreBackWithTheAnswerBeforeTheNextEpisodeHasLoaded() = runTest {
+        val loaded = CompletableDeferred<Unit>()
+        val m = model(resolver = { id ->
+            if (id == "e2") loaded.await()
+            ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id")
+        })
+        playToTheEnd()
+        assertEquals(1, controls.closed)
+        m.playAskedFor()
+        assertEquals(2, controls.opened) // Android lets the app start the service that needs only while it is on screen
+        runCurrent()
+        loaded.complete(Unit)
+        runCurrent()
+        assertEquals(2, controls.opened)
+        assertEquals("S1:E2 · Two", controls.shown.last().title)
+        m.dispose()
+        assertEquals(2, controls.closed)
+    }
+
+    @Test
+    fun theControlsStayWhileTheEpisodeToAskAboutIsLookedUp() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = model(episodes = { _, _ -> found.await() })
+        playToTheEnd()
+        assertTrue(m.ui.value.waitsForNext)
+        assertNull(m.ui.value.asksForNext)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status) // in the background the answer would not come without them
+        assertEquals(0, controls.closed)
+        found.complete(series)
+        runCurrent()
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        assertFalse(m.ui.value.waitsForNext)
+        assertEquals(1, controls.closed)
+        assertEquals(1, opens())
+        m.dispose()
+    }
+
+    @Test
+    fun aFailedLookupIsMadeAgainBeforeAsking() = runTest {
+        var asked = 0
+        val m = model(episodes = { _, _ -> if (asked++ == 0) error("offline") else series })
+        playToTheEnd()
+        assertEquals(2, asked)
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        m.dispose()
+    }
+
+    @Test
+    fun withNothingToAskAboutThePlayerIsLeft() = runTest {
+        for ((start, episodes) in listOf<Pair<String, suspend (BaseItemDto, Boolean) -> List<BaseItemDto>>>(
+            "e3" to { _, _ -> series },
+            "m1" to { _, _ -> series },
+            "e1" to { _, _ -> error("offline") },
+        )) {
+            left = 0
+            val m = model(start, episodes = episodes)
+            playToTheEnd()
+            assertEquals(1, left, start)
+            assertNull(m.ui.value.asksForNext)
+            m.dispose()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun theQuestionStaysWhenTheConnectionChanges() = runTest {
+        val offline = MutableStateFlow(false)
+        val m = model(offline = offline, episodes = { _, off -> if (off) series.take(1) else series })
+        playToTheEnd()
+        offline.value = true
+        runCurrent()
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        assertEquals(0, left)
+        offline.value = false
+        runCurrent()
+        assertEquals(1, opens())
+        m.dispose()
+    }
+
+    @Test
+    fun aNextEpisodeThatCannotBeLoadedShowsItsErrorInPlaceOfTheQuestion() = runTest {
+        val m = model(resolver = { id -> if (id == "e2") error("gone") else ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") })
+        playToTheEnd()
+        m.playAskedFor()
+        runCurrent()
+        assertNull(m.ui.value.asksForNext)
+        assertEquals("gone", m.ui.value.error)
+        assertEquals(controls.opened, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerRunsOnDuringTheQuestionAndIntoTheNextEpisode() = runTest {
+        val m = model()
+        m.setSleepTimer(30)
+        playToTheEnd()
+        advanceTimeBy(10_000)
+        m.playAskedFor()
+        runCurrent()
+        play(PlayerStatus.Playing, 1_000)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, exits)
+        assertEquals(1_000, reports.last().substringAfter("end ").substringBefore(' ').toLong())
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerThatRunsOutDuringTheQuestionLeavesItThere() = runTest {
+        val m = model()
+        m.setSleepTimer(30)
+        playToTheEnd()
+        advanceTimeBy(60_000) // nothing plays that it would have to stop
+        runCurrent()
+        assertEquals(0, exits)
+        assertFalse(m.ui.value.sleepExpired)
+        assertNull(m.ui.value.sleepDeadlineMs)
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        m.playAskedFor()
+        runCurrent()
+        play(PlayerStatus.Playing, 1_000)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, exits)
+        assertEquals("begin e2", reports.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aSleepTimerThatRanOutWhileTheAppWasSuspendedDoesNotEndTheNextEpisode() = runTest {
+        var suspendedMs = 0L // the wall clock went on, the app's own waits didn't
+        val m = model(clock = { testScheduler.currentTime + suspendedMs })
+        m.setSleepTimer(30)
+        playToTheEnd()
+        suspendedMs = 8 * 3_600_000L
+        m.playAskedFor() // before the timer has looked at the clock again
+        runCurrent()
+        play(PlayerStatus.Playing, 1_000)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, exits)
+        assertEquals("begin e2", reports.last())
+        m.dispose()
+    }
+
+    @Test
+    fun exitLeavesAtTheEndOfAnEpisodeThatHasANext() = runTest {
+        setting = AfterEpisode.Exit
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        assertEquals("e2", m.ui.value.next?.id)
+        playToTheEnd()
+        assertEquals(1, left)
+        assertEquals(1, opens())
+        assertEquals("stop", fake.calls.last())
+        assertEquals(0, controls.closed) // as when nothing follows
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(listOf("begin e1", "end 60000 ended=true"), reports)
+        m.dispose()
+    }
+
+    @Test
+    fun exitDoesNotWaitForTheNextEpisodesLookup() = runTest {
+        setting = AfterEpisode.Exit
+        val m = model(episodes = { _, _ -> CompletableDeferred<List<BaseItemDto>>().await() })
+        playToTheEnd()
+        assertEquals(1, left)
+        m.dispose()
+    }
+
+    @Test
+    fun aStreamThatWasCutShortIsNeitherClosedNorAskedAbout() = runTest {
+        for (choice in listOf(AfterEpisode.Exit, AfterEpisode.Ask)) {
+            setting = choice
+            val cut = FakeVideoPlayer(endsWhenCutOff = true)
+            val m = model(player = cut)
+            play(PlayerStatus.Ended, 12_000, cut)
+            assertEquals(0, left)
+            assertNull(m.ui.value.asksForNext)
+            assertFalse("stop" in cut.calls) // the user can go on where it stopped
+            m.dispose()
+        }
+    }
+
+    @Test
+    fun theSettingIsReadWhenTheEpisodeEnds() = runTest {
+        setting = AfterEpisode.PlayNext
+        val m = model()
+        playToTheEnd()
+        assertEquals("begin e2", reports.last())
+        setting = AfterEpisode.Ask
+        playToTheEnd()
+        assertEquals("e3", m.ui.value.asksForNext?.id)
+        m.dispose()
+    }
+}

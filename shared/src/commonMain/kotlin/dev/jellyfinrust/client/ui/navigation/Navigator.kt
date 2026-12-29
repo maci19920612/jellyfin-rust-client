@@ -11,6 +11,12 @@ sealed interface Route {
     /** [seasonId] picks the season tab to open on; null opens the first. */
     data class Series(val itemId: String, val seasonId: String? = null) : Route
     data object Downloads : Route
+    data object Settings : Route
+    /** The screen of one setting, or of a group of them, opened from [Settings]. */
+    sealed interface SettingDetails : Route
+    data object AfterEpisodeSetting : SettingDetails
+    /** The settings that are still being tried out, a switch each. */
+    data object ExperimentalSettings : SettingDetails
     /** [restart] starts from 0:00 instead of the resume point. */
     data class Player(val itemId: String, val restart: Boolean = false) : Route
 }
