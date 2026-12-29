@@ -859,6 +859,39 @@ class AppUiTest {
     }
 
     @Test
+    fun aLibrarySwipedDownShowsWhatTheServerHasNowAndNeverTheSavedCopyInItsPlace() = runComposeUiTest {
+        fun serve(vararg ids: Int) = server.json("/Users/u1/Items", """{"Items":[${ids.joinToString { """{"Id":"m$it","Name":"Movie $it","Type":"Movie"}""" }}],"TotalRecordCount":${ids.size}}""")
+        serve(1, 2)
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitForTag("screen.home")
+        runOnIdle { graph.navigator.resetTo(Route.Library("l1", "Movies", "movies")) }
+        waitForTag("poster.Movie 1")
+        fun asked() = server.requests.count { it.url.encodedPath == "/Users/u1/Items" }
+        fun checked() = server.requests.count { it.url.encodedPath == "/System/Info/Public" }
+        fun swipe() = onNodeWithTag("library.grid").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+
+        serve(2, 3)
+        val checks = checked()
+        swipe()
+        waitForTag("poster.Movie 3")
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Movie 1").assertDoesNotExist()
+        assertTrue(checked() > checks, "the server was not checked first")
+
+        // The next answer only reaches the saved copy: a refresh that fails must not show that as the server's.
+        serve(4)
+        runBlocking { graph.libraryRepository.page("l1", "movies", 0, 50) }
+        server.on("/Users/u1/Items") { respond("", HttpStatusCode.InternalServerError) }
+        val before = asked()
+        swipe()
+        waitUntil { asked() > before }
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Movie 3").assertExists()
+        onNodeWithTag("poster.Movie 4").assertDoesNotExist()
+    }
+
+    @Test
     fun whatWasSeenIsShownAtOnceWhileTheServerHangsAndRefreshesWhenItIsBack() = runComposeUiTest {
         fun serve(name: String) {
             server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")

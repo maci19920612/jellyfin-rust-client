@@ -1,6 +1,20 @@
 package dev.jellyfinrust.client.ui.library
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.ItemsResult
+import kotlinx.io.IOException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -90,5 +104,109 @@ class LibraryScreenUiTest {
         onNodeWithTag("poster.Not here").assertIsNotEnabled().performClick()
         onNodeWithTag("poster.Here").assertIsEnabled().performClick()
         assertEquals(listOf("m1"), opened)
+    }
+
+    private var items = (0 until 50).map { movie("m$it", "Movie $it") }
+    private var up = true
+    private var requests = 0
+
+    private fun ComposeUiTest.showScreen(): LibraryModel {
+        val model = LibraryModel(
+            { _, _, start, limit -> requests++; if (up) ItemsResult(items.drop(start).take(limit), items.size, start) else throw ApiException.Network(IOException("x")) },
+            "l1", "movies", checkServer = { up },
+        )
+        setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { LibraryScreen("Movies", model, { null }, {}) } } }
+        return model
+    }
+
+    private fun ComposeUiTest.waitFor(matcher: SemanticsMatcher) = waitUntil { onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    private fun ComposeUiTest.swipeDownOn(matcher: SemanticsMatcher) = onNode(matcher).performTouchInput { swipeDown(startY = 10f, endY = 600f) }
+
+    @Test
+    fun aSwipeDownBringsWhatIsNewIntoView() = runComposeUiTest {
+        showScreen()
+        waitFor(hasTestTag("poster.Movie 0"))
+        items = listOf(movie("new", "Newest")) + items.drop(1)
+        swipeDownOn(hasTestTag("library.grid"))
+        waitFor(hasTestTag("poster.Newest"))
+        waitFor(hasTestTag("refresh.idle"))
+        onNodeWithTag("poster.Newest").assertIsDisplayed()
+        onNodeWithTag("poster.Movie 0").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSwipeDownOnTheTitleRefreshesToo() = runComposeUiTest {
+        showScreen()
+        waitFor(hasTestTag("poster.Movie 0"))
+        items = listOf(movie("new", "Newest")) + items
+        swipeDownOn(hasText("Movies"))
+        waitFor(hasTestTag("poster.Newest"))
+    }
+
+    @Test
+    fun aSwipeFurtherDownTheGridOnlyScrolls() = runComposeUiTest {
+        val model = showScreen()
+        waitFor(hasTestTag("poster.Movie 0"))
+        for (from in listOf(hasTestTag("library.grid"), hasText("Movies"))) {
+            onNodeWithTag("library.grid").performScrollToIndex(40)
+            val before = requests
+            onNode(from).performTouchInput { swipeDown(startY = 10f, endY = 300f, durationMillis = 1_000) }
+            waitForIdle()
+            assertTrue(model.gridState.firstVisibleItemIndex in 1 until 40, "at ${model.gridState.firstVisibleItemIndex}")
+            assertEquals(before, requests)
+        }
+    }
+
+    @Test
+    fun anEmptyLibraryCanBeSwipedDown() = runComposeUiTest {
+        items = emptyList()
+        showScreen()
+        waitFor(hasText("This library is empty"))
+        items = listOf(movie("m1", "First"))
+        swipeDownOn(hasScrollAction())
+        waitFor(hasTestTag("poster.First"))
+    }
+
+    @Test
+    fun aFailedLibraryCanBeSwipedDown() = runComposeUiTest {
+        up = false
+        showScreen()
+        waitFor(hasText("Retry"))
+        swipeDownOn(hasScrollAction())
+        waitFor(hasTestTag("refresh.idle"))
+        onNodeWithText("Can't reach the server").assertExists() // still
+        up = true
+        swipeDownOn(hasScrollAction())
+        waitFor(hasTestTag("poster.Movie 0"))
+    }
+
+    @Test
+    fun aFailedRefreshLeavesTheGridAlone() = runComposeUiTest {
+        showScreen()
+        waitFor(hasTestTag("poster.Movie 0"))
+        up = false
+        swipeDownOn(hasTestTag("library.grid"))
+        waitForIdle()
+        waitFor(hasTestTag("refresh.idle"))
+        onNodeWithTag("poster.Movie 0").assertIsDisplayed()
+        onNodeWithText("Retry").assertDoesNotExist()
+    }
+
+    @Test
+    fun somethingNewAtTheStartIsInViewOnlyWhenTheGridIsThere() = runComposeUiTest {
+        fun movies(ids: IntRange) = LibraryState(ids.map { movie("m$it", "Movie $it") }, endReached = true)
+        var state by mutableStateOf(movies(20..69))
+        val grid = LazyGridState()
+        setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { LibraryContent("Movies", state, grid, { null }, {}, {}, {}) } } }
+        val first = onNodeWithTag("poster.Movie 20").fetchSemanticsNode().positionInRoot
+        state = movies(10..69) // more than fits a row
+        waitForIdle()
+        assertEquals(first, onNodeWithTag("poster.Movie 10").fetchSemanticsNode().positionInRoot)
+        onNodeWithTag("library.grid").performScrollToIndex(30)
+        waitForIdle()
+        val shown = state.items[grid.firstVisibleItemIndex].id
+        state = movies(0..69)
+        waitForIdle()
+        assertEquals(shown, state.items[grid.firstVisibleItemIndex].id)
     }
 }

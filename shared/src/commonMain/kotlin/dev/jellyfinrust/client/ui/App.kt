@@ -207,6 +207,8 @@ fun App(graph: AppGraph) {
                                         beforeRefresh = graph::awaitPlaybackReports,
                                         changes = graph.watchStateChanges,
                                         byIds = graph.libraryRepository,
+                                        fromServer = graph.libraryRepository.pageFromServer,
+                                        checkServer = graph.libraryRepository::checkServer,
                                     )
                                 },
                                 posterFor,
