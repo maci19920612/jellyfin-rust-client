@@ -1,28 +1,39 @@
 package dev.jellyfinrust.client.ui.player
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.jellyfinrust.client.platform.DeviceLevel
 import dev.jellyfinrust.client.platform.ScreenBrightness
 import dev.jellyfinrust.client.platform.SwipeLevels
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.ui.theme.AppIcons
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import dev.jellyfinrust.client.ui.theme.JfColors
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,12 +73,12 @@ class LevelSwipesUiTest {
     )
     private var shown by mutableStateOf(true)
 
-    private fun ComposeUiTest.show(deviceVolume: DeviceLevel? = volume, edges: WindowInsets = WindowInsets(0)) {
+    private fun ComposeUiTest.show(deviceVolume: DeviceLevel? = volume, edges: WindowInsets = WindowInsets(0), modifier: Modifier = Modifier) {
         val levels = SwipeLevels(brightness, deviceVolume)
         setContent {
             JellyfinTheme {
                 CompositionLocalProvider(LocalGestureInsets provides edges) {
-                    if (shown) {
+                    if (shown) Box(modifier) {
                         PlayerContent(
                             ui, surface = {}, onAction = { actions += it }, onSeek = { seeks += it }, onVolume = { ownVolumes += it },
                             onActivity = { ui = ui.copy(controlsVisible = true) },
@@ -328,6 +339,69 @@ class LevelSwipesUiTest {
         }
         assertTrue(ownVolumes.isEmpty())
         onNodeWithTag("player.level").assertDoesNotExist()
+    }
+
+    @Test
+    fun theLevelShowsOnTheSideOfTheSwipeHalfwayUp() = runComposeUiTest {
+        show(modifier = Modifier.size(800.dp, 400.dp))
+        touch { dragUp(x = 0.4f, by = 0.2f) }
+        val left = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
+        assertEquals(24f, left.left.value, 1f)
+        assertEquals(52f, left.width.value, 1f)
+        assertEquals(188f, left.height.value, 1f)
+        assertEquals(200f, (left.top + left.bottom).value / 2, 1f)
+        touch {
+            up()
+            dragUp(x = 0.6f, by = 0.2f)
+        }
+        val right = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
+        assertEquals(800f - 24f, right.right.value, 1f)
+        assertEquals(left.top.value, right.top.value, 1f)
+        touch { up() }
+    }
+
+    @Test
+    fun inALowWindowTheLevelIsLowerAndNotCutOff() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false) // they would cover all of it
+        show(modifier = Modifier.size(400.dp, 150.dp))
+        touch { dragUp(x = 0.25f, by = 0.2f) }
+        val pill = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
+        assertEquals(16f, pill.top.value, 1f)
+        assertEquals(150f - 16f, pill.bottom.value, 1f)
+        touch { up() }
+    }
+
+    @Test
+    fun theColourFillsTheWholeWidthFromTheBottomUpToTheLevel() = runComposeUiTest {
+        show()
+        touch { dragUp(x = 0.75f, by = -0.18f) }
+        assertEquals(3, volume.step)
+        val pixels = onNodeWithTag("player.level").captureToImage().toPixelMap()
+        fun filled(x: Float, up: Float) = pixels[(pixels.width * x).toInt(), (pixels.height * (1 - up)).toInt()] == JfColors.Accent
+        for (x in listOf(0.03f, 0.5f, 0.97f)) {
+            assertTrue(filled(x, up = 0.28f), "at $x")
+            assertFalse(filled(x, up = 0.33f), "at $x")
+        }
+        onNode(hasText("%", substring = true)).assertDoesNotExist()
+        touch { up() }
+    }
+
+    @Test
+    fun theIconFollowsTheLevel() {
+        fun volume(percent: Int, muted: Boolean = false) = levelIcon(brightness = false, percent, muted)
+        assertEquals(AppIcons.VolumeOff, volume(0))
+        assertEquals(AppIcons.VolumeDown, volume(1))
+        assertEquals(AppIcons.VolumeDown, volume(50))
+        assertEquals(AppIcons.VolumeUp, volume(51))
+        assertEquals(AppIcons.VolumeUp, volume(100))
+        assertEquals(AppIcons.VolumeOff, volume(100, muted = true))
+        fun brightness(percent: Int) = levelIcon(brightness = true, percent, muted = true) // which is the sound's only
+        assertEquals(AppIcons.BrightnessLow, brightness(0))
+        assertEquals(AppIcons.BrightnessLow, brightness(33))
+        assertEquals(AppIcons.BrightnessMedium, brightness(34))
+        assertEquals(AppIcons.BrightnessMedium, brightness(66))
+        assertEquals(AppIcons.BrightnessHigh, brightness(67))
+        assertEquals(AppIcons.BrightnessHigh, brightness(100))
     }
 
     @Test

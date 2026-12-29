@@ -85,6 +85,19 @@ class AppInsetsUiTest {
         assertEquals(48.dp, onNodeWithTag("scrim.bottom").getUnclippedBoundsInRoot().height)
     }
 
+    /** With all that is in it, such as the levels at its sides. */
+    @Test
+    fun thePlayerKeepsClearOfACutoutAtASide() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        app(900, 400, appInsets = WindowInsets(left = 60.dp))
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.push(Route.Player("e1")) }
+        waitUntil { onAllNodes(hasTestTag("screen.player")).fetchSemanticsNodes().isNotEmpty() }
+        val player = onNodeWithTag("screen.player").getUnclippedBoundsInRoot()
+        assertEquals(60f, player.left.value, 1f)
+        assertEquals(900f, player.right.value, 1f)
+    }
+
     @Test
     fun thePlayersTitleBarSitsBelowTheTopInset() = runComposeUiTest {
         runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
