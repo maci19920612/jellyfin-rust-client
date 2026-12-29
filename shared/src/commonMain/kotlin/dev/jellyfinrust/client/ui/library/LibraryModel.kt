@@ -170,6 +170,7 @@ class LibraryModel(
                 val paged = fetchUntilNew(before, start, LibraryRepository.PAGE_SIZE) { from ->
                     source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE)
                 }
+                ensureActive() // dropped meanwhile: it belongs to the list that was replaced
                 nextStart = paged.nextStart
                 // Append only the new items to the list as it is now: a refresh may have swapped in
                 // newer copies of the loaded ones meanwhile.

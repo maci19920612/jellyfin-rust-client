@@ -19,11 +19,13 @@ import dev.jellyfinrust.client.testing.series
 import dev.jellyfinrust.client.testing.testSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -524,6 +526,24 @@ class LibraryModelTest {
         m.refresh()
         runCurrent()
         assertEquals(LibraryState(all.take(50)), m.state.value)
+    }
+
+    @Test
+    fun aDroppedPageThatCannotBeStoppedIsNotAddedToTheNewList() = runTest {
+        val second = CompletableDeferred<Unit>()
+        val m = pullable { l, c, start, limit ->
+            paged.page(l, c, start, limit).also { if (start == 50) withContext(NonCancellable) { second.await() } }
+        }
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 8)
+        serverItems = (0 until 70).map { movie("n$it") }
+        m.refresh()
+        runCurrent()
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(LibraryState(serverItems.take(50)), m.state.value)
     }
 
     @Test
