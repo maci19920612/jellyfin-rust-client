@@ -73,11 +73,12 @@ class MpvSubtitleLiftTest {
         return p
     }
 
+    /** The colours without their alpha: the image is opaque, but mpv clears that unused byte all around the text, not only where it draws. */
     private fun MpvPlayer.pixels(): IntArray {
         val pixels = IntArray(WIDTH * HEIGHT)
         renderer.draw { image ->
             val bitmap = Bitmap.makeFromImage(image)
-            for (y in 0 until HEIGHT) for (x in 0 until WIDTH) pixels[y * WIDTH + x] = bitmap.getColor(x, y)
+            for (y in 0 until HEIGHT) for (x in 0 until WIDTH) pixels[y * WIDTH + x] = bitmap.getColor(x, y) and 0xFFFFFF
             bitmap.close()
         }
         return pixels
