@@ -77,6 +77,8 @@ internal fun LevelSwipes(
     onVolume: (Int) -> Unit,
     /** The volume is swiped up while the player is muted. */
     onUnmute: () -> Unit,
+    /** A swipe begins (true) or is over. */
+    onSwiping: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -84,6 +86,7 @@ internal fun LevelSwipes(
     val currentMuted by rememberUpdatedState(muted)
     val currentOnVolume by rememberUpdatedState(onVolume)
     val currentOnUnmute by rememberUpdatedState(onUnmute)
+    val currentOnSwiping by rememberUpdatedState(onSwiping)
     var swiping by remember { mutableStateOf(false) }
     // Counted, as a flick may begin and end between two compositions, which see no change of [swiping] then.
     var swipes by remember { mutableStateOf(0) }
@@ -115,7 +118,12 @@ internal fun LevelSwipes(
             // No semantics here either: a full-size node would hide the controls from screen readers (see PlayerContent).
             Box(
                 Modifier.fillMaxSize().windowInsetsPadding(swipeEdges()).pointerInput(levels) {
-                    detectVerticalSwipes(onEnd = { swiping = false }) { start ->
+                    detectVerticalSwipes(
+                        onEnd = {
+                            swiping = false
+                            currentOnSwiping(false)
+                        },
+                    ) { start ->
                         val brightness = start.x < size.width / 2f
                         val level = startLevel(brightness)
                         // The whole range is about the height of the picture: the shorter side, whichever way the device is held.
@@ -124,6 +132,7 @@ internal fun LevelSwipes(
                         var unmuted = false
                         shown = ShownLevel(brightness, level)
                         swiping = true
+                        currentOnSwiping(true)
                         swipes++
                         return@detectVerticalSwipes { dy ->
                             travelled += dy

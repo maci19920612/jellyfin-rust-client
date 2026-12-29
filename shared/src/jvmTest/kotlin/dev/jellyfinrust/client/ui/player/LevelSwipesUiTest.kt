@@ -72,6 +72,8 @@ class LevelSwipesUiTest {
         PlayerUi(title = "Test Movie", player = PlayerState(status = PlayerStatus.Playing, positionMs = 60_000, durationMs = 600_000, volume = 40)),
     )
     private var shown by mutableStateOf(true)
+    private var activity = 0
+    private val swiping = mutableListOf<Boolean>()
 
     private fun ComposeUiTest.show(deviceVolume: DeviceLevel? = volume, edges: WindowInsets = WindowInsets(0), modifier: Modifier = Modifier) {
         val levels = SwipeLevels(brightness, deviceVolume)
@@ -81,7 +83,11 @@ class LevelSwipesUiTest {
                     if (shown) Box(modifier) {
                         PlayerContent(
                             ui, surface = {}, onAction = { actions += it }, onSeek = { seeks += it }, onVolume = { ownVolumes += it },
-                            onActivity = { ui = ui.copy(controlsVisible = true) },
+                            onActivity = {
+                                activity++
+                                ui = ui.copy(controlsVisible = true)
+                            },
+                            onLevelSwipe = { swiping += it },
                             swipeLevels = levels,
                         )
                     }
@@ -402,6 +408,81 @@ class LevelSwipesUiTest {
         assertEquals(AppIcons.BrightnessMedium, brightness(66))
         assertEquals(AppIcons.BrightnessHigh, brightness(67))
         assertEquals(AppIcons.BrightnessHigh, brightness(100))
+    }
+
+    @Test
+    fun theControlsGoDuringASwipeAndComeBackAfterIt() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.playPause").assertExists()
+        touch { dragUp(x = 0.25f, by = 0.2f) }
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        onNodeWithTag("player.close").assertDoesNotExist()
+        assertEquals(listOf(true), swiping)
+        touch { up() }
+        onNodeWithTag("player.playPause").assertExists()
+        assertEquals(listOf(true, false), swiping)
+    }
+
+    @Test
+    fun hiddenControlsStayHiddenThroughASwipe() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch { down(Offset(width * 0.25f, height * 0.5f)) }
+        assertEquals(0, activity, "not before it is known what the touch is")
+        touch { repeat(20) { moveBy(Offset(0f, -height * 0.01f)) } }
+        touch { up() }
+        assertTrue(brightness.sets > 0)
+        assertEquals(0, activity)
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        touch { click(Offset(width * 0.25f, height * 0.5f)) }
+        onNodeWithTag("player.playPause").assertExists()
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test
+    fun aDragToTheSideAndASecondFingerStillShowHiddenControls() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch {
+            down(Offset(width * 0.25f, height * 0.5f))
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        touch { up() }
+        ui = ui.copy(controlsVisible = false)
+        waitForIdle()
+        touch {
+            down(0, Offset(width * 0.25f, height * 0.5f))
+            down(1, Offset(width * 0.5f, height * 0.5f))
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        touch {
+            up(0)
+            up(1)
+        }
+    }
+
+    @Test
+    fun theMouseStillShowsHiddenControlsAtOnce() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        onNodeWithTag("screen.player").performMouseInput {
+            moveTo(Offset(width * 0.25f, height * 0.5f))
+            press()
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        onNodeWithTag("screen.player").performMouseInput { release() }
+    }
+
+    @Test
+    fun aSwipeBrokenOffByAnErrorEndsForTheControlsToo() = runComposeUiTest {
+        show()
+        touch { dragUp(x = 0.25f, by = 0.2f) }
+        ui = ui.copy(error = "It broke")
+        waitForIdle()
+        assertEquals(listOf(true, false), swiping)
+        onNodeWithTag("player.close").assertExists()
+        touch { up() }
     }
 
     @Test
