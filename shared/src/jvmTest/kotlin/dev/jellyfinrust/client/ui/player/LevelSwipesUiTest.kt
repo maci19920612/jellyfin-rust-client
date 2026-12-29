@@ -1,28 +1,39 @@
 package dev.jellyfinrust.client.ui.player
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.jellyfinrust.client.platform.DeviceLevel
 import dev.jellyfinrust.client.platform.ScreenBrightness
 import dev.jellyfinrust.client.platform.SwipeLevels
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.ui.theme.AppIcons
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import dev.jellyfinrust.client.ui.theme.JfColors
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,16 +72,22 @@ class LevelSwipesUiTest {
         PlayerUi(title = "Test Movie", player = PlayerState(status = PlayerStatus.Playing, positionMs = 60_000, durationMs = 600_000, volume = 40)),
     )
     private var shown by mutableStateOf(true)
+    private var activity = 0
+    private val swiping = mutableListOf<Boolean>()
 
-    private fun ComposeUiTest.show(deviceVolume: DeviceLevel? = volume, edges: WindowInsets = WindowInsets(0)) {
+    private fun ComposeUiTest.show(deviceVolume: DeviceLevel? = volume, edges: WindowInsets = WindowInsets(0), modifier: Modifier = Modifier) {
         val levels = SwipeLevels(brightness, deviceVolume)
         setContent {
             JellyfinTheme {
                 CompositionLocalProvider(LocalGestureInsets provides edges) {
-                    if (shown) {
+                    if (shown) Box(modifier) {
                         PlayerContent(
                             ui, surface = {}, onAction = { actions += it }, onSeek = { seeks += it }, onVolume = { ownVolumes += it },
-                            onActivity = { ui = ui.copy(controlsVisible = true) },
+                            onActivity = {
+                                activity++
+                                ui = ui.copy(controlsVisible = true)
+                            },
+                            onLevelSwipe = { swiping += it },
                             swipeLevels = levels,
                         )
                     }
@@ -328,6 +345,236 @@ class LevelSwipesUiTest {
         }
         assertTrue(ownVolumes.isEmpty())
         onNodeWithTag("player.level").assertDoesNotExist()
+    }
+
+    @Test
+    fun theLevelShowsOnTheSideOfTheSwipeHalfwayUp() = runComposeUiTest {
+        show(modifier = Modifier.size(800.dp, 400.dp))
+        touch { dragUp(x = 0.4f, by = 0.2f) }
+        val left = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
+        assertEquals(24f, left.left.value, 1f)
+        assertEquals(40f, left.width.value, 1f)
+        assertEquals(188f, left.height.value, 1f)
+        assertEquals(200f, (left.top + left.bottom).value / 2, 1f)
+        touch {
+            up()
+            dragUp(x = 0.6f, by = 0.2f)
+        }
+        val right = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
+        assertEquals(800f - 24f, right.right.value, 1f)
+        assertEquals(left.top.value, right.top.value, 1f)
+        touch { up() }
+    }
+
+    @Test
+    fun inALowWindowTheLevelIsLowerAndNotCutOff() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false) // they would cover all of it
+        show(modifier = Modifier.size(400.dp, 150.dp))
+        touch { dragUp(x = 0.25f, by = 0.2f) }
+        val pill = onNodeWithTag("player.level").getUnclippedBoundsInRoot()
+        assertEquals(16f, pill.top.value, 1f)
+        assertEquals(150f - 16f, pill.bottom.value, 1f)
+        touch { up() }
+    }
+
+    @Test
+    fun theColourFillsTheWholeWidthFromTheBottomUpToTheLevel() = runComposeUiTest {
+        show()
+        touch { dragUp(x = 0.75f, by = -0.18f) }
+        assertEquals(3, volume.step)
+        val pixels = onNodeWithTag("player.level").captureToImage().toPixelMap()
+        fun filled(x: Float, up: Float) = pixels[(pixels.width * x).toInt(), (pixels.height * (1 - up)).toInt()] == JfColors.Accent
+        for (x in listOf(0.03f, 0.5f, 0.97f)) {
+            assertTrue(filled(x, up = 0.28f), "at $x")
+            assertFalse(filled(x, up = 0.33f), "at $x")
+        }
+        touch { up() }
+    }
+
+    @Test
+    fun belowItsIconTheIndicatorHoldsNothingButTheColour() = runComposeUiTest {
+        show()
+        touch { dragUp(x = 0.75f, by = -0.18f) }
+        val pixels = onNodeWithTag("player.level").captureToImage().toPixelMap()
+        fun whites(rows: IntRange) = rows.sumOf { y -> (0 until pixels.width).count { x -> pixels[x, y].run { minOf(red, green, blue) } > 0.7f } }
+        val belowTheIcon = with(density) { 36.dp.roundToPx() }
+        assertTrue(whites(0 until belowTheIcon) > 0, "the icon is white")
+        assertEquals(0, whites(belowTheIcon until pixels.height), "no text: the semantics of the indicator would hide it from a test")
+        touch { up() }
+    }
+
+    @Test
+    fun theIconFollowsTheLevel() {
+        fun volume(percent: Int, muted: Boolean = false) = levelIcon(brightness = false, percent, muted)
+        assertEquals(AppIcons.VolumeOff, volume(0))
+        assertEquals(AppIcons.VolumeDown, volume(1))
+        assertEquals(AppIcons.VolumeDown, volume(50))
+        assertEquals(AppIcons.VolumeUp, volume(51))
+        assertEquals(AppIcons.VolumeUp, volume(100))
+        assertEquals(AppIcons.VolumeOff, volume(100, muted = true))
+        fun brightness(percent: Int) = levelIcon(brightness = true, percent, muted = true) // which is the sound's only
+        assertEquals(AppIcons.BrightnessLow, brightness(0))
+        assertEquals(AppIcons.BrightnessLow, brightness(33))
+        assertEquals(AppIcons.BrightnessMedium, brightness(34))
+        assertEquals(AppIcons.BrightnessMedium, brightness(66))
+        assertEquals(AppIcons.BrightnessHigh, brightness(67))
+        assertEquals(AppIcons.BrightnessHigh, brightness(100))
+    }
+
+    @Test
+    fun theControlsGoDuringASwipeAndComeBackAfterIt() = runComposeUiTest {
+        show()
+        onNodeWithTag("player.playPause").assertExists()
+        touch { dragUp(x = 0.25f, by = 0.2f) }
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        onNodeWithTag("player.close").assertDoesNotExist()
+        assertEquals(listOf(true), swiping)
+        touch { up() }
+        onNodeWithTag("player.playPause").assertExists()
+        assertEquals(listOf(true, false), swiping)
+    }
+
+    @Test
+    fun hiddenControlsStayHiddenThroughASwipe() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch { down(Offset(width * 0.25f, height * 0.5f)) }
+        assertEquals(0, activity, "not before it is known what the touch is")
+        touch { repeat(20) { moveBy(Offset(0f, -height * 0.01f)) } }
+        touch { up() }
+        assertTrue(brightness.sets > 0)
+        assertEquals(0, activity)
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        touch { click(Offset(width * 0.25f, height * 0.5f)) }
+        onNodeWithTag("player.playPause").assertExists()
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test
+    fun aDragToTheSideAndTwoFingersStillShowHiddenControls() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch {
+            down(Offset(width * 0.25f, height * 0.5f))
+            repeat(5) { moveBy(Offset(20f, 0f)) }
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        touch { up() }
+        ui = ui.copy(controlsVisible = false)
+        waitForIdle()
+        touch {
+            down(0, Offset(width * 0.25f, height * 0.5f))
+            down(1, Offset(width * 0.5f, height * 0.5f))
+        }
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        touch { up(0) }
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+        touch { up(1) }
+        onNodeWithTag("player.playPause").assertExists()
+        // Two fingers that move are no level swipe, which shows before they are lifted.
+        ui = ui.copy(controlsVisible = false)
+        waitForIdle()
+        touch {
+            down(0, Offset(width * 0.25f, height * 0.5f))
+            down(1, Offset(width * 0.5f, height * 0.5f))
+            repeat(5) {
+                updatePointerBy(0, Offset(0f, -20f))
+                updatePointerBy(1, Offset(0f, 20f))
+                move()
+            }
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        assertEquals(0, brightness.sets)
+        touch {
+            up(0)
+            up(1)
+        }
+    }
+
+    @Test
+    fun aFingerLeftOnThePictureAfterASwipeDoesNotShowHiddenControls() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch {
+            down(0, Offset(width * 0.25f, height * 0.5f))
+            repeat(10) { moveBy(0, Offset(0f, -10f)) }
+            down(1, Offset(width * 0.75f, height * 0.5f))
+            repeat(5) { moveBy(0, Offset(0f, -10f)) }
+            up(0)
+        }
+        assertEquals(listOf(true, false), swiping)
+        touch { repeat(5) { moveBy(1, Offset(3f, 3f)) } }
+        assertEquals(0, activity)
+        touch { up(1) }
+        assertEquals(0, activity)
+        // The next touch counts again.
+        touch { click(Offset(width * 0.25f, height * 0.5f)) }
+        onNodeWithTag("player.playPause").assertExists()
+    }
+
+    @Test
+    fun aThumbRestingAtTheEdgeDoesNotShowHiddenControlsWhenAnotherFingerSwipes() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        touch {
+            down(0, Offset(5f, height * 0.5f))
+            down(1, Offset(width * 0.75f, height * 0.5f))
+        }
+        assertEquals(0, activity)
+        touch {
+            repeat(10) { moveBy(1, Offset(0f, -20f)) }
+            up(1)
+            up(0)
+        }
+        assertTrue(volume.step > 5)
+        assertEquals(0, activity)
+        onNodeWithTag("player.playPause").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSwipeByAnotherFingerLeavesADragOnTheSeekBarItsControls() = runComposeUiTest {
+        show()
+        val bar = onNodeWithTag("player.seek").getBoundsInRoot()
+        val y = with(density) { ((bar.top + bar.bottom) / 2).toPx() }
+        touch {
+            down(0, Offset(width * 0.3f, y))
+            repeat(5) { moveBy(0, Offset(20f, 0f)) }
+        }
+        touch {
+            down(1, Offset(width * 0.25f, height * 0.4f))
+            repeat(10) { moveBy(1, Offset(0f, -10f)) }
+        }
+        assertTrue(brightness.sets > 0)
+        onNodeWithTag("player.seek").assertExists()
+        touch {
+            up(1)
+            repeat(5) { moveBy(0, Offset(20f, 0f)) }
+            up(0)
+        }
+        assertEquals(1, seeks.size)
+    }
+
+    @Test
+    fun theMouseStillShowsHiddenControlsAtOnce() = runComposeUiTest {
+        ui = ui.copy(controlsVisible = false)
+        show()
+        onNodeWithTag("screen.player").performMouseInput {
+            moveTo(Offset(width * 0.25f, height * 0.5f))
+            press()
+        }
+        onNodeWithTag("player.playPause").assertExists()
+        onNodeWithTag("screen.player").performMouseInput { release() }
+    }
+
+    @Test
+    fun aSwipeBrokenOffByAnErrorEndsForTheControlsToo() = runComposeUiTest {
+        show()
+        touch { dragUp(x = 0.25f, by = 0.2f) }
+        ui = ui.copy(error = "It broke")
+        waitForIdle()
+        assertEquals(listOf(true, false), swiping)
+        onNodeWithTag("player.close").assertExists()
+        touch { up() }
     }
 
     @Test

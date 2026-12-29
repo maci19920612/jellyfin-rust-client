@@ -87,6 +87,7 @@ fun PlayerScreen(
         onSeekBarActive = model::setSeekBarActive,
         onSleepTimer = model::setSleepTimer,
         onLock = model::setLocked,
+        onLevelSwipe = model::setLevelSwiping,
         positionMs = { position },
         swipeLevels = swipeLevels,
     )
@@ -111,6 +112,8 @@ fun PlayerContent(
     onMenuOpenChanged: (Boolean) -> Unit = {},
     onSeekBarActive: (Boolean) -> Unit = {},
     onSleepTimer: (Int?) -> Unit = {},
+    /** A swipe that changes one of [swipeLevels] begins (true) or is over; the controls are hidden meanwhile. */
+    onLevelSwipe: (Boolean) -> Unit = {},
     /** The playing position, read lazily; [ui]'s own is used when none is given. */
     positionMs: () -> Long = { ui.player.positionMs },
     /** What swipes up and down on the picture change; null for no such swipes. */
@@ -129,12 +132,17 @@ fun PlayerContent(
     val fullscreen by rememberUpdatedState(ui.fullscreen)
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnActivity by rememberUpdatedState(onActivity)
-    val controlsVisible by rememberUpdatedState(ui.controlsVisible)
+    var levelSwiping by remember { mutableStateOf(false) }
+    var seeking by remember { mutableStateOf(false) }
+    // Another finger may be on the seek bar, whose drag would end with the controls.
+    val showControls = ui.controlsVisible && (!levelSwiping || seeking)
+    val controlsVisible by rememberUpdatedState(showControls)
+    val swipes by rememberUpdatedState(swipeLevels != null && ui.error == null && !locked)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // A control that held focus (Tab, then Space) leaves with the controls, and focus would go
     // with it, taking the keys along: give it back to the player. The controls are the only other
     // focusable things here, so nothing else loses focus.
-    LaunchedEffect(ui.controlsVisible) { if (!ui.controlsVisible) focus.requestFocus() }
+    LaunchedEffect(showControls) { if (!showControls) focus.requestFocus() }
     // Likewise a previous or next button that was focused and is disabled by a switch. A control
     // the user focused stays focused, and an open audio or subtitle menu holds the focus itself.
     var focusInside by remember { mutableStateOf(false) }
@@ -155,11 +163,13 @@ fun PlayerContent(
             }
             .pointerInput(Unit) {
                 val pointer = PointerActivity()
+                val touch = TouchActivity(viewConfiguration.touchSlop)
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         val position = event.changes.firstOrNull()?.position
-                        if (position != null && pointer.isActivity(event.type, position)) currentOnActivity()
+                        val moved = position != null && pointer.isActivity(event.type, position)
+                        if (touch.isActivity(event, levelSwiping, mayBeSwipe = swipes && !controlsVisible) ?: moved) currentOnActivity()
                         // Clicking anywhere keeps the keys working after a menu took focus.
                         if (event.type == PointerEventType.Press) focus.requestFocus()
                     }
@@ -171,7 +181,7 @@ fun PlayerContent(
         // so a full-size node here would take every press meant for the controls.
         surface(Modifier.fillMaxSize())
         // As on the web: a tap on the picture shows hidden controls, and toggles play/pause when
-        // they were already shown. A press shows the controls itself (see above), so whether they
+        // they were already shown. The touch shows the controls itself (see above), so whether they
         // were shown is read when the press starts. The controls sit above this layer and take
         // their own taps.
         Box(
@@ -197,6 +207,10 @@ fun PlayerContent(
                 LevelSwipes(
                     swipeLevels, ui.player.volume, ui.player.muted, onVolume,
                     onUnmute = { onAction(PlayerAction.ToggleMute) },
+                    onSwiping = {
+                        levelSwiping = it
+                        onLevelSwipe(it)
+                    },
                     enabled = ui.error == null && !locked,
                 )
             }
@@ -213,7 +227,7 @@ fun PlayerContent(
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.
         ui.trickplay?.let { PreloadSheets(it, positionMs) }
         if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
-        if (ui.controlsVisible) {
+        if (showControls) {
             TitleBar(ui.title, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) { LockButton { onLock(true) } }
             PlayerControls(
                 ui, onAction, onSeek, onSelectAudio, onSelectSubtitle, onVolume,
@@ -222,7 +236,10 @@ fun PlayerContent(
                     menuOpen = open
                     onMenuOpenChanged(open)
                 },
-                onSeekBarActive = onSeekBarActive,
+                onSeekBarActive = { active ->
+                    seeking = active
+                    onSeekBarActive(active)
+                },
                 onSleepTimer = onSleepTimer,
                 positionMs = positionMs,
             )

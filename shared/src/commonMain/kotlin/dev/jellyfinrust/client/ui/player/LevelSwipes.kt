@@ -3,25 +3,20 @@ package dev.jellyfinrust.client.ui.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,10 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -43,7 +41,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.platform.SwipeLevels
 import dev.jellyfinrust.client.ui.theme.AppIcons
@@ -63,7 +60,7 @@ private fun swipeEdges(): WindowInsets =
 
 /**
  * Swipes up and down on the picture, as in VLC: on the left half they change the screen's
- * brightness, on the right half the volume, and an indicator shows the level. Only for fingers and
+ * brightness, on the right half the volume, and an indicator on that side shows the level. Only for fingers and
  * pens; a mouse drag does nothing.
  *
  * It goes inside the layer that takes the picture's taps, and takes only the drags it follows
@@ -80,6 +77,8 @@ internal fun LevelSwipes(
     onVolume: (Int) -> Unit,
     /** The volume is swiped up while the player is muted. */
     onUnmute: () -> Unit,
+    /** A swipe begins (true) or is over. */
+    onSwiping: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -87,6 +86,7 @@ internal fun LevelSwipes(
     val currentMuted by rememberUpdatedState(muted)
     val currentOnVolume by rememberUpdatedState(onVolume)
     val currentOnUnmute by rememberUpdatedState(onUnmute)
+    val currentOnSwiping by rememberUpdatedState(onSwiping)
     var swiping by remember { mutableStateOf(false) }
     // Counted, as a flick may begin and end between two compositions, which see no change of [swiping] then.
     var swipes by remember { mutableStateOf(0) }
@@ -118,7 +118,12 @@ internal fun LevelSwipes(
             // No semantics here either: a full-size node would hide the controls from screen readers (see PlayerContent).
             Box(
                 Modifier.fillMaxSize().windowInsetsPadding(swipeEdges()).pointerInput(levels) {
-                    detectVerticalSwipes(onEnd = { swiping = false }) { start ->
+                    detectVerticalSwipes(
+                        onEnd = {
+                            swiping = false
+                            currentOnSwiping(false)
+                        },
+                    ) { start ->
                         val brightness = start.x < size.width / 2f
                         val level = startLevel(brightness)
                         // The whole range is about the height of the picture: the shorter side, whichever way the device is held.
@@ -127,6 +132,7 @@ internal fun LevelSwipes(
                         var unmuted = false
                         shown = ShownLevel(brightness, level)
                         swiping = true
+                        currentOnSwiping(true)
                         swipes++
                         return@detectVerticalSwipes { dy ->
                             travelled += dy
@@ -141,7 +147,11 @@ internal fun LevelSwipes(
                 },
             )
         }
-        shown?.let { LevelIndicator(it, muted, Modifier.align(Alignment.TopCenter).padding(top = 72.dp)) }
+        shown?.let {
+            // On the side of the swipe. The app keeps the whole player clear of the system bars and the display cutout.
+            val side = if (it.brightness) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight
+            LevelIndicator(it, muted, Modifier.align(side).padding(horizontal = 24.dp, vertical = 16.dp))
+        }
     }
 }
 
@@ -208,27 +218,33 @@ private data class ShownLevel(val brightness: Boolean, val level: Float)
 @Composable
 private fun LevelIndicator(shown: ShownLevel, muted: Boolean, modifier: Modifier = Modifier) {
     val percent = (shown.level * 100).roundToInt()
-    val icon = when {
-        shown.brightness -> AppIcons.Brightness
-        muted || percent == 0 -> AppIcons.VolumeOff
-        else -> AppIcons.VolumeUp
-    }
-    Row(
-        modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 10.dp)
-            .clearAndSetSemantics {
-                testTag = "player.level"
-                contentDescription = "${if (shown.brightness) "Brightness" else "Volume"} $percent%"
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        modifier.width(40.dp).heightIn(max = 188.dp).fillMaxHeight().clip(CircleShape).background(EMPTY).clearAndSetSemantics {
+            testTag = "player.level"
+            contentDescription = "${if (shown.brightness) "Brightness" else "Volume"} $percent%"
+        },
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-        Box(Modifier.width(120.dp).height(4.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(2.dp))) {
-            Box(Modifier.fillMaxWidth(shown.level.coerceIn(0f, 1f)).fillMaxHeight().background(JfColors.Accent, RoundedCornerShape(2.dp)))
-        }
-        Text("$percent%", color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = 44.dp))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(shown.level.coerceIn(0f, 1f)).background(JfColors.Accent))
+        Icon(
+            levelIcon(shown.brightness, percent, muted), contentDescription = null, tint = Color.White,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).size(22.dp),
+        )
     }
 }
 
+/** The icon for a level of [percent]; [muted] is the sound's only. */
+internal fun levelIcon(brightness: Boolean, percent: Int, muted: Boolean): ImageVector = when {
+    brightness -> when {
+        percent <= 33 -> AppIcons.BrightnessLow
+        percent <= 66 -> AppIcons.BrightnessMedium
+        else -> AppIcons.BrightnessHigh
+    }
+    muted || percent == 0 -> AppIcons.VolumeOff
+    percent <= 50 -> AppIcons.VolumeDown
+    else -> AppIcons.VolumeUp
+}
+
+/** The part of the indicator above the level: grey, to be seen on the black beside a picture too. */
+private val EMPTY = Color(0xCC3A3A3A)
 private val MIN_EDGE = 24.dp
 private const val INDICATOR_LINGERS_MS = 700L

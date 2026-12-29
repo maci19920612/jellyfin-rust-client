@@ -213,6 +213,55 @@ class PlayerModelTest {
     }
 
     @Test
+    fun aLevelSwipeLeavesTheControlsAsTheyWereAndRestartsTheirTime() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(2_000)
+        m.setLevelSwiping(true)
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible) // the screen hides them meanwhile
+        m.setLevelSwiping(false)
+        advanceTimeBy(2_999)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(2)
+        assertFalse(m.ui.value.controlsVisible)
+        // Hidden before: neither the swipe nor what it changes shows them.
+        m.setLevelSwiping(true)
+        m.setVolume(30)
+        m.onAction(PlayerAction.ToggleMute)
+        m.setLevelSwiping(false)
+        runCurrent()
+        assertFalse(m.ui.value.controlsVisible)
+        // But what shows them for good does, once the swipe is over.
+        m.setLevelSwiping(true)
+        play(PlayerStatus.Paused)
+        runCurrent()
+        m.setLevelSwiping(false)
+        advanceTimeBy(10_000)
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun aPauseToBufferDuringALevelSwipeDoesNotHideTheControls() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing)
+        runCurrent()
+        m.setLevelSwiping(true)
+        play(PlayerStatus.Buffering)
+        runCurrent()
+        play(PlayerStatus.Playing)
+        advanceTimeBy(5_000)
+        m.setLevelSwiping(false)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(3_001)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
     fun aHeldHoverOrDragOnTheSeekBarKeepsTheControls() = runTest {
         val m = model()
         runCurrent()

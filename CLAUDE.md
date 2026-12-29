@@ -68,7 +68,8 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no
   sound and no hardware decoding: check both on a device.
-- Swipes up and down on the player's picture (`LevelSwipes`, touch only) change the brightness and the volume, through
+- Swipes up and down on the player's picture (`LevelSwipes`, touch only) change the brightness (left half) and the volume (right half), with
+  the level shown on that side and the controls hidden meanwhile (a finger shows hidden controls only once it is no such swipe), through
   `PlatformServices.swipeLevels`: the window's brightness and the device's media volume on Android; on iOS the screen's
   brightness, given back while the app is not active, and the player's own volume. The simulator's screen shows no brightness: check it on a device.
 - The player's lock (`PlayerLock.kt`, `PlayerUi.locked`) covers the picture with a layer that takes every touch and
