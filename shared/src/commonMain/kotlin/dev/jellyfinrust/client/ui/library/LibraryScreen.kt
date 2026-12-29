@@ -36,6 +36,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.components.EmptyView
@@ -100,8 +101,10 @@ fun LibraryContent(
     val insets = LocalContentInsets.current
     val direction = LocalLayoutDirection.current
     Column(Modifier.fillMaxSize().testTag("screen.library")) {
-        // Dragging the title moves the grid, so a swipe down that starts there refreshes as well.
-        Box(Modifier.fillMaxWidth().scrollable(gridState, Orientation.Vertical, reverseDirection = true)) {
+        Box(Modifier.fillMaxWidth()) {
+            // Dragging the title moves the grid, so a swipe down that starts there refreshes as well. Behind the
+            // text and without semantics: for a screen reader only the grid scrolls.
+            Box(Modifier.matchParentSize().clearAndSetSemantics {}.scrollable(gridState, Orientation.Vertical, reverseDirection = true))
             Text(name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp + insets.calculateStartPadding(direction), end = insets.calculateEndPadding(direction), top = 24.dp + insets.calculateTopPadding(), bottom = 8.dp))
         }
         LazyVerticalGrid(

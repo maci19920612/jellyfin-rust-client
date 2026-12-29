@@ -6,9 +6,11 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
@@ -143,6 +145,17 @@ class LibraryScreenUiTest {
         items = listOf(movie("new", "Newest")) + items
         swipeDownOn(hasText("Movies"))
         waitFor(hasTestTag("poster.Newest"))
+    }
+
+    @Test
+    fun theTitleMovesTheGridButIsNoListOfItsOwnForScreenReaders() = runComposeUiTest {
+        val model = showScreen()
+        waitFor(hasTestTag("poster.Movie 0"))
+        onAllNodes(hasScrollAction(), useUnmergedTree = true).assertCountEquals(1)
+        onNodeWithText("Movies").assertExists()
+        onNodeWithText("Movies").performMouseInput { moveTo(center); scroll(3f) }
+        waitForIdle()
+        assertTrue(model.gridState.canScrollBackward, "the wheel over the title does nothing")
     }
 
     @Test
