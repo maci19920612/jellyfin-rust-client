@@ -59,7 +59,8 @@ class UrlSessionDownloadsTest {
     private var port = 0
 
     @BeforeTest
-    fun serve() = runBlocking {
+    fun serve() {
+        // Not inside runBlocking: there it would be the scope's child, and runBlocking would wait for the server to end.
         server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             routing {
                 get("/file") { sendFile(call) }
@@ -67,7 +68,7 @@ class UrlSessionDownloadsTest {
             }
         }
         server.start(wait = false)
-        port = server.engine.resolvedConnectors().first().port
+        port = runBlocking { server.engine.resolvedConnectors().first().port }
     }
 
     @AfterTest
