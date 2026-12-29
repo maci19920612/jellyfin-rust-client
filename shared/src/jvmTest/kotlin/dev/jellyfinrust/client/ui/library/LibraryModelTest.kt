@@ -1,12 +1,22 @@
 package dev.jellyfinrust.client.ui.library
 
 import dev.jellyfinrust.client.api.ApiException
+import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.createHttpClient
+import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.ItemsByIdSource
 import dev.jellyfinrust.client.data.PageSource
+import dev.jellyfinrust.client.data.credentials
+import dev.jellyfinrust.client.playback.PlaybackReporter
+import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.WatchStateChanges
+import dev.jellyfinrust.client.testing.MockServer
+import dev.jellyfinrust.client.testing.inMemoryDb
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.series
+import dev.jellyfinrust.client.testing.testSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -587,6 +597,57 @@ class LibraryModelTest {
         answerGate.complete(Unit)
         runCurrent()
         assertEquals(7, m.state.value.items[3].userData?.playbackPositionTicks)
+    }
+
+    /** As the player's: it says through [changes] what a playback changes. */
+    private fun TestScope.reporter() = PlaybackReporter(
+        JellyfinApi(createHttpClient(MockServer().engine), ClientInfo("Mac", "d")) { testSession.credentials() },
+        inMemoryDb().playbackPositionDao(), Connectivity(backgroundScope, probe = { true }), { testSession }, { 0L }, ReportQueue(backgroundScope), changes,
+    )
+
+    private fun serverHas(position: Long) {
+        positions = mapOf("m3" to position)
+        serverItems = all.map { if (it.id == "m3") movie("m3", positionTicks = position) else it }
+    }
+
+    @Test
+    fun aRefreshThatEndsDuringPlaybackDoesNotHideWhereItStopped() = runTest {
+        answerGate = CompletableDeferred()
+        val m = pullable()
+        runCurrent()
+        m.refresh() // slow: its first page is still on its way when a movie is opened and played
+        runCurrent()
+        val reporter = reporter()
+        reporter.begin(movie("m3"), "ms", storeLocally = false, startPositionMs = 0)
+        serverHas(position = 1)
+        answerGate.complete(Unit)
+        runCurrent()
+        assertEquals(1, m.state.value.items[3].userData?.playbackPositionTicks)
+        serverHas(position = 99)
+        reporter.end(99, 100, ended = false)
+        m.onShown()
+        runCurrent()
+        assertEquals(99, m.state.value.items[3].userData?.playbackPositionTicks)
+    }
+
+    @Test
+    fun aRefreshWhoseCheckEndsDuringPlaybackDoesNotHideWhereItStopped() = runTest {
+        checkGate = CompletableDeferred()
+        val m = pullable()
+        runCurrent()
+        m.refresh() // still checking the server
+        runCurrent()
+        val reporter = reporter()
+        reporter.begin(movie("m3"), "ms", storeLocally = false, startPositionMs = 0)
+        serverHas(position = 1)
+        checkGate.complete(Unit)
+        runCurrent()
+        assertEquals(1, m.state.value.items[3].userData?.playbackPositionTicks)
+        serverHas(position = 99)
+        reporter.end(99, 100, ended = false)
+        m.onShown()
+        runCurrent()
+        assertEquals(99, m.state.value.items[3].userData?.playbackPositionTicks)
     }
 
     @Test

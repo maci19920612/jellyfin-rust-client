@@ -45,6 +45,8 @@ class PlaybackReporter(
 ) : PlaybackReporting {
     private class Playback(
         val itemId: String,
+        /** The items whose watch state it changes. */
+        val changed: List<String>,
         val mediaSourceId: String?,
         val storeLocally: Boolean,
         val playSessionId: String,
@@ -65,11 +67,12 @@ class PlaybackReporter(
     ) {
         val s = session() ?: return
         val playback = Playback(
-            item.id, mediaSourceId, storeLocally, playSessionId ?: Uuid.random().toHexString(), playMethod, s.serverId, s.userId,
+            item.id, listOfNotNull(item.id, item.seriesId), // a series poster shows its unplayed count
+            mediaSourceId, storeLocally, playSessionId ?: Uuid.random().toHexString(), playMethod, s.serverId, s.userId,
             (item.runTimeTicks ?: 0) / TICKS_PER_MS, s.credentials(),
         )
         current = playback
-        changes.record(listOfNotNull(item.id, item.seriesId)) // a series poster shows its unplayed count
+        changes.record(playback.changed)
         // The resume point, not where playback opens (a restart opens at 0): if nothing follows (the app
         // dies), a server's idle-session cleanup may store this position.
         queue.enqueue(playback) { send { api.reportStart(playback.report(startPositionMs, paused = false, stopping = false), playback.credentials) } }
@@ -87,6 +90,8 @@ class PlaybackReporter(
     override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
         val playback = current ?: return
         current = null
+        // Again: what a screen loaded while this played has the watch state of that moment.
+        changes.record(playback.changed)
         // Takes the place of a progress report still waiting; it carries the newer position.
         queue.enqueue(playback) {
             val synced = send { api.reportStopped(playback.report(positionMs, paused = false, stopping = true), playback.credentials) }

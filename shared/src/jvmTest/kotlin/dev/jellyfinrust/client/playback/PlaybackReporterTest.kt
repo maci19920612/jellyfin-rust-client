@@ -91,6 +91,21 @@ class PlaybackReporterTest {
     }
 
     @Test
+    fun theEndOfAPlaybackRecordsTheChangeAgain() = runTest {
+        // A screen that loaded something while it played has only the watch state of that moment.
+        val r = reporter()
+        r.begin(episode("e1", seriesId = "s1"), "ms1", storeLocally = false, startPositionMs = 0)
+        val during = changes.mark()
+        r.progress(10_000, 600_000, paused = false)
+        assertEquals(emptySet(), changes.changedSince(during))
+        r.end(20_000, 600_000, ended = false)
+        assertEquals(setOf("e1", "s1"), changes.changedSince(during))
+        val after = changes.mark()
+        r.end(20_000, 600_000, ended = false) // nothing plays any more
+        assertEquals(emptySet(), changes.changedSince(after))
+    }
+
+    @Test
     fun theStartReportCarriesWherePlaybackStarts() = runTest {
         // A server's idle-session cleanup may store the start report's position if nothing follows.
         val r = reporter()
