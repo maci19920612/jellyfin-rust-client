@@ -47,6 +47,13 @@ object AppIcons {
     val BrightnessLow by lazy { icon("BrightnessLow", SUN + SUN_CENTRE) }
     val BrightnessMedium by lazy { icon("BrightnessMedium", SUN + "M12 18V6c3.31 0 6 2.69 6 6s-2.69 6-6 6z") }
     val BrightnessHigh by lazy { icon("BrightnessHigh", SUN + SUN_CENTRE + "M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4z") }
+    val LockOpen by lazy {
+        icon(
+            "LockOpen",
+            "M12 17c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6-9h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6h1.9c0-1.71 1.39-3.1" +
+                " 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm0 12H6V10h12v10z",
+        )
+    }
     val Subtitles by lazy {
         icon(
             "Subtitles",
