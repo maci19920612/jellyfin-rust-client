@@ -28,6 +28,7 @@ import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.Trickplay
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.VideoPlayer
+import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.ui.details.episodeLabel
 import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlin.coroutines.ContinuationInterceptor
@@ -65,6 +66,8 @@ data class PlayerUi(
     val next: EpisodeLink? = null,
     /** The episode has ended and the one after it is still being looked up: the screen shows that something is on its way. */
     val waitsForNext: Boolean = false,
+    /** The episode has ended and the user is asked whether this one plays next; the screen shows the question in place of the player. */
+    val asksForNext: EpisodeLink? = null,
     /** The sheets of frames the seek bar previews a position with; null when there are none (also for a download). */
     val trickplay: Trickplay? = null,
     /** The server's audio and subtitle streams of the file, which name the menu's tracks as the web does. */
@@ -123,6 +126,8 @@ class PlayerModel(
     private val artwork: suspend (BaseItemDto) -> Artwork? = { null },
     /** Leaves the player screen when playback is over ([afterEnd]) or the system ends it ([RemoteCommand.Stop]): no screen may be there to do it. */
     private val leave: () -> Unit = {},
+    /** What the user wants to happen when an episode ends, asked at every end. */
+    private val afterEpisode: () -> AfterEpisode = { AfterEpisode.PlayNext },
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -281,13 +286,17 @@ class PlayerModel(
         showNowPlaying() // also when nothing on screen changed with it: controls that came back after a failure show nothing yet
     }
 
+    /** The media controls are there again after they were taken away, unless the player was closed. */
+    private fun reopenControls() {
+        if (controls != null || controlsClosed) return
+        closeLeaving() // one playback is shown at a time: the one that is over makes way now
+        controls = mediaControls.open(::onRemoteCommand)
+    }
+
     /** The media controls show [item] from now on; its picture follows when it has loaded. A restarted stream's item keeps the one it has. */
     private fun showInControls(item: BaseItemDto) {
         // A failure took them away, and the user started something from the player screen: they are back with what plays.
-        if (controls == null && !controlsClosed) {
-            closeLeaving() // one playback is shown at a time: the one that failed makes way now
-            controls = mediaControls.open(::onRemoteCommand)
-        }
+        reopenControls()
         if (shownItem?.id == item.id) return
         shownItem = item
         shownArtwork = null
@@ -306,7 +315,7 @@ class PlayerModel(
         val next = nowPlaying(
             item, shownArtwork, ui.player, failed = ui.error != null,
             starting = switchJob?.isActive == true || reopenJob?.isActive == true || opening,
-            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = !asleep && afterEnd(nextEpisode, lookupRetried, cutShort).goesOn,
+            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = !asleep && whatFollows().goesOn,
         )
         val now = sleepClock()
         if (!mediaControlsOutdated(shown, now - shownAtMs, next)) return
@@ -325,7 +334,7 @@ class PlayerModel(
     }
 
     /**
-     * Playback is over (nothing follows its end), or the system ends it (the app was removed from the
+     * Playback is over (its end, with nothing to follow or nothing wanted), or the system ends it (the app was removed from the
      * recent apps): as [close], and no screen may be there to leave the player. The media controls are
      * what keeps the app alive now, so they stay until the stop report has reached the server (see
      * [takeControlsAway]).
@@ -366,7 +375,7 @@ class PlayerModel(
     }
 
     /**
-     * Nothing plays and nothing will by itself (the end, a failure, the sleep timer, the system's stop), so the
+     * Nothing plays and nothing will by itself (the end, the question at an episode's end, a failure, the sleep timer, the system's stop), so the
      * media controls go away now and not with the screen: the app may be in the background, where
      * they would offer a play button that does nothing and keep the app alive. But there they are
      * also all that keeps the app alive (and on the network) while the stop report is on its way: so
@@ -425,12 +434,15 @@ class PlayerModel(
         }
     }
 
+    private fun whatFollows(): AfterEnd = afterEnd(nextEpisode, lookupRetried, cutShort, afterEpisode())
+
     /** What played has come to its end, or the lookup that was waited for there is over: does what [afterEnd] says. */
     private fun goOnAfterEnd() {
         val item = playing?.item ?: return // the end of the one that is being left for another, or for the same stream again
         if (asleep) return // the sleep timer ends the playback itself
-        when (val then = afterEnd(nextEpisode, lookupRetried, cutShort)) {
+        when (val then = whatFollows()) {
             is AfterEnd.PlayNext -> switchTo(then.link) // plays on, as the web player does
+            is AfterEnd.Ask -> askForNext(then.link)
             AfterEnd.Wait -> current.update { it.copy(waitsForNext = true) }
             AfterEnd.LookUpAgain -> {
                 lookupRetried = true
@@ -440,6 +452,31 @@ class PlayerModel(
             AfterEnd.Leave -> stopAndLeave()
             AfterEnd.Stay -> current.update { it.copy(waitsForNext = false) }
         }
+    }
+
+    /**
+     * Playback stops here, and the user is asked whether [link] plays. Nothing goes on by itself, on screen or in the
+     * background, so the media controls go away ([takeControlsAway]); they come back with the answer ([playAskedFor]).
+     * The question waits for as long as the app lives. A sleep timer that runs out meanwhile has nothing to stop ([fallAsleep]).
+     */
+    private fun askForNext(link: EpisodeLink) {
+        neighboursJob?.cancel()
+        playing = null // it is over: whatever the player still says of it starts nothing again
+        created.value?.stop() // it may be a long wait: on Android the decoder and the device's sound are given back meanwhile
+        current.update { it.copy(waitsForNext = false, asksForNext = link) }
+        takeControlsAway()
+    }
+
+    /**
+     * The user answered the question ([PlayerUi.asksForNext]) with yes; for no, the screen closes the player. The media
+     * controls are back at once and not when the episode has loaded: the app is on screen now, and may be left before that.
+     */
+    fun playAskedFor() {
+        val next = current.value.asksForNext ?: return
+        // It ran out while the app was suspended with the question open, and hasn't noticed yet: it isn't meant for what begins now.
+        if (sleepTimer.deadlineMs.value?.let { it <= sleepClock() } == true) sleepTimer.cancel()
+        reopenControls()
+        switchTo(next)
     }
 
     /**
@@ -465,7 +502,7 @@ class PlayerModel(
         lastLoadedPositionMs = null
         currentId = link.id
         player.stop()
-        current.update { it.copy(previous = null, next = null, waitsForNext = false, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
+        current.update { it.copy(previous = null, next = null, waitsForNext = false, asksForNext = null, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
                 resolver.resolveWith(link.id, PlaybackChoice(startPositionMs = 0)) // a transcode starts at 0 too, not at the episode's resume point
@@ -804,8 +841,11 @@ class PlayerModel(
     /**
      * The timer ran out: stop playback and send its stop report (waiting for it, with the media controls kept
      * meanwhile: the app may be in the background), then exit the app, or leave the player where it can't.
+     * Nothing happens while the user is asked for the next episode: nothing plays, and in the background Android and iOS may
+     * have suspended the app then, so this would close it in front of the user who opens it again.
      */
     private suspend fun fallAsleep() {
+        if (current.value.asksForNext != null) return
         asleep = true
         switchJob?.cancel()
         reopenJob?.cancel()

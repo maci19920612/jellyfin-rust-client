@@ -65,6 +65,14 @@ fun PlayerScreen(
     val currentOnClose by rememberUpdatedState(onClose)
     // The sleep timer ended playback and the app didn't exit: leave the player.
     LaunchedEffect(ui.sleepExpired) { if (ui.sleepExpired) currentOnClose() }
+    // In place of the player and its picture, which is what keeps the screen on.
+    val asked = ui.asksForNext
+    if (asked != null) {
+        return NextEpisodeQuestion(
+            asked, onPlay = model::playAskedFor, onExit = { model.close(); onClose() },
+            fullscreen = ui.fullscreen, onToggleFullscreen = { model.onAction(PlayerAction.ToggleFullscreen) },
+        )
+    }
     PlayerContent(
         ui = ui,
         surface = { modifier -> player?.let { surface(it, modifier) } },

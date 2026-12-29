@@ -1,11 +1,13 @@
 package dev.jellyfinrust.client.ui.theme
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +85,15 @@ private val JfShapes = Shapes(
     large = RoundedCornerShape(8.dp),
 )
 
+/**
+ * With [overscrollEffects], lists, scrolling screens and menus show the platform's effect at their end (stretch, glow or bounce);
+ * without, none. Text fields on iOS always bounce when their text is wider than they are: Compose gives no way to change that.
+ */
 @Composable
-fun JellyfinTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = JfColorScheme, typography = JfTypography, shapes = JfShapes, content = content)
+fun JellyfinTheme(overscrollEffects: Boolean = false, content: @Composable () -> Unit) {
+    // Every list, scrolling screen and menu below takes its effect from here, also one already shown when this changes.
+    val overscroll = LocalOverscrollFactory.current.takeIf { overscrollEffects }
+    CompositionLocalProvider(LocalOverscrollFactory provides overscroll) {
+        MaterialTheme(colorScheme = JfColorScheme, typography = JfTypography, shapes = JfShapes, content = content)
+    }
 }

@@ -112,6 +112,22 @@ class AppInsetsUiTest {
     }
 
     @Test
+    fun onAWideWindowTheNameOfASettingsScreenIsBelowTheStatusBarAndItsListRightUnderIt() = runComposeUiTest {
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        app(1000, 700)
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        for ((route, first) in listOf(Route.Settings to "settings.afterEpisode", Route.AfterEpisodeSetting to "settings.afterEpisode.PlayNext")) {
+            runOnIdle { graph.navigator.push(route) }
+            val title = onNodeWithTag("screen.title").getUnclippedBoundsInRoot() // the only one
+            assertTrue(title.top >= 50.dp, "the name is under the status bar: ${title.top}")
+            val gap = onNodeWithTag(first).getUnclippedBoundsInRoot().top - title.bottom
+            assertTrue(gap >= 0.dp && gap < 30.dp, "the list starts $gap below the name")
+            val back = onNodeWithTag("nav.back").getUnclippedBoundsInRoot()
+            assertTrue(back.right <= title.left && back.top < title.bottom && back.bottom > title.top, "$back is not beside $title")
+        }
+    }
+
+    @Test
     fun theKeyboardIsNotPaddedTwiceOnLogin() = runComposeUiTest {
         // The keyboard's 300 dp is in the app insets and in the keyboard insets: the screen pads it once, outside its scroll area.
         app(400, 700, appInsets = withKeyboard, ime = WindowInsets(bottom = 300.dp))

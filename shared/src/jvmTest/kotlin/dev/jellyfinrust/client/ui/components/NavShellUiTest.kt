@@ -3,46 +3,51 @@ package dev.jellyfinrust.client.ui.components
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.down
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.moveTo
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.up
-import kotlinx.coroutines.runBlocking
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.height
-import kotlin.test.assertTrue
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.up
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import dev.jellyfinrust.client.AppInfo
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 @OptIn(ExperimentalTestApi::class)
 class NavShellUiTest {
@@ -52,10 +57,11 @@ class NavShellUiTest {
 
     private val contentInsets = mutableStateOf(PaddingValues(0.dp))
 
-    private fun ComposeUiTest.shell(width: Int, insets: WindowInsets = WindowInsets(0), topLevel: Boolean = true) = setContent {
+    private fun ComposeUiTest.shell(width: Int, insets: WindowInsets = WindowInsets(0), topLevel: Boolean = true, title: String? = null) = setContent {
         JellyfinTheme {
             Box(Modifier.size(width.dp, 700.dp)) {
                 NavShell(
+                    title = title,
                     insets = insets,
                     topLevel = topLevel,
                     backHandler = { enabled, onBack -> backEnabled.value = enabled; back.value = onBack },
@@ -86,6 +92,38 @@ class NavShellUiTest {
         onNodeWithTag("sidebar").assertDoesNotExist()
         onNodeWithTag("bar.extra").assertExists()
         onNodeWithTag("content").assertExists()
+    }
+
+    @Test
+    fun aScreensNameTakesThePlaceOfTheAppsNameInTheNarrowBar() = runComposeUiTest {
+        shell(400, title = "Settings")
+        onNodeWithTag("nav.menu").assertExists()
+        onNodeWithTag("screen.title").assertTextEquals("Settings").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        onNodeWithText(AppInfo.NAME).assertDoesNotExist()
+    }
+
+    @Test
+    fun aDeeperScreensNameIsInTheNarrowBarToo() = runComposeUiTest {
+        shell(400, topLevel = false, title = "When an episode ends")
+        onNodeWithTag("nav.menu").assertDoesNotExist()
+        onNodeWithTag("screen.title").assertExists()
+    }
+
+    @Test
+    fun withoutANameTheNarrowBarShowsTheApps() = runComposeUiTest {
+        shell(400)
+        onNodeWithText(AppInfo.NAME).assertExists()
+        onNodeWithTag("screen.title").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLongNameWrapsInsideTheBarWhichGrowsWithIt() = runComposeUiTest {
+        shell(300, title = "A name that is much too long for the bar of a very narrow window, however small its letters are")
+        val bar = onNodeWithTag("nav.bar").getUnclippedBoundsInRoot()
+        val name = onNodeWithTag("screen.title").getUnclippedBoundsInRoot()
+        assertTrue(name.right <= bar.right && name.top >= bar.top && name.bottom <= bar.bottom, "$name is not in $bar")
+        assertTrue(bar.bottom - bar.top > 48.dp, "$bar")
+        assertTrue(onNodeWithTag("content").getUnclippedBoundsInRoot().top >= bar.bottom)
     }
 
     @Test

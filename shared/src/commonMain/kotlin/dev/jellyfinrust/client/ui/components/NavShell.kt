@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -42,6 +44,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Alignment
@@ -61,13 +65,14 @@ import kotlinx.coroutines.launch
  * permanent) and the [insets] to keep clear of. [content] is told whether the window is narrow, and
  * finds what it must keep clear of in [LocalContentInsets]: the shell's own bar and column already
  * keep clear of the top and the side they sit on. [barExtra] sits in the narrow bar after the
- * hamburger, for the screen's back button.
+ * hamburger, for the screen's back button; [title] is the screen's name, for one that has no title of its own.
  */
 @Composable
 fun NavShell(
     navigation: @Composable (modifier: Modifier, close: () -> Unit, insets: WindowInsets) -> Unit,
     modifier: Modifier = Modifier,
     barExtra: @Composable () -> Unit = {},
+    title: String? = null,
     /** Whether this is a screen the navigation leads to. Narrow windows show the hamburger, and let the drawer be swiped open, only there. */
     topLevel: Boolean = true,
     insets: WindowInsets = appInsets(),
@@ -124,7 +129,7 @@ fun NavShell(
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-                        .height(48.dp).padding(horizontal = 4.dp).testTag("nav.bar"),
+                        .then(if (title != null) Modifier.heightIn(min = 48.dp) else Modifier.height(48.dp)).padding(horizontal = 4.dp).testTag("nav.bar"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (topLevel) {
@@ -135,9 +140,12 @@ fun NavShell(
                             Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu")
                         }
                     }
-                    barExtra()
-                    // Deeper screens show only the way back.
-                    if (topLevel) {
+                    // A name starts at the same place on every screen that has one: after a button as wide as the menu's.
+                    if (title != null && !topLevel) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { barExtra() } else barExtra()
+                    // Deeper screens show only the way back, and their name if they gave it.
+                    if (title != null) {
+                        ScreenTitle(title, Modifier.weight(1f).padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp))
+                    } else if (topLevel) {
                         Text(
                             AppInfo.NAME,
                             style = MaterialTheme.typography.titleMedium,
@@ -156,3 +164,14 @@ fun NavShell(
         }
     }
 }
+
+/** A screen's name in the bar above it. A long one, or large text, takes a second line. */
+@Composable
+fun ScreenTitle(title: String, modifier: Modifier = Modifier) = Text(
+    title,
+    style = MaterialTheme.typography.titleLarge,
+    fontWeight = FontWeight.SemiBold,
+    maxLines = 2,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier.semantics { heading() }.testTag("screen.title"),
+)
