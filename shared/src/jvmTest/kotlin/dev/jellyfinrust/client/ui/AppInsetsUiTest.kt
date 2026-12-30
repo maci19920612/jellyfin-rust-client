@@ -12,6 +12,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -138,6 +139,27 @@ class AppInsetsUiTest {
             val back = onNodeWithTag("nav.back").getUnclippedBoundsInRoot()
             assertTrue(back.right <= title.left && back.top < title.bottom && back.bottom > title.top, "$back is not beside $title")
         }
+    }
+
+    @Test
+    fun onAWideWindowTheOfflineIndicatorTakesTheTopInsetAndHomeUnderItIsNotPaddedAgain() = runComposeUiTest {
+        server.json("/Users/u1/Items/Resume", """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie"}],"TotalRecordCount":1}""")
+        runBlocking {
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            graph.start()
+        }
+        app(1000, 700)
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Continue Watching")).fetchSemanticsNodes().isNotEmpty() }
+        val online = onNodeWithText("Continue Watching").getUnclippedBoundsInRoot().top
+        // Home is loaded and stays on screen when the server goes.
+        for (path in listOf("/System/Info/Public", "/UserViews", "/Users/u1/Items/Resume")) server.on(path) { throw java.io.IOException("offline") }
+        graph.connectivity.reportFailure()
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Offline mode", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0.dp, onNodeWithTag("offline.region").getUnclippedBoundsInRoot().top) // its background, behind the status bar
+        val text = onNodeWithText("Offline mode", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(text.top >= 50.dp, "the text is under the status bar: ${text.top}")
+        val moved = onNodeWithText("Continue Watching").getUnclippedBoundsInRoot().top - online
+        assertTrue(moved > 0.dp && moved < 50.dp, "Home moved by $moved: the top inset was applied twice")
     }
 
     @Test

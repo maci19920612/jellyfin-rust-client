@@ -4,6 +4,8 @@ import dev.jellyfinrust.client.api.ApiException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -220,5 +222,34 @@ class ConnectivityTest {
         hangNext = true
         assertEquals(true, c.check()) // the retry at 30 s is answered, this one never
         assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun aProbeThatHungOnTheDeadConnectionDoesNotUndoALaterSuccess() = runTest {
+        var calls = 0
+        val c = Connectivity(backgroundScope, probe = {
+            calls++
+            if (calls == 1) { delay(10_000); false } else true
+        })
+        val seen = mutableListOf<ConnectionState>()
+        backgroundScope.launch { c.state.collect { seen += it } }
+        c.start()
+        advanceTimeBy(5_000)
+        c.guard { } // the network is back, and a call gets through
+        advanceTimeBy(5_001) // the first probe gives up only now
+        runCurrent()
+        assertEquals(2, calls) // asked again at once
+        assertEquals(listOf(ConnectionState.Unknown, ConnectionState.Online), seen)
+    }
+
+    @Test
+    fun aServerThatGoesRightAfterAnAnswerIsStillNoticed() = runTest {
+        val c = Connectivity(backgroundScope, probe = { delay(1_000); false })
+        c.start()
+        advanceTimeBy(500)
+        c.guard { }
+        advanceTimeBy(1_501) // the first probe is out of date; the next one has no success to doubt it
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
     }
 }
