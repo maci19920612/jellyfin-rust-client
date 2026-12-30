@@ -1025,7 +1025,7 @@ class AppUiTest {
     @Test
     fun offlineTheLibraryListsTheDownloadedMovieFirstAndOnlineInItsPlace() = runComposeUiTest {
         // 60 movies in two pages; the downloaded one is on the second, which the grid doesn't load by itself.
-        val movies = (0 until 60).map { BaseItemDto(id = "m$it", name = "Movie $it", type = "Movie") }
+        var movies = (0 until 60).map { BaseItemDto(id = "m$it", name = "Movie $it", type = "Movie") }
         val bytes = ByteArray(1_000)
         server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
         server.json("/Users/u1/Items/Latest", "[]")
@@ -1066,5 +1066,24 @@ class AppUiTest {
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("library.available")).fetchSemanticsNodes().isEmpty() }
         onNodeWithTag("poster.Movie 0").assertIsDisplayed().assertIsEnabled()
         onNodeWithTag("poster.Movie 55").assertDoesNotExist()
+
+        // Offline again, and swiped down: first with the server still away, then with it back and a movie more.
+        server.on("/System/Info/Public") { throw java.io.IOException("offline") }
+        graph.connectivity.reportFailure()
+        waitForTag("library.available")
+        fun checked() = server.requests.count { it.url.encodedPath == "/System/Info/Public" }
+        fun swipe() = onNodeWithTag("library.available").performTouchInput { swipeDown(startY = 5f, endY = 500f) }
+        val checks = checked()
+        swipe()
+        waitUntil(timeoutMillis = 10_000) { checked() > checks }
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Movie 55").assertIsDisplayed().assertIsEnabled()
+        server.publicInfo()
+        movies = listOf(BaseItemDto(id = "new", name = "Newest", type = "Movie")) + movies
+        swipe()
+        waitForTag("poster.Newest")
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("library.available")).fetchSemanticsNodes().isEmpty() }
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Newest").assertIsDisplayed().assertIsEnabled()
     }
 }

@@ -21,6 +21,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ItemsResult
+import kotlinx.coroutines.flow.MutableStateFlow
+import dev.jellyfinrust.client.api.BaseItemDto
 import kotlinx.io.IOException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -122,10 +124,13 @@ class LibraryScreenUiTest {
     /** How often a refresh asked whether the server is there. */
     private var checks = 0
 
+    /** What is available offline; empty is online. */
+    private val offline = MutableStateFlow(emptyList<BaseItemDto>())
+
     private fun ComposeUiTest.showScreen(): LibraryModel {
         val model = LibraryModel(
             { _, _, start, limit -> requests++; if (up) ItemsResult(items.drop(start).take(limit), items.size, start) else throw ApiException.Network(IOException("x")) },
-            "l1", "movies", checkServer = { checks++; up },
+            "l1", "movies", checkServer = { checks++; up }, available = offline,
         )
         setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { LibraryScreen("Movies", model, { null }, {}) } } }
         return model
@@ -361,5 +366,102 @@ class LibraryScreenUiTest {
         }
         assertEquals(listOf(0, 50, 100, 150), starts)
         onNodeWithTag("poster.Movie 199").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFailedSwipeLeavesTheGroupsAndOneThatFindsTheServerShowsWhatIsNewFirst() = runComposeUiTest {
+        offline.value = listOf(items[40], movie("m90", "Movie 90"))
+        showScreen()
+        waitFor(hasTestTag("library.available"))
+        waitFor(hasTestTag("poster.Movie 0"))
+        up = false
+        for ((i, from) in listOf(hasTestTag("library.available"), hasText("Movies"), hasTestTag("library.unavailable")).withIndex()) {
+            onNode(from).performTouchInput { swipeDown(startY = 5f, endY = 500f) }
+            waitUntil { checks == i + 1 }
+            waitFor(hasTestTag("refresh.idle"))
+            onNodeWithTag("library.available").assertIsDisplayed()
+            onNodeWithTag("poster.Movie 90").assertIsDisplayed()
+            onNodeWithTag("poster.Movie 0").assertIsDisplayed()
+            onNodeWithText("Retry").assertDoesNotExist()
+        }
+        // The server is back with something new; its page lands while the groups still show.
+        up = true
+        items = listOf(movie("new", "Newest")) + items
+        onNodeWithTag("library.available").performTouchInput { swipeDown(startY = 5f, endY = 500f) }
+        waitFor(hasTestTag("poster.Newest"))
+        onNodeWithTag("library.available").assertIsDisplayed()
+        offline.value = emptyList()
+        waitUntil { onAllNodesWithTag("library.available").fetchSemanticsNodes().isEmpty() }
+        onNodeWithTag("poster.Newest").assertIsDisplayed()
+        onNodeWithTag("poster.Movie 90").assertDoesNotExist()
+        waitFor(hasTestTag("refresh.idle"))
+    }
+
+    @Test
+    fun theGroupsGoingBeforeTheRefreshedPageLandsShowsWhatIsNewToo() = runComposeUiTest {
+        var state by mutableStateOf(LibraryState(movies, available = listOf(movies[40])))
+        showGrid(LazyGridState()) { state }
+        waitForIdle()
+        state = state.copy(available = emptyList())
+        waitForIdle()
+        state = LibraryState(listOf(movie("new", "Newest")) + movies)
+        waitForIdle()
+        onNodeWithTag("poster.Newest").assertIsDisplayed()
+        // And both at once.
+        state = LibraryState(movies, available = listOf(movies[40]))
+        waitForIdle()
+        state = LibraryState(listOf(movie("new", "Newest")) + movies)
+        waitForIdle()
+        onNodeWithTag("poster.Newest").assertIsDisplayed()
+    }
+
+    @Test
+    fun pagingGoesOnFromARefreshedListWithGroups() = runComposeUiTest {
+        items = (0 until 120).map { movie("m$it", "Movie $it") }
+        offline.value = items.drop(100)
+        val model = showScreen()
+        waitFor(hasTestTag("library.available"))
+        repeat(4) {
+            onNodeWithTag("library.grid").performScrollToIndex(model.state.value.groups().size - 1)
+            waitForIdle()
+        }
+        assertEquals(120, model.state.value.items.size)
+        onNodeWithTag("library.grid").performScrollToIndex(0)
+        requests = 0
+        swipeDownOn(hasTestTag("library.grid"))
+        waitUntil { model.state.value.items.size == 50 }
+        waitFor(hasTestTag("refresh.idle"))
+        assertEquals(1, requests, "the top is not near the end")
+        repeat(4) {
+            onNodeWithTag("library.grid").performScrollToIndex(model.state.value.groups().size - 1)
+            waitForIdle()
+        }
+        assertEquals(3, requests)
+        assertEquals(items, model.state.value.items)
+        assertTrue(model.state.value.endReached)
+    }
+
+    @Test
+    fun aDownloadDeletedOrFinishedWhileTheListIsOpenMovesItsPosterOnly() = runComposeUiTest {
+        var state by mutableStateOf(LibraryState(movies, available = listOf(movies[2], movies[4])))
+        val grid = LazyGridState()
+        showGrid(grid) { state }
+        runOnIdle { grid.requestScrollToItem(30, 25) }
+        waitForIdle()
+        for (available in listOf(listOf(movies[4]), listOf(movies[4], movies[6], movies[50]), emptyList())) {
+            // The first poster in view; those after it can move by a row, as the columns shift.
+            val first = grid.layoutInfo.visibleItemsInfo.first()
+            state = state.copy(available = available)
+            waitForIdle()
+            assertEquals(first.offset.y, grid.layoutInfo.visibleItemsInfo.single { it.key == first.key }.offset.y, "with ${available.map { it.id }}")
+        }
+        onNodeWithTag("library.grid").performScrollToIndex(0)
+        state = state.copy(available = listOf(movies[4]))
+        waitForIdle()
+        onNodeWithTag("library.available").assertIsDisplayed()
+        state = state.copy(available = emptyList()) // the last one deleted
+        waitForIdle()
+        onNodeWithTag("library.unavailable").assertDoesNotExist()
+        onNodeWithTag("poster.Movie 0").assertIsDisplayed()
     }
 }
