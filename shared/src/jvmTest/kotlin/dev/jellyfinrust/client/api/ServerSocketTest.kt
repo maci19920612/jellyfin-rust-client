@@ -1,10 +1,13 @@
 package dev.jellyfinrust.client.api
 
 import dev.jellyfinrust.client.testing.SocketServer
+import dev.jellyfinrust.client.playback.SESSIONS_START
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -44,8 +47,27 @@ class ServerSocketTest {
     @Test
     fun sendsKeepAlives() = runBlocking {
         val listening = async { api.listen(keepAliveMs = 50, silenceMs = 5_000) {} }
-        repeat(2) { assertEquals("""{"MessageType":"KeepAlive"}""", kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { server.received.poll(5, TimeUnit.SECONDS) }) }
+        repeat(2) { assertEquals("""{"MessageType":"KeepAlive"}""", withContext(Dispatchers.IO) { server.received.poll(5, TimeUnit.SECONDS) }) }
         listening.cancel()
+    }
+
+    @Test
+    fun theFirstMessageGoesBeforeEverythingElse() = runBlocking {
+        val listening = async { api.listen(keepAliveMs = 50, silenceMs = 5_000, first = SESSIONS_START) {} }
+        val received = withContext(Dispatchers.IO) { List(2) { server.received.poll(5, TimeUnit.SECONDS) } }
+        assertEquals(listOf("""{"MessageType":"SessionsStart","Data":"0,1000"}""", """{"MessageType":"KeepAlive"}"""), received)
+        listening.cancel()
+    }
+
+    @Test
+    fun aListenerThatIsCancelledClosesTheConnection() = runBlocking {
+        repeat(2) { n -> // the server takes the second only when the first is closed
+            val open = CompletableDeferred<Unit>()
+            val listening = async { api.listen({ open.complete(Unit) }) {} }
+            withTimeout(5_000) { open.await() }
+            assertEquals(n + 1, server.requests.size)
+            listening.cancel()
+        }
     }
 
     @Test

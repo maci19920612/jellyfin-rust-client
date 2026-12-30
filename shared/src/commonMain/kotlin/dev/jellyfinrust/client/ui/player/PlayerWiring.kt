@@ -7,7 +7,7 @@ import dev.jellyfinrust.client.playback.Artwork
 import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.RemotePlayback
 import dev.jellyfinrust.client.playback.artworkUrl
-import dev.jellyfinrust.client.playback.commandsFrom
+import dev.jellyfinrust.client.playback.fromSocket
 import dev.jellyfinrust.client.playback.playstateCommand
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
@@ -87,10 +87,10 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
         afterEpisode = { graph.settings.afterEpisode.value.value },
         takeOver = from?.let { { graph.playbackTransfer.takeOver(it) } },
-        commands = commandsFrom { onOpen, onCommand ->
+        commands = fromSocket { onOpen, onCommand ->
             graph.connectivity.state.first { it != ConnectionState.Offline } // a download plays on without the server
             // The start goes first: a stop meant for the playback before this one is then no longer sent.
-            if (!reporter.awaitStart()) return@commandsFrom
+            if (!reporter.awaitStart()) return@fromSocket
             graph.api.listen(onOpen) { message -> playstateCommand(message)?.let { onCommand(it) } }
         },
     )

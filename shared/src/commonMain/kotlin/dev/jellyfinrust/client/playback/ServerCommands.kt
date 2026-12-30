@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.playback
 
 import dev.jellyfinrust.client.api.ApiJson
+import dev.jellyfinrust.client.api.SessionInfoDto
 import dev.jellyfinrust.client.ui.player.FAST_FORWARD_MS
 import dev.jellyfinrust.client.ui.player.REWIND_MS
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 
 /** A message on the server's WebSocket. */
@@ -59,13 +61,25 @@ fun playstateCommand(message: String): RemoteCommand? {
     }
 }
 
+/** Asks for a [sessionsMessage] at once, and after every change but at most one a second. It is sent first: it tells the server that no player is behind the connection. */
+const val SESSIONS_START = """{"MessageType":"SessionsStart","Data":"0,1000"}"""
+
+/** The sessions in a WebSocket message (`Sessions`, the answer to [SESSIONS_START]), as `GET /Sessions` lists them; null for every other message. */
+fun sessionsMessage(message: String): List<SessionInfoDto>? = try {
+    val parsed = ApiJson.decodeFromString(ServerMessage.serializer(), message)
+    if (parsed.type != "Sessions" || parsed.data == null) null
+    else ApiJson.decodeFromJsonElement(ListSerializer(SessionInfoDto.serializer()), parsed.data)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 /**
- * The commands that other devices send this one, for as long as they are collected. [listen] holds one
+ * What the server's WebSocket brings, for as long as it is collected. [listen] holds one
  * connection until it ends or fails, and says when it stands; it is then made again after a wait that
  * grows from [FIRST_RETRY_MS] to [LAST_RETRY_MS], and starts over once one has stood for [STEADY_MS]: a
  * server that takes connections only to drop them isn't asked every two seconds.
  */
-fun commandsFrom(listen: suspend (onOpen: () -> Unit, onCommand: suspend (RemoteCommand) -> Unit) -> Unit): Flow<RemoteCommand> = channelFlow {
+fun <T> fromSocket(listen: suspend (onOpen: () -> Unit, onMessage: suspend (T) -> Unit) -> Unit): Flow<T> = channelFlow {
     var wait = FIRST_RETRY_MS
     while (true) {
         var steady: Job? = null
@@ -73,7 +87,7 @@ fun commandsFrom(listen: suspend (onOpen: () -> Unit, onCommand: suspend (Remote
             listen({ steady = launch { delay(STEADY_MS); wait = FIRST_RETRY_MS } }, { send(it) })
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive() // a connection that breaks may say so with a cancellation of its own
-            // The network is away, or the server has no such connection: playback needs neither.
+            // The network is away, or the server has no such connection: nothing depends on it.
         } finally {
             steady?.cancel()
         }

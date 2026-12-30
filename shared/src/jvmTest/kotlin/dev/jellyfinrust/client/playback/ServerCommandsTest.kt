@@ -42,9 +42,20 @@ class ServerCommandsTest {
     }
 
     @Test
+    fun theSessionsMessageHasWhatTheSessionListHas() {
+        val sessions = sessionsMessage("""{"MessageType":"Sessions","MessageId":"x","Data":[{"Id":"s1","UserId":"u1","DeviceId":"tv","DeviceName":"TV","NowPlayingItem":{"Id":"m1","Type":"Movie"},"PlayState":{"PositionTicks":10,"IsPaused":true}}]}""")
+        assertEquals(listOf("s1" to "m1"), sessions?.map { it.id to it.nowPlayingItem?.id })
+        assertEquals(emptyList(), sessionsMessage("""{"MessageType":"Sessions","Data":[]}"""))
+        // A command on this connection has no player to act on.
+        for (message in listOf(playstate("Stop"), """{"MessageType":"Sessions"}""", """{"MessageType":"Sessions","Data":"0,1000"}""", """{"MessageType":"KeepAlive"}""", "[]", "")) {
+            assertNull(sessionsMessage(message), message)
+        }
+    }
+
+    @Test
     fun aLostConnectionIsMadeAgainAfterAGrowingWait() = runTest {
         val tries = mutableListOf<Long>()
-        val job = launch { commandsFrom { _, _ -> tries += currentTime; throw IOException("no network") }.collect {} }
+        val job = launch { fromSocket<RemoteCommand> { _, _ -> tries += currentTime; throw IOException("no network") }.collect {} }
         advanceTimeBy(80_000)
         assertEquals(listOf(0L, 2_000, 6_000, 14_000, 30_000, 60_000), tries)
         job.cancel()
@@ -54,7 +65,7 @@ class ServerCommandsTest {
     fun aConnectionThatStoodForAWhileIsMadeAgainSoonAndOneThatWasDroppedAtOnceIsNot() = runTest {
         val tries = mutableListOf<Long>()
         val job = launch {
-            commandsFrom { onOpen, _ ->
+            fromSocket<RemoteCommand> { onOpen, _ ->
                 tries += currentTime
                 onOpen()
                 if (tries.size == 4) delay(STEADY_MS + 1_000)

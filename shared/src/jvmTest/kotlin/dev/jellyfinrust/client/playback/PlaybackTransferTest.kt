@@ -8,10 +8,13 @@ import dev.jellyfinrust.client.api.SessionInfoDto
 import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -65,6 +68,33 @@ class PlaybackTransferTest {
         // What rust-impl answered before it kept the play state.
         val old = """[{"Id":"s1","UserId":"u1","UserName":"a","Client":"c","LastActivityDate":"2026-01-01T00:00:00+00:00","DeviceName":"TV","DeviceId":"tv","ApplicationVersion":"1","IsActive":true,"SupportsMediaControl":false,"SupportsRemoteControl":false,"ServerId":"srv"}]"""
         assertEquals(emptyList(), playingElsewhere(ApiJson.decodeFromString(old), "u1", "phone"))
+    }
+
+    @Test
+    fun theServersMessagesAreFilteredAsItsAnswersAreAndALostConnectionIsToldAndMadeAgain() = runTest {
+        var connections = 0
+        var state = session(positionMs = 20_000)
+        val transfer = PlaybackTransfer(
+            sessions = { listOf(state) }, command = { _, _ -> throw ApiException.NotFound() }, userId = { "u1" }, deviceId = "phone",
+            listen = { onOpen, onSessions ->
+                connections++
+                onOpen()
+                onSessions(listOf(state, session("mine", device = "phone"), session("another user", user = "u2")))
+                delay(10_000)
+                throw IOException("lost")
+            },
+            reading = StandardTestDispatcher(testScheduler),
+        )
+        val seen = mutableListOf<List<String>?>()
+        val job = backgroundScope.launch { transfer.changes.collect { now -> seen += now?.map { it.sessionId } } }
+        testScheduler.advanceTimeBy(10_001)
+        assertEquals(listOf(listOf("s1"), null), seen)
+
+        transfer.takeOver(playingElsewhere(listOf(state), "u1", "phone").single())
+        testScheduler.advanceTimeBy(2_000) // connected again: it stands there as it was taken over
+        assertEquals(listOf(listOf("s1"), null, emptyList()), seen)
+        assertEquals(2, connections)
+        job.cancel()
     }
 
     /** A server with one other device, which [onCommand] makes react. */

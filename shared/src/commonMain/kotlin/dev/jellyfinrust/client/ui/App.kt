@@ -186,6 +186,7 @@ fun App(graph: AppGraph) {
                                         saved = graph.libraryRepository.saved,
                                         checkServer = graph.libraryRepository::checkServer,
                                         playingElsewhere = graph.playbackTransfer::elsewhere,
+                                        elsewhereChanges = graph.playbackTransfer.changes,
                                         offline = offlineFlag(graph.connectivity.state),
                                     )
                                 },

@@ -428,12 +428,13 @@ class JellyfinApi(
     /**
      * Holds the server's WebSocket open and gives each of its messages to [onMessage], until the
      * connection ends or fails (it throws then) or nothing came for [silenceMs]: the server answers every
-     * keep-alive, so the network has gone without a word. [onOpen] is called once it stands.
+     * keep-alive, so the network has gone without a word. [first] is sent before anything else, and [onOpen] is called once it stands.
      */
     suspend fun listen(
         onOpen: () -> Unit = {},
         keepAliveMs: Long = KEEP_ALIVE_MS,
         silenceMs: Long = keepAliveMs * 5 / 2,
+        first: String? = null,
         onMessage: suspend (String) -> Unit,
     ) {
         val c = creds()
@@ -444,6 +445,7 @@ class JellyfinApi(
             // Above [silenceMs], which ends a dead connection: an engine that applies it to an open one (Darwin may) must not end a quiet one.
             timeout { socketTimeoutMillis = silenceMs + SOCKET_MARGIN_MS }
         }) {
+            if (first != null) outgoing.send(Frame.Text(first))
             onOpen()
             val keepAlive = launch {
                 while (true) {

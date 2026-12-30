@@ -3,8 +3,14 @@ package dev.jellyfinrust.client.playback
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.SessionInfoDto
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 
 /** What another device of the user plays, as it last told the server. */
@@ -64,6 +70,10 @@ class PlaybackTransfer(
     private val command: suspend (sessionId: String, command: String) -> Unit,
     private val userId: () -> String?,
     private val deviceId: String,
+    /** Holds a connection that gives the sessions of all devices at once and after every change, until it ends or fails. */
+    private val listen: suspend (onOpen: () -> Unit, onSessions: suspend (List<SessionInfoDto>) -> Unit) -> Unit = { _, _ -> },
+    /** Where the connection's messages are read: not on the thread that draws. */
+    reading: CoroutineContext = Dispatchers.Default,
 ) {
     /** What was taken over last from each session, as it stood then, by session id. */
     private val taken = mutableMapOf<String, RemotePlayback>()
@@ -73,14 +83,28 @@ class PlaybackTransfer(
      * device is gone, or a paused player that takes no commands (the server's web client, which goes on reporting its
      * pause). Going back to it would be going back in the item.
      */
-    suspend fun elsewhere(): List<RemotePlayback> = listed(null).filter { now ->
-        val then = taken[now.sessionId] ?: return@filter true
+    suspend fun elsewhere(): List<RemotePlayback> = ofUser(sessions(null)).filter(::offered)
+
+    /**
+     * [elsewhere] as the server tells it, at once and after every change, over a connection held for as long as this is
+     * collected; null each time that connection has ended or couldn't be made. It is then made again, after a growing wait.
+     */
+    val changes: Flow<List<RemotePlayback>?> = fromSocket<List<RemotePlayback>?> { onOpen, onMessage ->
+        try {
+            listen(onOpen) { onMessage(ofUser(it)) }
+        } finally {
+            onMessage(null)
+        }
+    }.conflate().flowOn(reading).map { it?.filter(::offered) }
+
+    private fun offered(now: RemotePlayback): Boolean {
+        val then = taken[now.sessionId] ?: return true
         val standsStill = now.paused && now.item.id == then.item.id && abs(now.positionMs - then.positionMs) < SAME_PLACE_MS
-        now.reportedAt != then.reportedAt && !standsStill
+        return now.reportedAt != then.reportedAt && !standsStill
     }
 
-    private suspend fun listed(device: String?): List<RemotePlayback> =
-        userId()?.let { playingElsewhere(sessions(device), it, deviceId) }.orEmpty()
+    private fun ofUser(sessions: List<SessionInfoDto>): List<RemotePlayback> =
+        userId()?.let { playingElsewhere(sessions, it, deviceId) }.orEmpty()
 
     /**
      * Stops [offered] on its device and answers what to play here, from the position it had there
@@ -96,7 +120,7 @@ class PlaybackTransfer(
         suspend fun now(): RemotePlayback? {
             val session = sessions(offered.deviceId).filter { it.id == offered.sessionId }
             hears = session.any { it.mayHearCommands() }
-            return userId()?.let { playingElsewhere(session, it, deviceId) }?.firstOrNull()
+            return ofUser(session).firstOrNull()
         }
         var before: RemotePlayback? = offered
         // It may be between two episodes, or starting its stream afresh: then it plays again in a moment. Not without a

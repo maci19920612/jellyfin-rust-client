@@ -22,6 +22,8 @@ import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.PlaybackTransfer
+import dev.jellyfinrust.client.playback.SESSIONS_START
+import dev.jellyfinrust.client.playback.sessionsMessage
 import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.SubtitlePrefsStore
@@ -167,6 +169,7 @@ class AppGraph private constructor(
         command = { session, command -> api.sendPlaystateCommand(session, command) },
         userId = { sessionRepository.session.value?.userId },
         deviceId = clientInfo.deviceId,
+        listen = { onOpen, onSessions -> api.listen(onOpen, first = SESSIONS_START) { message -> sessionsMessage(message)?.let { onSessions(it) } } },
     )
 
     /** What playback changed, so screens coming back refresh just those items. */

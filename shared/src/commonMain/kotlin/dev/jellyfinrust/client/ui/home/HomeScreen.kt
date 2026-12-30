@@ -79,7 +79,7 @@ fun HomeScreen(
     // Not while the app is in the background.
     LaunchedEffect(model, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchElsewhere() } }
     PullRefresh(refreshing, model::refresh) {
-        HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary, available, elsewhere, onContinueHere)
+        HomeContent(state, posterModel, onOpen, model::reload, downloaded, landscapeModel, libraryModel, onOpenLibrary, available, elsewhere, onContinueHere = { onContinueHere(model.latest(it)) })
     }
 }
 
