@@ -21,10 +21,11 @@ import kotlin.test.assertTrue
 class PlaybackTransferTest {
     private fun session(
         id: String = "s1", user: String = "u1", device: String = "tv", item: BaseItemDto? = movie("m1"),
-        positionMs: Long = 10_000, paused: Boolean = false, reportedAt: String = "t0",
+        positionMs: Long = 10_000, paused: Boolean = false, reportedAt: String = "t0", connected: Boolean? = true,
     ) = SessionInfoDto(
         id, user, device, "Living Room TV", item,
         PlayStateDto(positionMs * 10_000, paused, audioStreamIndex = 2, subtitleStreamIndex = -1, mediaSourceId = "ms1"), reportedAt,
+        supportsRemoteControl = connected, supportsMediaControl = connected,
     )
 
     @Test
@@ -120,12 +121,51 @@ class PlaybackTransferTest {
     }
 
     @Test
-    fun aDeviceThatIsGoneIsContinuedFromItsLastReport() = runTest {
+    fun aDeviceWithoutAConnectionIsNotWaitedFor() = runTest {
+        // The server's web client without a WebSocket, or a device that is gone.
+        val server = FakeServer(this, session(positionMs = 10_000, connected = false))
+        val offer = server.transfer.elsewhere().single()
+        server.state = session(positionMs = 14_000, reportedAt = "t1", connected = false)
+        assertEquals(14_000, server.transfer.takeOver(offer)?.positionMs)
+        assertEquals(0, currentTime)
+        assertEquals(listOf("s1 Stop"), server.commands) // the server keeps it for when the device is back
+        assertEquals(emptyList(), server.transfer.elsewhere())
+    }
+
+    @Test
+    fun aDeviceThatStoppedAndHasNoConnectionIsNotWaitedFor() = runTest {
+        val server = FakeServer(this, session())
+        val offer = server.transfer.elsewhere().single()
+        server.state = session(item = null, connected = false)
+        assertNull(server.transfer.takeOver(offer))
+        assertEquals(0, currentTime)
+    }
+
+    @Test
+    fun aServerThatDoesNotSayWhoIsConnectedHasTheDeviceAsked() = runTest {
+        val server = FakeServer(this, session(positionMs = 10_000, connected = null))
+        server.onCommand = { server.state = if (it == "Pause") session(positionMs = 18_000, paused = true, reportedAt = "t1", connected = null) else session(item = null) }
+        assertEquals(18_000, server.transfer.takeOver(server.transfer.elsewhere().single())?.positionMs)
+        assertEquals(listOf("s1 Pause", "s1 Stop"), server.commands)
+    }
+
+    @Test
+    fun aDeviceThatLosesItsConnectionWhileItIsAskedIsNotWaitedForAnyLonger() = runTest {
+        val server = FakeServer(this, session(positionMs = 10_000))
+        val offer = server.transfer.elsewhere().single()
+        server.onCommand = { if (it == "Pause") server.after(500) { server.state = session(positionMs = 10_000, connected = false) } }
+        assertEquals(10_000, server.transfer.takeOver(offer)?.positionMs)
+        assertEquals(listOf("s1 Pause", "s1 Stop"), server.commands)
+        assertTrue(currentTime < 1_000, "waited $currentTime ms")
+    }
+
+    @Test
+    fun aDeviceThatDoesNotAnswerIsContinuedFromItsLastReport() = runTest {
         val server = FakeServer(this, session(positionMs = 10_000))
         val from = server.transfer.takeOver(server.transfer.elsewhere().single())
         assertEquals(10_000, from?.positionMs)
         assertEquals(listOf("s1 Pause", "s1 Stop"), server.commands) // it may hear of the stop when it is back
-        assertTrue(currentTime in 3_000..3_500, "waited $currentTime ms")
+        assertTrue(currentTime in 2_000..2_500, "waited $currentTime ms")
     }
 
     @Test

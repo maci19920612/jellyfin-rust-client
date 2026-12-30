@@ -154,6 +154,9 @@ data class SessionInfoDto(
     @SerialName("NowPlayingItem") val nowPlayingItem: BaseItemDto? = null,
     @SerialName("PlayState") val playState: PlayStateDto? = null,
     @SerialName("LastPlaybackCheckIn") val lastPlaybackCheckIn: String? = null,
+    /** Whether the session takes commands now. rust-impl says both by whether its WebSocket is open; null: the server doesn't say. */
+    @SerialName("SupportsRemoteControl") val supportsRemoteControl: Boolean? = null,
+    @SerialName("SupportsMediaControl") val supportsMediaControl: Boolean? = null,
 )
 
 /** How a session plays its item, from its last playback report. */

@@ -43,6 +43,10 @@ fun playingElsewhere(sessions: List<SessionInfoDto>, userId: String, deviceId: S
     )
 }
 
+/** Whether a command may reach the session; false only when the server says that it can't. */
+private fun SessionInfoDto.mayHearCommands() =
+    supportsRemoteControl == true || supportsMediaControl == true || (supportsRemoteControl == null && supportsMediaControl == null)
+
 /** Servers write the same id with or without dashes. */
 private fun sameId(a: String, b: String) = a.replace("-", "").equals(b.replace("-", ""), ignoreCase = true)
 
@@ -80,28 +84,42 @@ class PlaybackTransfer(
 
     /**
      * Stops [offered] on its device and answers what to play here, from the position it had there
-     * at that moment: the device is asked to pause first, and reports where it is. When it doesn't
-     * answer (it is gone, or the server or the device knows no commands), that is its last
-     * report. It may play something else by now than when it was offered: then that.
+     * at that moment: the device is asked to pause first, and reports where it is. When it can't
+     * (the server has no connection to it, or knows no commands) that is its last report, at once, and when it
+     * doesn't answer, after a wait. The time since that report is not added: a device that is gone looks the same
+     * as one that plays on, and a few seconds seen twice are better than some never seen.
+     * It may play something else by now than when it was offered: then that.
      * Null when it plays nothing any more, or stopped by itself meanwhile: the server has its last position.
      */
     suspend fun takeOver(offered: RemotePlayback): RemotePlayback? {
-        suspend fun now() = listed(offered.deviceId).firstOrNull { it.sessionId == offered.sessionId }
+        var hears = true
+        suspend fun now(): RemotePlayback? {
+            val session = sessions(offered.deviceId).filter { it.id == offered.sessionId }
+            hears = session.any { it.mayHearCommands() }
+            return userId()?.let { playingElsewhere(session, it, deviceId) }?.firstOrNull()
+        }
         var before: RemotePlayback? = offered
-        // It may be between two episodes, or starting its stream afresh: then it plays again in a moment.
+        // It may be between two episodes, or starting its stream afresh: then it plays again in a moment. Not without a
+        // connection, which a player keeps meanwhile.
         waitFor(BETWEEN_WAIT_MS) {
             before = try {
                 now()
             } catch (_: ApiException) {
                 offered
             }
-            before != null
+            before != null || !hears
         }
         val first = before
         if (first == null) {
             // Asked all the same: it may take longer to go on, and both would play.
             send(offered, "Stop")
             return null
+        }
+        if (!hears) {
+            // The server keeps the stop for a device that connects again.
+            send(first, "Stop")
+            taken[first.sessionId] = first
+            return first
         }
         if (!send(first, "Pause")) {
             taken[first.sessionId] = first
@@ -114,19 +132,20 @@ class PlaybackTransfer(
             if (state == null) {
                 // Over, or between two streams, where it can't pause.
                 last = null
-                ++absent * POLL_MS >= BETWEEN_WAIT_MS
+                ++absent * POLL_MS >= BETWEEN_WAIT_MS || !hears
             } else {
                 if (absent > 0) send(state, "Pause")
                 absent = 0
                 last = state
-                state.paused && state.reportedAt != first.reportedAt
+                !hears || (state.paused && state.reportedAt != first.reportedAt)
             }
         }
         // Also when it didn't answer: it may be late, or be away and hear of it when it is back.
         val stopping = send(first, "Stop")
         taken[first.sessionId] = last ?: first
-        // Its last report goes first, and playback here is reported after it. A device that doesn't answer isn't waited for again.
-        if (answered && stopping) waitFor(STOP_WAIT_MS) { now() == null }
+        // Its last report goes first, and playback here is reported after it; a transcode of it ends with that report, and
+        // the server may not have room for another before. It is paused, so nothing plays twice. A device that doesn't answer isn't waited for again.
+        if (answered && hears && stopping) waitFor(STOP_WAIT_MS) { now() == null }
         return last
     }
 
@@ -159,8 +178,8 @@ class PlaybackTransfer(
 
         const val BETWEEN_WAIT_MS = 1_500L
 
-        /** How long the other device has to say where it is. */
-        const val PAUSE_WAIT_MS = 3_000L
+        /** How long a connected device has to say where it is: a few round trips on a slow network. The user waits for it if it is gone without a word. */
+        const val PAUSE_WAIT_MS = 2_000L
         const val STOP_WAIT_MS = 2_000L
         const val POLL_MS = 250L
         const val SAME_PLACE_MS = 1_000L
