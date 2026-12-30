@@ -975,4 +975,46 @@ class AppUiTest {
         assertEquals(ConnectionState.Unknown, graph.connectivity.state.value)
         onNode(offlineMessage).assertDoesNotExist()
     }
+
+    @Test
+    fun theSavedHomeIsSwipedDownUnderTheOfflineIndicatorWhichGoesOnceTheServerAnswers() = runComposeUiTest {
+        server.json("/Users/u1/Items/Resume", """{"Items":[{"Id":"m1","Name":"Test Movie","Type":"Movie"}],"TotalRecordCount":1}""")
+        runBlocking {
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            graph.libraryRepository.home() // seen before, so there is a saved copy
+        }
+        homeWithoutServer(width = 360)
+        waitForTag("poster.Test Movie")
+        fun checked() = server.requests.count { it.url.encodedPath == "/System/Info/Public" }
+        fun swipe() = onNodeWithTag("home.list").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+
+        // The indicator of the pull comes in under the strip, not over it.
+        val strip = onNode(offlineMessage).getUnclippedBoundsInRoot()
+        assertTrue(onNodeWithTag("screen.home").getUnclippedBoundsInRoot().top >= strip.bottom)
+        val before = checked()
+        swipe()
+        waitUntil { checked() > before }
+        waitForTag("refresh.idle")
+        onNode(offlineMessage).assertExists()
+        onNodeWithTag("poster.Test Movie").assertExists()
+
+        server.publicInfo()
+        server.json("/UserViews", """{"Items":[],"TotalRecordCount":0}""")
+        server.json("/Users/u1/Items/Resume", """{"Items":[{"Id":"m2","Name":"New Movie","Type":"Movie"}],"TotalRecordCount":1}""")
+        swipe()
+        waitForTag("poster.New Movie")
+        onNode(offlineMessage).assertDoesNotExist()
+    }
+
+    @Test
+    fun theSettingsScreensDoNotShowTheOfflineIndicator() = runComposeUiTest {
+        homeWithoutServer(width = 1000)
+        for (route in listOf(Route.Settings, Route.AfterEpisodeSetting)) {
+            runOnIdle { graph.navigator.push(route) }
+            onNodeWithTag("screen.title").assertExists()
+            assertEquals(ConnectionState.Offline, graph.connectivity.state.value)
+            onNode(offlineMessage).assertDoesNotExist()
+            assertEquals(0.dp, onNodeWithTag("offline.region").getUnclippedBoundsInRoot().let { it.bottom - it.top })
+        }
+    }
 }
