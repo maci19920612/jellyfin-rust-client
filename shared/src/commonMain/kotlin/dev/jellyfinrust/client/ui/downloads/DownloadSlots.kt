@@ -28,6 +28,16 @@ fun downloadedIds(rows: List<DownloadEntity>): Set<String> = buildSet {
     }
 }
 
+/** Item ids that may have a saved download poster: finished movies and episodes, and their series and seasons. */
+fun downloadPosterIds(rows: List<DownloadEntity>): Set<String> = buildSet {
+    for (row in rows) {
+        if (row.state != DownloadState.Done) continue
+        add(row.itemId)
+        row.seriesId?.let(::add)
+        row.seasonId?.let(::add)
+    }
+}
+
 /**
  * Whether [item] can be opened now. Online, everything can; offline, only what is downloaded
  * (see [downloadedIds]): a finished movie or episode, or a show with a finished episode.

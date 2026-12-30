@@ -197,6 +197,22 @@ class PosterCardUiTest {
     @Test
     fun anItemOfAnotherTypeWithNoImageHasNoModel() {
         assertNull(posterModel(testSession, movie("m1").copy(type = "BoxSet", imageTags = emptyMap()), widthPx = 300))
+        assertNull(posterFallbackId(movie("m1").copy(type = "BoxSet", imageTags = emptyMap())))
+    }
+
+    @Test
+    fun posterAndLibraryFallbackIdsMatchTheModelsTargets() {
+        assertEquals("m1", posterFallbackId(movie("m1")))
+        assertEquals("s1", posterFallbackId(series("s1")))
+        assertEquals("s1", posterFallbackId(episode("e1")))
+        assertEquals("s1", posterFallbackId(episode("e1").copy(seriesPrimaryImageTag = null)))
+        assertEquals("se1", posterFallbackId(dev.jellyfinrust.client.api.BaseItemDto(id = "se1", name = "Season 1", type = "Season", seriesId = "s1", imageTags = mapOf("Primary" to "t"))))
+        assertEquals("se1", posterFallbackId(dev.jellyfinrust.client.api.BaseItemDto(id = "se1", name = "Season 1", type = "Season", seriesId = "s1")))
+
+        val lib = library("l1", "Movies", "movies")
+        assertEquals("l1", libraryFallbackId(lib.copy(imageTags = mapOf("Primary" to "t")), movie("m1")))
+        assertEquals("m1", libraryFallbackId(lib, movie("m1")))
+        assertNull(libraryFallbackId(lib, null))
     }
 
     @Test

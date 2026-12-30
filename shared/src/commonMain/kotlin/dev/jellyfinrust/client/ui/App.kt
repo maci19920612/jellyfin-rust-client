@@ -34,6 +34,7 @@ import dev.jellyfinrust.client.ui.downloads.DownloadsScreen
 import dev.jellyfinrust.client.ui.downloads.ItemDownloadSlot
 import dev.jellyfinrust.client.ui.downloads.SeasonDownloadSlot
 import dev.jellyfinrust.client.ui.downloads.SeriesDownloadSlot
+import dev.jellyfinrust.client.ui.downloads.downloadPosterIds
 import dev.jellyfinrust.client.ui.downloads.downloadedIds
 import dev.jellyfinrust.client.ui.downloads.canOpen
 import dev.jellyfinrust.client.data.ConnectionState
@@ -48,11 +49,14 @@ import dev.jellyfinrust.client.ui.details.MovieDetailsModel
 import dev.jellyfinrust.client.ui.details.MovieDetailsScreen
 import dev.jellyfinrust.client.ui.details.SeriesDetailsModel
 import dev.jellyfinrust.client.ui.details.SeriesDetailsScreen
+import dev.jellyfinrust.client.ui.components.libraryFallbackId
 import dev.jellyfinrust.client.ui.components.libraryModel
+import dev.jellyfinrust.client.ui.components.posterFallbackId
 import dev.jellyfinrust.client.ui.components.posterModel
 import dev.jellyfinrust.client.ui.components.posterWidthPx
 import dev.jellyfinrust.client.ui.home.HomeModel
 import dev.jellyfinrust.client.ui.home.HomeScreen
+import dev.jellyfinrust.client.ui.images.FallbackImage
 import dev.jellyfinrust.client.ui.images.buildImageLoader
 import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
@@ -107,13 +111,20 @@ fun App(graph: AppGraph) {
         graph.connectivity.state.collect { if (it == ConnectionState.Online) navigator.onServerBack() }
     }
 
-    setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
+    setSingletonImageLoaderFactory { context ->
+        buildImageLoader(
+            context, graph.imageHttp, graph.platform.dirs,
+            localImage = graph.downloadManager::localImage,
+            isOffline = { graph.connectivity.state.value == ConnectionState.Offline },
+        )
+    }
     val libraries by graph.sidebarLibraries.libraries.collectAsState()
     val downloadActions = remember(graph) { DownloadActions(graph.downloadManager, graph.scope, onAsked = graph.platform.downloadBackground::askToNotify) }
     // One query for every download on screen. Read only inside slots and posters, so progress redraws just them.
     val downloadRows = remember(graph) { graph.downloadManager.downloads() }.collectAsState(emptyList())
     val downloadsById = remember { derivedStateOf { downloadRows.value.associateBy { it.itemId } } }
     val downloadedIds = remember { derivedStateOf { downloadedIds(downloadRows.value) } }
+    val downloadPosterIds = remember { derivedStateOf { downloadPosterIds(downloadRows.value) } }
     val activeDownloads by remember {
         derivedStateOf { downloadRows.value.count { it.state == DownloadState.Queued || it.state == DownloadState.Downloading } }
     }
@@ -121,18 +132,22 @@ fun App(graph: AppGraph) {
     // Offline, what isn't downloaded is greyed and can't be opened; the saved library still shows it.
     val connection = graph.connectivity.state.collectAsState()
     val available: (BaseItemDto) -> Boolean = { canOpen(it, connection.value == ConnectionState.Offline, downloadedIds.value) }
+    fun withFallback(url: String?, fallbackId: String?): Any? =
+        if (url != null && fallbackId != null && fallbackId in downloadPosterIds.value) FallbackImage(url, fallbackId) else url
     val posterWidth = posterWidthPx()
     val downloadsPosterWidth = posterWidthPx(48.dp)
     val detailsPosterWidth = posterWidthPx(200.dp)
     val thumbWidth = posterWidthPx(160.dp)
-    val posterFor: (BaseItemDto) -> Any? = { item -> session?.let { posterModel(it, item, posterWidth) } }
-    val detailsPosterFor: (BaseItemDto) -> Any? = { item -> session?.let { posterModel(it, item, detailsPosterWidth) } }
+    val posterFor: (BaseItemDto) -> Any? = { item -> session?.let { withFallback(posterModel(it, item, posterWidth), posterFallbackId(item)) } }
+    val detailsPosterFor: (BaseItemDto) -> Any? = { item -> session?.let { withFallback(posterModel(it, item, detailsPosterWidth), posterFallbackId(item)) } }
     val backdropFor: (BaseItemDto) -> Any? = { item -> session?.let { backdropModel(it, item, BACKDROP_WIDTH_PX) } }
-    val thumbFor: (BaseItemDto) -> Any? = { item -> session?.let { thumbModel(it, item, thumbWidth) } }
+    val thumbFor: (BaseItemDto) -> Any? = { item -> session?.let { withFallback(thumbModel(it, item, thumbWidth), item.id) } }
     val landscapeWidth = posterWidthPx(272.dp)
-    val landscapeFor: (BaseItemDto) -> Any? = { item -> session?.let { landscapeModel(it, item, landscapeWidth) } }
+    val landscapeFor: (BaseItemDto) -> Any? = { item -> session?.let { withFallback(landscapeModel(it, item, landscapeWidth), item.id) } }
     val libraryWidth = posterWidthPx(264.dp)
-    val libraryImageFor: (BaseItemDto, BaseItemDto?) -> Any? = { library, cover -> session?.let { libraryModel(it, library, cover, libraryWidth) } }
+    val libraryImageFor: (BaseItemDto, BaseItemDto?) -> Any? = { library, cover ->
+        session?.let { withFallback(libraryModel(it, library, cover, libraryWidth), libraryFallbackId(library, cover)) }
+    }
     val play: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id)) }
     val restart: (BaseItemDto) -> Unit = { item -> navigator.push(Route.Player(item.id, restart = true)) }
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
