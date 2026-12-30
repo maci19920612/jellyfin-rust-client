@@ -19,7 +19,10 @@ struct ContentView: View {
             .statusBarHidden(fullscreen)
             .persistentSystemOverlays(fullscreen ? .hidden : .automatic)
             .onAppear {
-                IosFullscreenKt.observeFullscreen { fullscreen = $0.boolValue }
+                IosFullscreenKt.observeFullscreen {
+                    fullscreen = $0.boolValue
+                    AppDelegate.setFullscreen($0.boolValue)
+                }
             }
     }
 }

@@ -39,7 +39,7 @@ class AndroidPlatformServices(
         return Room.databaseBuilder<AppDatabase>(context.applicationContext, dirs.database.toString())
     }
 
-    /** MainActivity hides the system bars while it says so ([BindSystemBars]). */
+    /** MainActivity hides the system bars and turns to landscape while it says so ([BindSystemBars], [BindOrientation]). */
     override val windowController: WindowController = FullscreenState()
 
     /** The running activity, set by MainActivity while it exists: the sleep timer finishes it. */

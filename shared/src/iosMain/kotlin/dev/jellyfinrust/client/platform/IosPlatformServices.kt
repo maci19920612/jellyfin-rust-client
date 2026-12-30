@@ -49,7 +49,7 @@ class IosPlatformServices : PlatformServices {
         return Room.databaseBuilder<AppDatabase>(name = dirs.database.toString())
     }
 
-    /** ContentView.swift hides the status bar and the home indicator while it says so ([observeFullscreen]). */
+    /** ContentView.swift hides the status bar and the home indicator and turns to landscape while it says so ([observeFullscreen]). */
     override val windowController: WindowController = IosFullscreen
 
     /** The player sets up the GPU, which iOS forbids in the background: an app left meanwhile makes it on return. */
