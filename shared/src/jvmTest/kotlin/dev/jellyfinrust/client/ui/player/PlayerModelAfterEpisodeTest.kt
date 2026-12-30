@@ -368,6 +368,47 @@ class PlayerModelAfterEpisodeTest {
     }
 
     @Test
+    fun anOverdueSleepTimerIsDroppedWhenThePausedEpisodeIsPlayedAgain() = runTest {
+        val ways = listOf<(PlayerModel) -> Unit>(
+            { it.togglePause() },
+            { controls.send(RemoteCommand.Play) },
+            { it.onAction(PlayerAction.NextEpisode) },
+        )
+        for (resume in ways) {
+            var suspendedMs = 0L
+            val player = FakeVideoPlayer()
+            val m = model(player = player, clock = { testScheduler.currentTime + suspendedMs })
+            m.setSleepTimer(30)
+            play(PlayerStatus.Paused, 20_000, player)
+            suspendedMs = 8 * 3_600_000L
+            resume(m) // before the timer has looked at the clock again
+            runCurrent()
+            assertNull(m.ui.value.sleepDeadlineMs)
+            play(PlayerStatus.Playing, 21_000, player)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(0, left)
+            assertEquals(0, exits)
+            m.dispose()
+        }
+    }
+
+    @Test
+    fun aSleepTimerThatIsNotDueGoesOnWhenThePausedEpisodeIsPlayedAgain() = runTest {
+        val m = model()
+        m.setSleepTimer(30)
+        play(PlayerStatus.Paused, 20_000)
+        advanceTimeBy(10_000)
+        m.togglePause()
+        play(PlayerStatus.Playing, 21_000)
+        assertEquals(30_000, m.ui.value.sleepDeadlineMs)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, exits)
+        m.dispose()
+    }
+
+    @Test
     fun theSleepTimerGoesOnWhenTheNextEpisodePlaysByItself() = runTest {
         setting = AfterEpisode.PlayNext
         val m = model()

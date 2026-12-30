@@ -480,8 +480,7 @@ class PlayerModel(
      */
     fun playAskedFor() {
         val next = current.value.asksForNext ?: return
-        // It ran out while the app was suspended with the question open, and hasn't noticed yet: it isn't meant for what begins now.
-        if (sleepTimer.deadlineMs.value?.let { it <= sleepClock() } == true) sleepTimer.cancel()
+        sleepTimer.cancelOverdue()
         reopenControls()
         switchTo(next)
     }
@@ -870,6 +869,7 @@ class PlayerModel(
 
     /** A key or button; [PlayerAction.Close] is the screen's to handle (it leaves the player). */
     fun onAction(action: PlayerAction) {
+        if ((action == PlayerAction.PreviousEpisode || action == PlayerAction.NextEpisode) && standsStill()) sleepTimer.cancelOverdue()
         when (action) {
             PlayerAction.TogglePause -> togglePause()
             is PlayerAction.SeekBy -> seekBy(action.ms)
@@ -941,8 +941,12 @@ class PlayerModel(
         if (madeFullscreen && window.isFullscreen.value) setFullscreen(false)
     }
 
+    /** What was playing is paused or over: the device may have slept since. */
+    private fun standsStill() = current.value.player.status.let { it == PlayerStatus.Paused || it == PlayerStatus.Ended || it == PlayerStatus.Error }
+
     fun togglePause() {
         val player = created.value ?: return
+        if (standsStill()) sleepTimer.cancelOverdue()
         when (current.value.player.status) {
             PlayerStatus.Playing, PlayerStatus.Buffering -> player.setPaused(true)
             PlayerStatus.Paused -> player.setPaused(false)
