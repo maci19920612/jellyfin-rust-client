@@ -1151,7 +1151,7 @@ class PlayerModelTest {
         assertEquals("end 60000/60000 ended=true", reporter.events.last()) // reported at once, not when the answer is there
         found.complete(series)
         runCurrent()
-        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         assertFalse(m.ui.value.waitsForNext)
         assertFalse("leave" in reporter.events)
         m.dispose()
@@ -1180,7 +1180,7 @@ class PlayerModelTest {
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
         assertEquals(3, asked) // the first, the one at the end, and e2's own
-        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         assertFalse("leave" in reporter.events)
         m.dispose()
     }
@@ -1221,7 +1221,7 @@ class PlayerModelTest {
         assertEquals(1, fake.calls.count { it == "open" }) // not e2, which was the next only while the server was there
         onDevice.complete(listFor(offline = true))
         runCurrent()
-        assertEquals("Series s1 - S2:E1 - Episode e3", m.ui.value.title)
+        assertEquals("S2:E1 - Episode e3", m.ui.value.episodeTitle)
         m.dispose()
     }
 
@@ -1260,7 +1260,7 @@ class PlayerModelTest {
         assertFalse("leave" in reporter.events)
         gate.complete(Unit)
         runCurrent()
-        assertEquals("Series s1 - S1:E2 - Episode e2", m.ui.value.title)
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         assertFalse("leave" in reporter.events)
         m.dispose()
     }
@@ -1422,7 +1422,7 @@ class PlayerModelTest {
         advanceTimeBy(5_000)
         play(PlayerStatus.Ended, positionMs = 60_000)
         runCurrent()
-        assertEquals("e2", m.ui.value.title.takeLast(2))
+        assertEquals("S1:E2 - Episode e2", m.ui.value.episodeTitle)
         assertTrue(m.ui.value.locked)
         play(PlayerStatus.Playing)
         advanceTimeBy(5_000)
