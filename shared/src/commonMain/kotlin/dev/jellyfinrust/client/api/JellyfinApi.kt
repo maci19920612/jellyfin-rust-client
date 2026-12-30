@@ -414,12 +414,16 @@ class JellyfinApi(
         }
     }
 
-    /** Sends a session a playback command (`Pause`, `Stop`...). Fails with [ApiException.NotFound] on a server without such commands. */
-    suspend fun sendPlaystateCommand(sessionId: String, command: String) {
+    /**
+     * Sends a session a playback command (`Pause`, `Stop`...). Fails with [ApiException.NotFound] on a server without such commands.
+     * [takenOver]: this device goes on with what the session plays, which the session's device then tells its user; a server that doesn't know that ignores it.
+     */
+    suspend fun sendPlaystateCommand(sessionId: String, command: String, takenOver: Boolean = false) {
         val c = creds()
         send(c) {
             http.post("${c.baseUrl}/Sessions/${sessionId.path()}/Playing/${command.path()}") {
                 auth(c.token)
+                if (takenOver) parameter("takenOver", true)
                 timeout { requestTimeoutMillis = REPORT_TIMEOUT_MS }
             }
         }

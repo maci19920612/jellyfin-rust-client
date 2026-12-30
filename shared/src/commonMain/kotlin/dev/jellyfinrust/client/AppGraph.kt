@@ -166,7 +166,7 @@ class AppGraph private constructor(
     /** What the user's other devices play, and how to go on with it here. */
     val playbackTransfer = PlaybackTransfer(
         sessions = { device -> api.sessions(device) },
-        command = { session, command -> api.sendPlaystateCommand(session, command) },
+        command = { session, command -> api.sendPlaystateCommand(session, command, takenOver = command == "Stop") }, // it stops there because it goes on here
         userId = { sessionRepository.session.value?.userId },
         deviceId = clientInfo.deviceId,
         listen = { onOpen, onSessions -> api.listen(onOpen, first = SESSIONS_START) { message -> sessionsMessage(message)?.let { onSessions(it) } } },

@@ -1098,10 +1098,13 @@ class AppUiTest {
         val commands = java.util.concurrent.CopyOnWriteArrayList<String>()
         server.on("/Sessions") {
             val at = if (commands.isEmpty()) 100 else 107
-            val playing = if ("Stop" in commands) "" else """"NowPlayingItem":$item,"""
+            val playing = if (commands.any { it.startsWith("Stop") }) "" else """"NowPlayingItem":$item,"""
             respond("""[{"Id":"s9","UserId":"u1","DeviceId":"tv","DeviceName":"Living Room TV",$playing"PlayState":{"PositionTicks":${at}0000000,"IsPaused":${commands.isNotEmpty()}},"LastPlaybackCheckIn":"t${commands.size}"}]""")
         }
-        for (command in listOf("Pause", "Stop")) server.on("/Sessions/s9/Playing/$command") { commands += command; respond("", HttpStatusCode.NoContent) }
+        for (command in listOf("Pause", "Stop")) server.on("/Sessions/s9/Playing/$command") { request ->
+            commands += command + (request.url.parameters["takenOver"]?.let { " takenOver=$it" } ?: "")
+            respond("", HttpStatusCode.NoContent)
+        }
         server.json("/Users/u1/Items/m1", item)
         server.json("/Users/u1/Items/Resume", """{"Items":[$item],"TotalRecordCount":1}""")
         server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
@@ -1112,7 +1115,7 @@ class AppUiTest {
         onNodeWithTag("home.continueHere").performClick()
         waitUntil(timeoutMillis = 5_000) { player.opened != null }
         assertEquals(107_000, player.opened?.third)
-        assertEquals(listOf("Pause", "Stop"), commands.toList())
+        assertEquals(listOf("Pause", "Stop takenOver=true"), commands.toList())
         onNodeWithTag("screen.player").assertExists()
     }
 }
