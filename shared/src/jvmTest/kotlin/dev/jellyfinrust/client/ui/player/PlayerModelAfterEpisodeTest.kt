@@ -284,23 +284,126 @@ class PlayerModelAfterEpisodeTest {
     }
 
     @Test
-    fun theSleepTimerThatRunsOutDuringTheQuestionLeavesItThere() = runTest {
+    fun theSleepTimerThatRunsOutDuringTheQuestionExitsTheApp() = runTest {
         val m = model()
         m.setSleepTimer(30)
         playToTheEnd()
-        advanceTimeBy(60_000) // nothing plays that it would have to stop
+        advanceTimeBy(29_999)
         runCurrent()
         assertEquals(0, exits)
-        assertFalse(m.ui.value.sleepExpired)
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, exits)
+        assertTrue(m.ui.value.sleepExpired)
         assertNull(m.ui.value.sleepDeadlineMs)
+        assertEquals("e2", m.ui.value.asksForNext?.id) // the player doesn't show again on its way out
+        m.playAskedFor() // too late
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, opens())
+        assertEquals(1, controls.opened)
+        assertEquals(1, controls.closed)
+        assertEquals(listOf("begin e1", "end 60000 ended=true"), reports) // the end was reported once, before the question
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerDuringTheQuestionWaitsForTheStopReport() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        m.setSleepTimer(30)
+        playToTheEnd()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(0, exits)
+        assertEquals(0, controls.closed) // they keep the app alive until the server has the report
+        m.playAskedFor() // the timer has run out: nothing plays any more
+        runCurrent()
+        assertEquals(1, opens())
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, exits)
+        assertEquals(1, controls.closed)
+        assertEquals(1, controls.opened)
+        m.dispose()
+    }
+
+    @Test
+    fun aSleepTimerNoticedLateDuringTheQuestionLeavesThePlayerButNotTheApp() = runTest {
+        var suspendedMs = 0L // the wall clock went on, the app's own waits didn't
+        val m = model(clock = { testScheduler.currentTime + suspendedMs })
+        m.setSleepTimer(30)
+        playToTheEnd()
+        suspendedMs = 8 * 3_600_000L
+        advanceTimeBy(SleepTimer.CHECK_MS) // the user has opened the app again
+        runCurrent()
+        assertEquals(1, left)
+        assertEquals(0, exits)
+        assertFalse(m.ui.value.sleepExpired) // the screen would leave once more, and close the one below
         assertEquals("e2", m.ui.value.asksForNext?.id)
         m.playAskedFor()
         runCurrent()
-        play(PlayerStatus.Playing, 1_000)
-        advanceTimeBy(60_000)
+        assertEquals(1, opens())
+        assertEquals(controls.opened, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun aSleepTimerNoticedLateWhilePausedLeavesThePlayerButNotTheApp() = runTest {
+        var suspendedMs = 0L
+        val m = model(clock = { testScheduler.currentTime + suspendedMs })
+        play(PlayerStatus.Paused, 20_000)
+        m.setSleepTimer(30)
+        suspendedMs = 8 * 3_600_000L
+        advanceTimeBy(SleepTimer.CHECK_MS)
         runCurrent()
+        assertEquals(1, left)
         assertEquals(0, exits)
+        assertEquals("end 20000 ended=false", reports.last())
+        assertEquals("stop", fake.calls.last())
+        assertEquals(controls.opened, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerGoesOnWhenTheNextEpisodePlaysByItself() = runTest {
+        setting = AfterEpisode.PlayNext
+        val m = model()
+        m.setSleepTimer(30)
+        advanceTimeBy(10_000)
+        playToTheEnd()
         assertEquals("begin e2", reports.last())
+        play(PlayerStatus.Playing, 1_000)
+        assertEquals(30_000, m.ui.value.sleepDeadlineMs)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, exits)
+        assertEquals("end 1000 ended=false", reports.last())
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerGoesOnWhenTheUserChangesTheEpisode() = runTest {
+        val m = model()
+        m.setSleepTimer(30)
+        play(PlayerStatus.Playing, 5_000)
+        advanceTimeBy(5_000)
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        play(PlayerStatus.Playing, 2_000)
+        assertEquals("begin e2", reports.last())
+        advanceTimeBy(5_000)
+        m.onAction(PlayerAction.PreviousEpisode)
+        runCurrent()
+        play(PlayerStatus.Playing, 3_000)
+        assertEquals("begin e1", reports.last())
+        assertEquals(30_000, m.ui.value.sleepDeadlineMs)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, exits)
+        assertEquals("end 3000 ended=false", reports.last())
         m.dispose()
     }
 

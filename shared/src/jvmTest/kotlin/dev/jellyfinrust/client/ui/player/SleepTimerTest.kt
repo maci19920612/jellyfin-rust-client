@@ -13,10 +13,12 @@ import kotlin.test.assertNull
 @OptIn(ExperimentalCoroutinesApi::class)
 class SleepTimerTest {
     private val expired = mutableListOf<Long>()
+    private val late = mutableListOf<Boolean>()
 
     private fun kotlinx.coroutines.test.TestScope.timer(): SleepTimer =
         SleepTimer(CoroutineScope(StandardTestDispatcher(testScheduler) + kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job])), { testScheduler.currentTime }) {
             expired += testScheduler.currentTime
+            late += it
         }
 
     @Test
@@ -30,6 +32,7 @@ class SleepTimerTest {
         advanceTimeBy(1)
         runCurrent()
         assertEquals(listOf(30_000L), expired)
+        assertEquals(listOf(false), late)
         assertNull(t.deadlineMs.value)
         advanceTimeBy(100_000)
         assertEquals(1, expired.size)
@@ -68,6 +71,7 @@ class SleepTimerTest {
         var skew = 0L
         val t = SleepTimer(CoroutineScope(StandardTestDispatcher(testScheduler) + kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job])), { testScheduler.currentTime + skew }) {
             expired += testScheduler.currentTime
+            late += it
         }
         t.start(3_600_000)
         runCurrent()
@@ -77,5 +81,21 @@ class SleepTimerTest {
         runCurrent()
         assertEquals(1, expired.size)
         assert(testScheduler.currentTime <= SleepTimer.CHECK_MS)
+        assertEquals(listOf(false), late) // by no more than a step
+    }
+
+    @Test
+    fun itSaysWhenItWasNoticedMoreThanAStepLate() = runTest {
+        var skew = 0L
+        val t = SleepTimer(CoroutineScope(StandardTestDispatcher(testScheduler) + kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job])), { testScheduler.currentTime + skew }) { late += it }
+        for ((slept, expected) in listOf(60_000L to false, 60_001L to true)) {
+            late.clear()
+            t.start(60_000)
+            runCurrent()
+            skew += slept // and one step is waited after it
+            advanceTimeBy(SleepTimer.CHECK_MS)
+            runCurrent()
+            assertEquals(listOf(expected), late)
+        }
     }
 }

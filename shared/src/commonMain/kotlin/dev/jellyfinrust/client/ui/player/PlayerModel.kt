@@ -464,7 +464,7 @@ class PlayerModel(
     /**
      * Playback stops here, and the user is asked whether [link] plays. Nothing goes on by itself, on screen or in the
      * background, so the media controls go away ([takeControlsAway]); they come back with the answer ([playAskedFor]).
-     * The question waits for as long as the app lives. A sleep timer that runs out meanwhile has nothing to stop ([fallAsleep]).
+     * The question waits for as long as the app lives, or until the sleep timer runs out ([fallAsleep]).
      */
     private fun askForNext(link: EpisodeLink) {
         neighboursJob?.cancel()
@@ -848,15 +848,16 @@ class PlayerModel(
     /**
      * The timer ran out: stop playback and send its stop report (waiting for it, with the media controls kept
      * meanwhile: the app may be in the background), then exit the app, or leave the player where it can't.
-     * Nothing happens while the user is asked for the next episode: nothing plays, and in the background Android and iOS may
-     * have suspended the app then, so this would close it in front of the user who opens it again.
+     * The same while the user is asked for the next episode; the question stays until the player is gone.
+     * [late]: with nothing playing, Android and iOS may suspend the app in the background, and the timer is noticed when the user opens it
+     * again. Then the app doesn't quit in front of them: only the player is left.
      */
-    private suspend fun fallAsleep() {
-        if (current.value.asksForNext != null) return
+    private suspend fun fallAsleep(late: Boolean) {
         asleep = true
         switchJob?.cancel()
         reopenJob?.cancel()
         neighboursJob?.cancel()
+        if (late) return stopAndLeave()
         val inControls = controls != null
         stopKeepingControls()
         // The media controls wait for the report themselves, and are gone after it: on Android they are a service that the exit must not

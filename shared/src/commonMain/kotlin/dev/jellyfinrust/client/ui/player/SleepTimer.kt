@@ -10,7 +10,8 @@ import kotlinx.coroutines.launch
 
 /**
  * A countdown on the wall clock ([clock], in ms): [onExpired] runs once when the time set with
- * [start] has passed. It runs whatever playback does meanwhile, and a new [start] replaces the
+ * [start] has passed, and is told whether that was noticed late (by more than [CHECK_MS]): the app
+ * was suspended meanwhile. It runs whatever playback does meanwhile, and a new [start] replaces the
  * running one. It ends with [scope], the player's: closed by the user or at the end of its playback,
  * it leaves nothing to stop. [deadlineMs] changes only when the timer is set, cancelled or expires, so the screen
  * shows the remaining time from it without this model updating every second.
@@ -18,7 +19,7 @@ import kotlinx.coroutines.launch
 class SleepTimer(
     private val scope: CoroutineScope,
     private val clock: () -> Long,
-    private val onExpired: suspend () -> Unit,
+    private val onExpired: suspend (late: Boolean) -> Unit,
 ) {
     companion object {
         /** The longest a wait goes without looking at the clock: delay() doesn't count the time a device is in deep sleep. */
@@ -41,8 +42,9 @@ class SleepTimer(
                 delay(left.coerceAtMost(CHECK_MS))
             }
             deadline.value = null
+            val late = clock() - end > CHECK_MS
             // Not inside this job: setting the timer again meanwhile must not cut the stop short.
-            scope.launch { onExpired() }
+            scope.launch { onExpired(late) }
         }
     }
 

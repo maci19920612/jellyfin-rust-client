@@ -1,14 +1,19 @@
 package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackResolver
 import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +41,27 @@ class PlayerSleepScreenUiTest {
         model.setSleepTimer(30) // 30 ms
         waitUntil(timeoutMillis = 5_000) { closed > 0 }
         assertEquals(1, closed)
+        model.dispose()
+    }
+
+    @Test
+    fun theSleepTimerLeavesThePlayerFromTheQuestionToo() = runComposeUiTest {
+        val series = listOf(episode("e1", number = 1, name = "One"), episode("e2", number = 2, name = "Two"))
+        val player = FakeVideoPlayer()
+        val model = PlayerModel(
+            "e1", PlaybackResolver { id -> ResolvedPlayback(series.first { it.id == id }, PlaybackSource.Remote("http://h/v"), emptyList(), 0, "ms1") }, { player }, quiet,
+            context = Dispatchers.Unconfined, io = Dispatchers.Unconfined, episodes = { _, _ -> series },
+            sleepMinuteMs = 1, exitApp = { false }, afterEpisode = { AfterEpisode.Ask },
+        )
+        var closed = 0
+        setContent { JellyfinTheme { PlayerScreen(model, surface = { _, _ -> }, onClose = { closed++ }) } }
+        player.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
+        onNodeWithTag("screen.nextQuestion").assertExists()
+        model.setSleepTimer(30) // 30 ms
+        waitUntil(timeoutMillis = 5_000) { closed > 0 }
+        waitForIdle()
+        assertEquals(1, closed)
+        onNodeWithTag("screen.nextQuestion").assertExists() // no player in between, on the way out
         model.dispose()
     }
 }
