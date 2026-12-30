@@ -82,10 +82,10 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   screen on (Android for as long as it is shown, iOS while it plays), so the screen can turn off until the next episode plays. In the
   background nothing starts: the media controls go once the stop report is sent, and the question is there when the app is opened again (unless the system ended the app meanwhile). A sleep timer that runs out during the question ends the app as it does during playback. Noticed more than `SleepTimer.CHECK_MS` late (the device slept or the app was suspended), during the question or a pause, it only leaves the player if the app is on screen (`PlatformServices.onScreen`) or comes there within 3 s, so the app doesn't quit in front of the user who opens it again; not on screen it ends the app as usual. One that is overdue and not noticed yet is dropped when the user plays on (after a pause or the question).
 - A playback moves between devices with Jellyfin's own calls (`playback/PlaybackTransfer.kt`): the home screen offers what the
-  user's other sessions play (`GET /Sessions`, asked every 10 s while the screen can be seen), and "Continue here" sends that
+  user's other sessions play (`GET /Sessions`, asked every 10 s while the screen can be seen, and not offline), and "Continue here" sends that
   session `Pause`, starts from the position and tracks it reports then, and sends it `Stop`. A device that doesn't answer in 3 s is gone:
   its last report counts. The player that gives a playback away hears of it on the server's WebSocket (`playback/ServerCommands.kt`),
-  open only while it plays and for up to 15 minutes of a pause. A server without these calls offers nothing, or only the last report.
+  open only while it plays and for up to 15 minutes of a pause. A stop also ends the sleep timer, and works while the player is locked or asks for the next episode. A server without these calls offers nothing, or only the last report.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
   end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made

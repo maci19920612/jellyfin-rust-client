@@ -10,9 +10,13 @@ import dev.jellyfinrust.client.ui.navigation.ScreenModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlin.coroutines.CoroutineContext
 
 class HomeModel(
@@ -26,6 +30,8 @@ class HomeModel(
     checkServer: suspend () -> Boolean = { true },
     /** What the user's other devices play now. */
     private val playingElsewhere: suspend () -> List<RemotePlayback> = { emptyList() },
+    /** Whether the server can't be reached: it isn't asked what plays elsewhere then, and nothing is offered. */
+    private val offline: Flow<Boolean> = flowOf(false),
     /** Called on every reload after the first, so a retry here also retries the sidebar. */
     private val onReload: () -> Unit = {},
 ) : ScreenModel(context) {
@@ -39,18 +45,27 @@ class HomeModel(
     /** What plays on the user's other devices, to be continued here; known while [watchElsewhere] runs. */
     val elsewhere: StateFlow<List<RemotePlayback>> = offers.asStateFlow()
 
-    /** Keeps [elsewhere] up to date until it is cancelled: run it only while the screen can be seen, since it asks the server every [ELSEWHERE_MS]. */
+    /** Counts the user's refreshes: each asks at once what plays elsewhere. */
+    private val refreshes = MutableStateFlow(0)
+
+    /**
+     * Keeps [elsewhere] up to date until it is cancelled: run it only while the screen can be seen, since it asks the server
+     * every [ELSEWHERE_MS]. Not while [offline]; it asks at once when the server is back, and when the user refreshes.
+     */
     suspend fun watchElsewhere() {
         try {
-            while (true) {
-                offers.value = try {
-                    playingElsewhere()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList() // the server is away, and nothing could be continued
+            combine(offline, refreshes) { off, _ -> off }.collectLatest { off ->
+                if (off) offers.value = emptyList()
+                while (!off) {
+                    offers.value = try {
+                        playingElsewhere()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList() // the server is away, and nothing could be continued
+                    }
+                    delay(ELSEWHERE_MS)
                 }
-                delay(ELSEWHERE_MS)
             }
         } finally {
             offers.value = emptyList() // out of date when the screen comes back
@@ -67,7 +82,10 @@ class HomeModel(
     }
 
     /** Swiped down: checks the server first, also when it is known to be offline, then loads everything again. */
-    fun refresh() = home.refresh(reached = onReload)
+    fun refresh() = home.refresh(reached = {
+        onReload()
+        refreshes.value++
+    })
 
     /** The sidebar listens for the server itself, so only the rows are loaded here. */
     override fun retryFailed() {

@@ -14,6 +14,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -345,5 +346,36 @@ class HomeModelTest {
         assertEquals(emptyList(), model.elsewhere.value)
         advanceTimeBy(60_000)
         assertEquals(4, asked)
+    }
+
+    @Test
+    fun offlineNothingIsOfferedNorAskedForAndARefreshAsksAtOnce() = runTest {
+        var asked = 0
+        val offline = MutableStateFlow(false)
+        val model = HomeModel(
+            HomeSource { old }, StandardTestDispatcher(testScheduler),
+            playingElsewhere = { asked++; listOf(playback("m$asked")) }, offline = offline,
+        )
+        val watching = launch { model.watchElsewhere() }
+        runCurrent()
+        assertEquals("m1", model.elsewhere.value.single().item.id)
+
+        offline.value = true
+        runCurrent()
+        assertEquals(emptyList(), model.elsewhere.value) // with the offline strip, not up to ten seconds later
+        advanceTimeBy(60_000)
+        assertEquals(1, asked)
+
+        offline.value = false
+        runCurrent()
+        assertEquals("m2", model.elsewhere.value.single().item.id)
+
+        advanceTimeBy(3_000)
+        model.refresh() // swiped down
+        runCurrent()
+        assertEquals("m3", model.elsewhere.value.single().item.id)
+        advanceTimeBy(9_000)
+        assertEquals(3, asked) // the next one is ten seconds after that
+        watching.cancel()
     }
 }

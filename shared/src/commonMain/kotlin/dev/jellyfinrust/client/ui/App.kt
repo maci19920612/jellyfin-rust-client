@@ -82,6 +82,7 @@ import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.player.PlayerScreen
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
+import dev.jellyfinrust.client.ui.player.offlineFlag
 import dev.jellyfinrust.client.ui.player.playerModel
 import dev.jellyfinrust.client.ui.settings.SettingDetailsScreen
 import dev.jellyfinrust.client.ui.settings.SettingsScreen
@@ -184,7 +185,8 @@ fun App(graph: AppGraph) {
                                         beforeRefresh = graph::awaitPlaybackReports,
                                         saved = graph.libraryRepository.saved,
                                         checkServer = graph.libraryRepository::checkServer,
-                                        playingElsewhere = { if (graph.connectivity.state.value == ConnectionState.Offline) emptyList() else graph.playbackTransfer.elsewhere() },
+                                        playingElsewhere = graph.playbackTransfer::elsewhere,
+                                        offline = offlineFlag(graph.connectivity.state),
                                     )
                                 },
                                 posterFor, open, isDownloaded,
