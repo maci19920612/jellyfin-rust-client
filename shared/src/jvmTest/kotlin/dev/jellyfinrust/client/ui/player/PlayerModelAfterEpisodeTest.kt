@@ -10,6 +10,8 @@ import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.TakenOver
+import dev.jellyfinrust.client.playback.TakenOverBy
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakeMediaControls
@@ -61,6 +63,8 @@ class PlayerModelAfterEpisodeTest {
     /** What other devices ask this one for. */
     private val commands = MutableSharedFlow<RemoteCommand>()
 
+    private val taken = mutableListOf<TakenOver>()
+
     private fun TestScope.model(
         startId: String = "e1",
         resolver: PlaybackResolver = PlaybackResolver { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") },
@@ -74,7 +78,7 @@ class PlayerModelAfterEpisodeTest {
         return PlayerModel(
             startId, resolver, { player }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
             episodes = episodes, offline = offline, sleepClock = clock, sleepMinuteMs = 1_000, afterStop = afterStop,
-            exitApp = { exits++; true }, onScreen = { onScreen }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window, commands = commands,
+            exitApp = { exits++; true }, onScreen = { onScreen }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window, commands = commands, onTakenOver = { taken += it },
         ).also { runCurrent() }
     }
 
@@ -616,6 +620,21 @@ class PlayerModelAfterEpisodeTest {
         runCurrent()
         assertEquals(1, opens())
         assertEquals(listOf("begin e1", "end 60000 ended=true"), reports)
+        m.dispose()
+    }
+
+    @Test
+    fun aTakeoverDuringTheQuestionOrWithASleepTimerNamesTheEpisode() = runTest {
+        val by = TakenOverBy("TV", "Web")
+        val m = model()
+        m.setSleepTimer(30)
+        playToTheEnd()
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        fromAnotherDevice(RemoteCommand.TakenOver(by))
+        assertEquals(listOf(TakenOver(shortTitle(items.getValue("e1")), by)), taken)
+        assertEquals(1, left)
+        advanceTimeBy(60_000)
+        assertEquals(0, exits)
         m.dispose()
     }
 

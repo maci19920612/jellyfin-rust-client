@@ -20,6 +20,14 @@ class PlayerTitleTest {
     }
 
     @Test
+    fun theShortTitleHasTheNumbersWithoutTheName() {
+        assertEquals("Test Movie", shortTitle(movie("m1", "Test Movie")))
+        assertEquals("Series s1 S1:E2", shortTitle(pilot))
+        assertEquals("Series s1 Now - or never", shortTitle(pilot.copy(name = "Now - or never", parentIndexNumber = null, indexNumber = null)))
+        assertEquals("S1:E2 - Pilot", shortTitle(pilot.copy(seriesName = null)))
+    }
+
+    @Test
     fun missingNumbersLeaveNoSeparators() {
         assertEquals("Series s1" to "Pilot", playerTitles(pilot.copy(parentIndexNumber = null, indexNumber = null)))
         assertEquals("Series s1" to "S1 - Pilot", playerTitles(pilot.copy(indexNumber = null)))

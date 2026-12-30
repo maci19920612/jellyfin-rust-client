@@ -88,7 +88,8 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   session `Pause`, starts from the position and tracks it reports then, and sends it `Stop`. The user waits for that answer on the loading screen, so
   a session without a connection (`SupportsRemoteControl` and `SupportsMediaControl` in the session list) isn't asked: its last report counts at once, as it stands (at most a report's interval back), and it
   gets only the `Stop`, which the server keeps for it. A connected device that doesn't answer in 2 s is gone: its last report counts too. The player that gives a playback away hears of it on the server's WebSocket (`playback/ServerCommands.kt`),
-  open only while it plays and for up to 15 minutes of a pause. A stop also ends the sleep timer, and works while the player is locked or asks for the next episode. A server without these calls offers nothing, or only the last report.
+  open only while it plays and for up to 15 minutes of a pause. A stop also ends the sleep timer, and works while the player is locked or asks for the next episode. The taker's `Stop`
+  has `takenOver=true`, and the server's message then names the taker (`TakenOverBy`): `AppGraph.takenOver` keeps that, outside the player, which is left, and `TakenOverDialog` shows it over the screen behind until it is read, something else is played or the user signs out. A server without these calls offers nothing, or only the last report.
 - Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
   screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
   end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made

@@ -29,6 +29,7 @@ import kotlin.time.Clock
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
 fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS, from: RemotePlayback? = null, sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() }): PlayerModel {
     val session = { graph.sessionRepository.session.value }
+    graph.takenOver.dismiss() // the user has gone on to something else
     val reporter = PlaybackReporter(
         graph.api, graph.database.playbackPositionDao(), graph.connectivity, session,
         clock = { Clock.System.now().toEpochMilliseconds() },
@@ -87,6 +88,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
         afterEpisode = { graph.settings.afterEpisode.value.value },
         takeOver = from?.let { { graph.playbackTransfer.takeOver(it) } },
+        onTakenOver = graph.takenOver::show,
         commands = fromSocket { onOpen, onCommand ->
             graph.connectivity.state.first { it != ConnectionState.Offline } // a download plays on without the server
             // The start goes first: a stop meant for the playback before this one is then no longer sent.

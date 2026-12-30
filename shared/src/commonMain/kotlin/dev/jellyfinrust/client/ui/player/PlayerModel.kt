@@ -23,6 +23,7 @@ import dev.jellyfinrust.client.playback.defaultSubtitleIndex
 import dev.jellyfinrust.client.playback.subtitleMenu
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.RemotePlayback
+import dev.jellyfinrust.client.playback.TakenOver
 import dev.jellyfinrust.client.playback.listenWhilePlaying
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.PlayerState
@@ -146,6 +147,8 @@ class PlayerModel(
     private val takeOver: (suspend () -> RemotePlayback?)? = null,
     /** What the user's other devices ask this player for, by way of the server; collected while it plays. */
     commands: Flow<RemoteCommand> = emptyFlow(),
+    /** Another device goes on with what played here, and the player is about to be left. */
+    private val onTakenOver: (TakenOver) -> Unit = {},
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -169,6 +172,9 @@ class PlayerModel(
     /** What is playing, once resolved; reporting begins again if the user replays it after the end. */
     private var playing: ResolvedPlayback? = null
     private var reporting = false
+
+    /** The last item that played, for as long as the player lives: [playing] is null between two, and once it is over. */
+    private var lastItem: BaseItemDto? = null
 
     /** The player made the window fullscreen, so leaving the player leaves fullscreen; a choice made elsewhere stays. */
     private var madeFullscreen = false
@@ -311,6 +317,7 @@ class PlayerModel(
         // A transcode counts from where the server started it.
         player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
         playing = resolved
+        lastItem = resolved.item
         opening = true
         openedAtMs = openAtMs
         // After a restart of the stream the user's subtitle stays (off included); otherwise the web's preferences pick it.
@@ -384,8 +391,9 @@ class PlayerModel(
      */
     private fun onServerCommand(command: RemoteCommand) {
         when (command) {
-            RemoteCommand.Stop -> {
+            RemoteCommand.Stop, is RemoteCommand.TakenOver -> {
                 if (over) return // it is ending already: leaving now would keep the sleep timer from ending the app
+                if (command is RemoteCommand.TakenOver) onTakenOver(TakenOver(lastItem?.let(::shortTitle), command.by))
                 over = true
                 neighboursJob?.cancel() // its answer may be waited for, to go on with
                 sleepTimer.cancel() // as when the player is closed: the app stays

@@ -55,5 +55,5 @@ fun remotePlayerAction(command: RemoteCommand, status: PlayerStatus): PlayerActi
     is RemoteCommand.SeekTo -> null
     RemoteCommand.Next -> PlayerAction.NextEpisode
     RemoteCommand.Previous -> PlayerAction.PreviousEpisode
-    RemoteCommand.Stop -> PlayerAction.Close
+    RemoteCommand.Stop, is RemoteCommand.TakenOver -> PlayerAction.Close
 }

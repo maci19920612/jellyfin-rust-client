@@ -34,6 +34,16 @@ class ServerCommandsTest {
     }
 
     @Test
+    fun aStopSaysWhoTookThePlaybackOver() {
+        fun stop(by: String) = playstateCommand(playstate("Stop", ""","TakenOverBy":$by"""))
+        assertEquals(RemoteCommand.TakenOver(TakenOverBy("TV", "Jellyfin Web")), stop("""{"DeviceName":"TV","Client":"Jellyfin Web","DeviceId":"d1"}"""))
+        assertEquals(RemoteCommand.TakenOver(TakenOverBy("TV", null)), stop("""{"DeviceName":"TV","Client":null}"""))
+        assertEquals(RemoteCommand.TakenOver(TakenOverBy(null, null)), stop("""{"DeviceName":" ","Client":{}}"""))
+        for (by in listOf("null", "\"TV\"", "[]")) assertEquals(RemoteCommand.Stop, stop(by), by) // a stop all the same
+        assertEquals(RemoteCommand.Pause, playstateCommand(playstate("Pause", ""","TakenOverBy":{"DeviceName":"TV"}""")))
+    }
+
+    @Test
     fun otherMessagesAreNoCommands() {
         for (message in listOf(
             playstate("Explode"), playstate("Seek"), """{"MessageType":"ForceKeepAlive","Data":60}""", """{"MessageType":"KeepAlive"}""",

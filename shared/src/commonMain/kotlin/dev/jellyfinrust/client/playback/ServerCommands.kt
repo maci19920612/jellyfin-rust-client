@@ -19,6 +19,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** A message on the server's WebSocket. */
 @Serializable
@@ -32,6 +35,8 @@ private data class ServerMessage(
 private data class PlaystateRequest(
     @SerialName("Command") val command: String = "",
     @SerialName("SeekPositionTicks") val seekPositionTicks: Long? = null,
+    /** With a `Stop`: the device that goes on with the playback. Read by hand, so that an odd one doesn't cost the stop. */
+    @SerialName("TakenOverBy") val takenOverBy: JsonElement? = null,
 )
 
 /**
@@ -48,7 +53,7 @@ fun playstateCommand(message: String): RemoteCommand? {
         return null
     }
     return when (request.command) {
-        "Stop" -> RemoteCommand.Stop
+        "Stop" -> (request.takenOverBy as? JsonObject)?.let { RemoteCommand.TakenOver(TakenOverBy(it.text("DeviceName"), it.text("Client"))) } ?: RemoteCommand.Stop
         "Pause" -> RemoteCommand.Pause
         "Unpause" -> RemoteCommand.Play
         "PlayPause" -> RemoteCommand.TogglePause
@@ -60,6 +65,8 @@ fun playstateCommand(message: String): RemoteCommand? {
         else -> null
     }
 }
+
+private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.ifBlank { null }
 
 /** Asks for a [sessionsMessage] at once, and after every change but at most one a second. It is sent first: it tells the server that no player is behind the connection. */
 const val SESSIONS_START = """{"MessageType":"SessionsStart","Data":"0,1000"}"""

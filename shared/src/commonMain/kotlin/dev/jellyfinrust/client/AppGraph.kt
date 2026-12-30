@@ -23,6 +23,7 @@ import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.PlaybackTransfer
 import dev.jellyfinrust.client.playback.SESSIONS_START
+import dev.jellyfinrust.client.playback.TakenOverNotice
 import dev.jellyfinrust.client.playback.sessionsMessage
 import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.StreamingBitrate
@@ -172,6 +173,9 @@ class AppGraph private constructor(
         listen = { onOpen, onSessions -> api.listen(onOpen, first = SESSIONS_START) { message -> sessionsMessage(message)?.let { onSessions(it) } } },
     )
 
+    /** The playback that another device took over from this one, for the user to hear of. */
+    val takenOver = TakenOverNotice()
+
     /** What playback changed, so screens coming back refresh just those items. */
     val watchStateChanges = WatchStateChanges()
 
@@ -210,6 +214,7 @@ class AppGraph private constructor(
         // A new session means a server to check now, not at the next retry.
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
+        scope.launch { sessionRepository.session.collect { if (it == null) takenOver.dismiss() } }
         sidebarLibraries.start(scope)
         val owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null)
         subtitlePrefs.start(scope, owner = owner, connection = connectivity.state)

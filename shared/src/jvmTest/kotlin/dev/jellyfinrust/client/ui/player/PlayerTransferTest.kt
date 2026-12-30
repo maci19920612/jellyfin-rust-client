@@ -13,6 +13,8 @@ import dev.jellyfinrust.client.playback.RemoteCommand
 import dev.jellyfinrust.client.playback.RemotePlayback
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.playback.SubtitlePrefs
+import dev.jellyfinrust.client.playback.TakenOver
+import dev.jellyfinrust.client.playback.TakenOverBy
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
@@ -71,6 +73,7 @@ class PlayerTransferTest {
     }
     private val commands = MutableSharedFlow<RemoteCommand>()
     private var left = 0
+    private val taken = mutableListOf<TakenOver>()
 
     private fun from(audio: Int? = 2, subtitle: Int? = 4, source: String? = "ms1", id: String = "m1") =
         RemotePlayback("s1", "tv", "TV", movie(id), 42_000, paused = true, audioStreamIndex = audio, subtitleStreamIndex = subtitle, mediaSourceId = source, reportedAt = "t")
@@ -81,7 +84,7 @@ class PlayerTransferTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         return PlayerModel(
             "m1", resolver, createPlayer, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
-            afterStop = { afterStop() }, leave = { left++ }, takeOver = takeOver, commands = commands,
+            afterStop = { afterStop() }, leave = { left++ }, takeOver = takeOver, commands = commands, onTakenOver = { taken += it },
         )
     }
 
@@ -245,6 +248,32 @@ class PlayerTransferTest {
         assertEquals(1, left)
         m.dispose()
         assertEquals(1, reports.size) // and nothing after it
+    }
+
+    @Test
+    fun aTakeoverIsAStopThatSaysWhoGoesOn() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, 30_000)
+        m.setLocked(true)
+        val by = TakenOverBy("TV", "Web")
+        command(RemoteCommand.TakenOver(by))
+        command(RemoteCommand.TakenOver(TakenOverBy("Other"))) // it is over already
+        assertEquals(listOf(TakenOver("Movie m1", by)), taken)
+        assertTrue(reports.last().startsWith("end 30000"), reports.toString())
+        assertEquals(1, left)
+        m.dispose()
+    }
+
+    @Test
+    fun aPlainStopSaysNothing() = runTest {
+        val m = model()
+        runCurrent()
+        play(PlayerStatus.Playing, 30_000)
+        command(RemoteCommand.Stop)
+        assertEquals(1, left)
+        assertEquals(emptyList(), taken)
+        m.dispose()
     }
 
     @Test

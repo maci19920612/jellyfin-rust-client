@@ -81,6 +81,7 @@ import dev.jellyfinrust.client.ui.navigation.dropDoubleClicksIntoSettings
 import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.player.PlayerScreen
+import dev.jellyfinrust.client.ui.player.TakenOverDialog
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import dev.jellyfinrust.client.ui.player.offlineFlag
 import dev.jellyfinrust.client.ui.player.playerModel
@@ -317,6 +318,9 @@ fun App(graph: AppGraph) {
                 }
                 SystemBarScrims()
             }
+            // Over the screen behind the player, once that is left.
+            val takenOver by graph.takenOver.current.collectAsState()
+            takenOver?.takeIf { route !is Route.Player && route != Route.Login }?.let { TakenOverDialog(it, graph.takenOver::dismiss) }
         }
     }
 }
