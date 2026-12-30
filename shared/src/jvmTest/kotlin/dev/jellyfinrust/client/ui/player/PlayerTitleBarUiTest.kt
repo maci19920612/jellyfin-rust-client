@@ -2,16 +2,19 @@ package dev.jellyfinrust.client.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,10 +23,16 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.platform.DeviceLevel
+import dev.jellyfinrust.client.platform.ScreenBrightness
+import dev.jellyfinrust.client.platform.SwipeLevels
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
@@ -38,6 +47,11 @@ class PlayerTitleBarUiTest {
         title = "A Series With A Rather Long Name For Testing",
         episodeTitle = "S1:E2 - An Episode With A Rather Long Name Too",
         player = PlayerState(status = PlayerStatus.Playing, durationMs = 60_000),
+    )
+
+    private val long = episode.copy(
+        title = "A Series With A Name So Long That No Phone Has The Room To Show It On A Single Line, Not Even In Landscape With Small Fonts",
+        episodeTitle = "S1:E2 - An Episode With A Name So Long That No Phone Has The Room To Show It On A Single Line, Not Even In Landscape With Small Fonts",
     )
 
     private fun SemanticsNodeInteraction.layout(): TextLayoutResult {
@@ -56,20 +70,51 @@ class PlayerTitleBarUiTest {
         assertFalse(layout.isLineEllipsized(layout.lineCount - 1), "ends in dots")
     }
 
+    /** One line that ends in dots, with at least its first [shown] letters on screen. */
+    private fun SemanticsNodeInteraction.assertCutOff(shown: Int = 1) {
+        assertIsDisplayed()
+        val layout = layout()
+        assertEquals(1, layout.lineCount)
+        assertTrue(layout.isLineEllipsized(0), "ends in dots")
+        assertTrue(layout.getLineEnd(0, visibleEnd = true) >= shown, "the first $shown letters are shown")
+    }
+
+    private fun ComposeUiTest.show(ui: PlayerUi, width: Int, height: Int, fontScale: Float = 1f) = setContent {
+        CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+            JellyfinTheme { Box(Modifier.size(width.dp, height.dp)) { PlayerContent(ui, surface = {}, onAction = {}, onSeek = {}) } }
+        }
+    }
+
     @Test
-    fun longNamesCanBeReadInFullOnAPhoneInPortrait() {
+    fun namesThatFitAreShownInFullOnOneLineEach() {
+        val short = episode.copy(title = "Test Show", episodeTitle = "S1:E2 - Pilot")
         for (fontScale in listOf(1f, 1.3f, 2f)) runComposeUiTest {
-            setContent {
-                CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
-                    JellyfinTheme { Box(Modifier.size(360.dp, 740.dp)) { PlayerContent(episode, surface = {}, onAction = {}, onSeek = {}) } }
-                }
+            show(short, 360, 740, fontScale)
+            for (tag in listOf("player.title", "player.episodeTitle")) {
+                onNodeWithTag(tag).assertAllReadable()
+                assertEquals(1, onNodeWithTag(tag).layout().lineCount)
             }
-            onNodeWithTag("player.title").assertTextEquals(episode.title).assertAllReadable()
-            onNodeWithTag("player.episodeTitle").assertTextEquals(episode.episodeTitle!!).assertAllReadable()
             val series = onNodeWithTag("player.title").getUnclippedBoundsInRoot()
             val name = onNodeWithTag("player.episodeTitle").getUnclippedBoundsInRoot()
             assertTrue(name.top >= series.bottom, "the episode is under the series")
         }
+    }
+
+    @Test
+    fun longNamesEndInDotsAfterOneLineAndKeepTheNumbers() {
+        for (fontScale in listOf(1f, 1.3f, 2f)) runComposeUiTest {
+            show(long, 360, 740, fontScale)
+            // Screen readers still get the whole names.
+            onNodeWithTag("player.title").assertTextEquals(long.title).assertCutOff()
+            onNodeWithTag("player.episodeTitle").assertTextEquals(long.episodeTitle!!).assertCutOff(shown = "S1:E2".length)
+        }
+    }
+
+    @Test
+    fun aFilmsLongNameEndsInDotsAfterOneLine() = runComposeUiTest {
+        show(PlayerUi(title = long.title), 360, 740)
+        onNodeWithTag("player.title").assertTextEquals(long.title).assertCutOff()
+        onNodeWithTag("player.episodeTitle").assertDoesNotExist()
     }
 
     @Test
@@ -107,19 +152,83 @@ class PlayerTitleBarUiTest {
 
     @Test
     fun anErrorIsUnderTheLinesAlsoOnALowScreenWithLargeFonts() = runComposeUiTest {
-        val failed = episode.copy(episodeTitle = "S1:E10 - An Episode With A Name So Long That It Needs Two Lines Even Here", error = "Couldn't play this file.")
-        setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
-                JellyfinTheme { Box(Modifier.size(740.dp, 360.dp)) { PlayerContent(failed, surface = {}, onAction = {}, onSeek = {}) } }
-            }
-        }
-        onNodeWithTag("player.title").assertTextEquals(failed.title).assertAllReadable()
-        onNodeWithTag("player.episodeTitle").assertTextEquals(failed.episodeTitle!!).assertAllReadable()
+        show(long.copy(error = "Couldn't play this file. The server says that it has no such file any more."), 740, 360, fontScale = 2f)
         onNodeWithTag("player.error").assertAllReadable()
+        assertEquals(2, onNodeWithTag("player.error").layout().lineCount)
         val lines = onNodeWithTag("player.episodeTitle").getUnclippedBoundsInRoot()
         val error = onNodeWithTag("player.error").getUnclippedBoundsInRoot()
         val back = onNodeWithText("Back").getUnclippedBoundsInRoot()
         assertTrue(error.top >= lines.bottom, "the error is under the title")
         assertTrue(back.top >= error.bottom && back.bottom <= 360.dp, "the button is under the error, on the screen")
+    }
+
+    private fun ComposeUiTest.showLong(swipeLevels: SwipeLevels? = null, onSwipe: (Boolean) -> Unit = {}): () -> Boolean {
+        var ui by mutableStateOf(long)
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f), LocalGestureInsets provides WindowInsets(0)) {
+                JellyfinTheme {
+                    Box(Modifier.size(360.dp, 740.dp)) {
+                        PlayerContent(
+                            ui, surface = {}, onAction = {}, onSeek = {}, swipeLevels = swipeLevels, onLevelSwipe = onSwipe,
+                            onLock = { ui = ui.copy(locked = it) },
+                        )
+                    }
+                }
+            }
+        }
+        return { ui.locked }
+    }
+
+    @Test
+    fun longNamesLeaveTheLockButtonItsPlaceWithLargeFonts() = runComposeUiTest {
+        val locked = showLong()
+        val lock = onNodeWithTag("player.lock").getUnclippedBoundsInRoot()
+        val close = onNodeWithTag("player.close").getUnclippedBoundsInRoot()
+        assertEquals(close.top, lock.top, "level with the arrow")
+        for (tag in listOf("player.title", "player.episodeTitle")) {
+            val lines = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertTrue(lines.left >= close.right && lines.right <= lock.left, "$tag is between the buttons")
+        }
+        onNodeWithTag("player.lock").performClick()
+        waitForIdle()
+        assertTrue(locked())
+        onNodeWithTag("player.title").assertDoesNotExist()
+        // A second tap on the same spot shows the unlock button, a third one presses it.
+        val unlock = onNodeWithTag("player.unlock").getUnclippedBoundsInRoot()
+        assertEquals((lock.left + lock.right) / 2, (unlock.left + unlock.right) / 2)
+        assertEquals((lock.top + lock.bottom) / 2, (unlock.top + unlock.bottom) / 2)
+        onNodeWithTag("player.unlock").performClick()
+        waitForIdle()
+        onNodeWithTag("player.unlock").performClick()
+        waitForIdle()
+        assertFalse(locked())
+        onNodeWithTag("player.title").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSwipeBeginsRightUnderTheTitle() = runComposeUiTest {
+        val swiping = mutableListOf<Boolean>()
+        val level = object : ScreenBrightness, DeviceLevel {
+            override fun get() = 0.5f
+            override fun set(level: Float) = level
+            override fun reset() = Unit
+        }
+        showLong(SwipeLevels(level, level)) { swiping += it }
+        // In the part of the scrim that fades, 24 dp high under the bar's own 8.
+        val y = onNodeWithTag("player.episodeTitle").getUnclippedBoundsInRoot().bottom.value + 8 + 12
+        onNodeWithTag("screen.player").performTouchInput { swipe(Offset(width * 0.25f, y), Offset(width * 0.25f, y + 100), 200) }
+        waitForIdle()
+        assertEquals(listOf(true, false), swiping)
+        onNodeWithTag("player.title").assertIsDisplayed()
+    }
+
+    @Test
+    fun longNamesAreClearOfTheMiddleOfALowScreenWithLargeFonts() = runComposeUiTest {
+        show(long, 640, 320, fontScale = 2f)
+        onNodeWithTag("player.title").assertCutOff()
+        onNodeWithTag("player.episodeTitle").assertCutOff(shown = "S1:E2".length)
+        val name = onNodeWithTag("player.episodeTitle").getUnclippedBoundsInRoot()
+        assertTrue(name.bottom <= 320.dp / 3, "most of the picture is free")
+        assertTrue(name.bottom < onNodeWithTag("player.seek").getUnclippedBoundsInRoot().top, "the seek bar is under the title")
     }
 }

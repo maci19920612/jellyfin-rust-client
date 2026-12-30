@@ -241,7 +241,7 @@ fun PlayerContent(
         }
         val status = ui.player.status
         if (ui.error != null) {
-            // The error has the room under the title, which can be several lines high.
+            // Under the title: on a low screen with large fonts, centred on the whole screen it would run into the lines.
             Column(Modifier.fillMaxSize()) {
                 TitleBar(ui.title, ui.episodeTitle, { onAction(PlayerAction.Close) })
                 PlayerError(ui.error, Modifier.weight(1f)) { onAction(PlayerAction.Close) }
@@ -280,8 +280,9 @@ fun PlayerContent(
 internal fun Modifier.swallowTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
 
 /**
- * The lines wrap rather than end in dots: on a phone in portrait, or with large fonts, a long name
- * needs more than one. The scrim is dark behind all of them, for a bright picture, and fades below.
+ * One line for [title] and one for [episodeTitle], which end in dots when they are too long (screen readers get
+ * them in full). The scrim is dark behind both, for a bright picture, and fades below. The buttons stay at the top
+ * with large fonts too: the lock button is where the unlock button comes.
  */
 @Composable
 private fun TitleBar(
@@ -300,12 +301,12 @@ private fun TitleBar(
             Column(Modifier.padding(start = 4.dp).weight(1f).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
                 Text(
                     title, color = Color.White, style = MaterialTheme.typography.titleMedium,
-                    maxLines = TITLE_LINES, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("player.title"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("player.title"),
                 )
                 if (episodeTitle != null) {
                     Text(
                         episodeTitle, color = Color.White, style = MaterialTheme.typography.bodyMedium,
-                        maxLines = TITLE_LINES, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("player.episodeTitle"),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("player.episodeTitle"),
                     )
                 }
             }
@@ -324,9 +325,6 @@ private fun PlayerError(message: String, modifier: Modifier = Modifier, onClose:
         }
     }
 }
-
-/** Room for some 70 characters on a phone in portrait with the largest fonts; more would cover too much of the picture. */
-private const val TITLE_LINES = 4
 
 private val TOP_SCRIM = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Black.copy(alpha = 0.55f)))
 private val TOP_SCRIM_FADE = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
