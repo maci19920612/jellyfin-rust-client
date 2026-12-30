@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -319,7 +321,11 @@ private fun TitleBar(
 @Composable
 private fun PlayerError(message: String, modifier: Modifier = Modifier, onClose: () -> Unit) {
     Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // It scrolls when it is too long for the room, so that the button can always be reached.
+        Column(
+            Modifier.verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Text(message, color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("player.error"))
             OutlinedButton(onClick = onClose) { Text("Back", color = Color.White) }
         }

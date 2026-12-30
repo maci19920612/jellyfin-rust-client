@@ -12,19 +12,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
@@ -160,6 +167,71 @@ class PlayerTitleBarUiTest {
         val back = onNodeWithText("Back").getUnclippedBoundsInRoot()
         assertTrue(error.top >= lines.bottom, "the error is under the title")
         assertTrue(back.top >= error.bottom && back.bottom <= 360.dp, "the button is under the error, on the screen")
+    }
+
+    /** On a low screen with the largest fonts, as raw as the text of an exception can be. */
+    private val longError = long.copy(error = "java.io.IOException: " + "unexpected end of stream on the connection to the server; ".repeat(8), controlsVisible = true)
+
+    private fun ComposeUiTest.showLongError(actions: MutableList<PlayerAction>, levels: MutableList<Float>) {
+        val level = object : ScreenBrightness, DeviceLevel {
+            override fun get() = 0.5f
+            override fun set(level: Float) = level.also { levels += it }
+            override fun reset() = Unit
+        }
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f), LocalGestureInsets provides WindowInsets(0)) {
+                JellyfinTheme {
+                    Box(Modifier.size(740.dp, 360.dp)) {
+                        PlayerContent(longError, surface = {}, onAction = { actions += it }, onSeek = {}, swipeLevels = SwipeLevels(level, level))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aLongErrorIsReadFromItsStartAndScrollsToTheButton() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        val levels = mutableListOf<Float>()
+        showLongError(actions, levels)
+        val lines = onNodeWithTag("player.episodeTitle").getUnclippedBoundsInRoot()
+        assertTrue(onNodeWithTag("player.error").getUnclippedBoundsInRoot().top >= lines.bottom, "the error begins under the title")
+        // A finger scrolls it, and changes neither the volume nor the brightness.
+        repeat(10) { onNodeWithTag("screen.player").performTouchInput { swipe(Offset(width * 0.25f, 340f), Offset(width * 0.25f, 140f), 200) } }
+        waitForIdle()
+        assertEquals(emptyList(), levels)
+        assertEquals(emptyList(), actions)
+        val back = onNodeWithText("Back").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(back.top >= lines.bottom && back.bottom <= 360.dp, "the whole button is on the screen")
+        onNodeWithTag("player.close").assertIsDisplayed()
+        onNodeWithText("Back").performClick()
+        assertEquals(listOf<PlayerAction>(PlayerAction.Close), actions)
+    }
+
+    @Test
+    fun theKeyboardReachesTheButtonUnderALongError() = runComposeUiTest {
+        val actions = mutableListOf<PlayerAction>()
+        showLongError(actions, mutableListOf())
+        // The arrow, then the button, whatever is focusable between them.
+        val button = hasText("Back") and hasClickAction()
+        for (i in 1..4) {
+            if (onAllNodes(button and isFocused()).fetchSemanticsNodes().isNotEmpty()) break
+            onNodeWithTag("screen.player").performKeyInput { pressKey(Key.Tab) }
+            waitForIdle()
+        }
+        onNode(button).assertIsFocused().assertIsDisplayed()
+        assertTrue(onNode(button).getUnclippedBoundsInRoot().bottom <= 360.dp, "it scrolled into view")
+        onNode(button).performKeyInput { pressKey(Key.Enter) }
+        assertEquals(listOf<PlayerAction>(PlayerAction.Close), actions)
+    }
+
+    @Test
+    fun aShortErrorIsInTheMiddleOfTheRoomUnderTheTitle() = runComposeUiTest {
+        show(episode.copy(error = "Couldn't play this file."), 360, 740)
+        val top = onNodeWithTag("player.error").getUnclippedBoundsInRoot().top
+        val bottom = onNode(hasText("Back") and hasClickAction()).getUnclippedBoundsInRoot().bottom
+        // The bar is 64 dp high and fades for another 24.
+        assertEquals((88f + 740f) / 2, (top + bottom).value / 2, 6f)
     }
 
     private fun ComposeUiTest.showLong(swipeLevels: SwipeLevels? = null, onSwipe: (Boolean) -> Unit = {}): () -> Boolean {
