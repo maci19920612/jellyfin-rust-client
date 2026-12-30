@@ -190,8 +190,8 @@ class PlayerModel(
     private var cutShort = false
     private var switchJob: Job? = null
 
-    /** The sleep timer ended playback: nothing may start it again (the next episode, a replay). */
-    private var asleep = false
+    /** The sleep timer or a stop from another device ended playback: nothing may start it again (the next episode, a replay). */
+    private var over = false
 
     /** What the web would start the playing file on, until each track is chosen (by it or by the user). */
     private var defaults: DefaultTracks? = null
@@ -360,7 +360,7 @@ class PlayerModel(
         val next = nowPlaying(
             item, shownArtwork, ui.player, failed = ui.error != null,
             starting = switchJob?.isActive == true || reopenJob?.isActive == true || opening,
-            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = !asleep && whatFollows().goesOn,
+            hasPrevious = ui.previous != null, hasNext = ui.next != null, continues = !over && whatFollows().goesOn,
         )
         val now = sleepClock()
         if (!mediaControlsOutdated(shown, now - shownAtMs, next)) return
@@ -385,6 +385,10 @@ class PlayerModel(
     private fun onServerCommand(command: RemoteCommand) {
         when (command) {
             RemoteCommand.Stop -> {
+                if (over) return // it is ending already: leaving now would keep the sleep timer from ending the app
+                over = true
+                neighboursJob?.cancel() // its answer may be waited for, to go on with
+                sleepTimer.cancel() // as when the player is closed: the app stays
                 val inControls = controls != null
                 stopKeepingControls()
                 // Unlike for the system's stop there is time: leaving releases the player, and on iOS it is what keeps the app
@@ -510,7 +514,7 @@ class PlayerModel(
     /** What played has come to its end, or the lookup that was waited for there is over: does what [afterEnd] says. */
     private fun goOnAfterEnd() {
         val item = playing?.item ?: return // the end of the one that is being left for another, or for the same stream again
-        if (asleep) return // the sleep timer ends the playback itself
+        if (over) return // the sleep timer, or the stop from another device, ends the playback itself
         when (val then = whatFollows()) {
             is AfterEnd.PlayNext -> switchTo(then.link) // plays on, as the web player does
             is AfterEnd.Ask -> askForNext(then.link)
@@ -557,7 +561,7 @@ class PlayerModel(
      */
     private fun switchTo(link: EpisodeLink?) {
         val player = created.value ?: return
-        if (asleep || link == null || switchJob?.isActive == true) return
+        if (over || link == null || switchJob?.isActive == true) return
         reopenJob?.cancel()
         pendingChoice = null
         reopenTargetMs = null
@@ -775,7 +779,7 @@ class PlayerModel(
     private fun fallBackToTranscode(state: PlayerState): Boolean {
         val was = playing ?: return false
         if (!state.decodeFailure || state.status != PlayerStatus.Error) return false
-        if (was.playMethod == PlayMethod.Transcode || was.source is PlaybackSource.Local || fellBackItem == currentId || asleep) return false
+        if (was.playMethod == PlayMethod.Transcode || was.source is PlaybackSource.Local || fellBackItem == currentId || over) return false
         fellBackItem = currentId
         val at = lastLoadedPositionMs ?: openedAtMs // not the resume point: a restart opened at 0
         reopen(PlaybackChoice(afterDecodeFailure = true, startPositionMs = at), at)
@@ -911,7 +915,7 @@ class PlayerModel(
             }
             PlayerStatus.Paused -> if (reporting) reportProgress(state, paused = true)
             // Played again after the end, or by itself after an error, which took the media controls away.
-            PlayerStatus.Playing -> if (!reporting && !asleep) {
+            PlayerStatus.Playing -> if (!reporting && !over) {
                 playing?.let {
                     // The failure is over with it: its error would stay over the picture, and the controls would say "paused".
                     current.update { ui -> ui.copy(error = null) }
@@ -945,7 +949,7 @@ class PlayerModel(
      * moment ([comesOnScreen]), only the player is left. Not on screen, nobody is there, and it exits as usual.
      */
     private suspend fun fallAsleep(late: Boolean) {
-        asleep = true
+        over = true
         neighboursJob?.cancel()
         val inControls = controls != null
         stopKeepingControls()
