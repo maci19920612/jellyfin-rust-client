@@ -25,6 +25,12 @@ interface PlatformServices {
     /** Quits the app (the player's sleep timer); false where the platform has no way to, so the player is left instead. */
     fun exitApp(): Boolean = false
 
+    /**
+     * Whether the user has the app in front of them, asked on the main thread. True where [exitApp] does nothing (iOS) and on
+     * desktop, where the window stays open: a sleep timer noticed late then only leaves the player.
+     */
+    val onScreen: Boolean get() = true
+
     /** The length of a minute for the sleep timer's menu; only debug builds change it, to test the timer in seconds. */
     val sleepMinuteMs: Long get() = 60_000L
 

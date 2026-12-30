@@ -22,7 +22,7 @@ import kotlinx.io.readByteArray
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
-fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS): PlayerModel {
+fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS, sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() }): PlayerModel {
     val session = { graph.sessionRepository.session.value }
     return PlayerModel(
         itemId = itemId,
@@ -60,6 +60,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         )::invoke,
         // Which episodes can be played changes with the connection, also while one plays.
         offline = offlineFlag(graph.connectivity.state),
+        sleepClock = sleepClock,
         sleepMinuteMs = graph.platform.sleepMinuteMs,
         afterStop = graph::awaitPlaybackReports, // bounded: the stop report is on its way before the app quits
         exitApp = {
@@ -68,6 +69,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
             graph.navigator.resetTo(if (session() == null) Route.Login else Route.Home)
             exited
         },
+        onScreen = { graph.platform.onScreen },
         restart = restart,
         mediaControls = graph.platform.mediaControls,
         // Only where there are media controls to show it in: the desktop asks for no picture.

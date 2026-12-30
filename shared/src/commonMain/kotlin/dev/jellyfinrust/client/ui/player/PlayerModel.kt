@@ -123,6 +123,8 @@ class PlayerModel(
     private val afterStop: suspend () -> Unit = {},
     /** Quits the app when the sleep timer ends; false where the platform can't (the player is left instead). */
     private val exitApp: () -> Boolean = { false },
+    /** Whether the app is on screen: a sleep timer noticed late doesn't quit it then ([fallAsleep]). */
+    private val onScreen: () -> Boolean = { true },
     /** Start the first item from 0:00 whatever its resume point (the details screens' "Restart"). */
     private val restart: Boolean = false,
     /** The system's media controls (notification, lock screen, headset buttons). */
@@ -848,23 +850,34 @@ class PlayerModel(
      * The timer ran out: stop playback and send its stop report (waiting for it, with the media controls kept
      * meanwhile: the app may be in the background), then exit the app, or leave the player where it can't.
      * The same while the user is asked for the next episode; the question stays until the player is gone.
-     * [late]: with nothing playing, Android and iOS may suspend the app in the background, and the timer is noticed when the user opens it
-     * again. Then the app doesn't quit in front of them: only the player is left.
+     * [late]: with nothing playing, the device may sleep or the system suspend the app, and the timer is noticed afterwards, which
+     * may be because the user opened the app again. It doesn't quit in front of them: with the app on screen, or coming there in a
+     * moment ([comesOnScreen]), only the player is left. Not on screen, nobody is there, and it exits as usual.
      */
     private suspend fun fallAsleep(late: Boolean) {
         asleep = true
         switchJob?.cancel()
         reopenJob?.cancel()
         neighboursJob?.cancel()
-        if (late) return stopAndLeave()
         val inControls = controls != null
         stopKeepingControls()
+        if (late && comesOnScreen()) return leave()
         // The media controls wait for the report themselves, and are gone after it: on Android they are a service that the exit must not
         // find running. So do those that a failure took away a moment ago and that still wait for its report.
         if (inControls || leaving != null) leavingJob?.join() else afterStop()
+        if (late && onScreen()) return leave() // opened during that wait
         // Asks the screen to leave the player, which it does on its own time: exitApp follows at once, and the app's exit resets the back stack itself.
         current.update { it.copy(sleepExpired = true) }
         exitApp()
+    }
+
+    /** Whether the app is on screen now or in a moment: a suspended app that is opened may go on before its screen is started. */
+    private suspend fun comesOnScreen(): Boolean {
+        repeat((OPENING_MS / OPENING_CHECK_MS).toInt()) {
+            if (onScreen()) return true
+            delay(OPENING_CHECK_MS)
+        }
+        return onScreen()
     }
 
     /** A key or button; [PlayerAction.Close] is the screen's to handle (it leaves the player). */
@@ -1068,6 +1081,10 @@ class PlayerModel(
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
+
+        /** How long after a late sleep timer the app may come on screen and stay open, and how often that is looked at. */
+        private const val OPENING_MS = 3_000L
+        private const val OPENING_CHECK_MS = 100L
 
         /** A burst of seeks (a held key) restarts a transcode once, after it ends. */
         private const val SEEK_DEBOUNCE_MS = 300L

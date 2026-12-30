@@ -58,6 +58,8 @@ class AndroidPlatformServices(
         return true
     }
 
+    override val onScreen: Boolean get() = visibility.visible
+
     /**
      * In a debuggable build, a file `debug-sleep-minute-ms` in the app's private files sets the length of a
      * sleep-timer "minute" in ms, to test the timer in seconds. Release builds always use 60 s.

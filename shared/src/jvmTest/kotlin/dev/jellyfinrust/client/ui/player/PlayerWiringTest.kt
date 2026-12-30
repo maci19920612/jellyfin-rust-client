@@ -35,6 +35,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -464,6 +465,29 @@ class PlayerWiringTest {
         // Wait for the final state, not an intermediate one: the stack is read from this thread.
         withTimeout(2_000) { while (graph.navigator.entries.singleOrNull()?.route != Route.Home) delay(10) }
         assertTrue("stop" in player.calls)
+        scope.cancel()
+    }
+
+    @Test
+    fun aLateSleepTimerExitsTheAppWhenThePlatformSaysItIsNotOnScreen() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        val exited = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val platform = FakePlatformServices(player = FakeVideoPlayer(), sleepMinuteMs = 1, onExit = { exited.complete(Unit) }, onScreen = false)
+        val graph = AppGraph.create(platform, scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        graph.navigator.resetTo(Route.Home)
+        val start = System.currentTimeMillis()
+        val sleptMs = AtomicLong(0)
+        withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            val model = graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", sleepClock = { start + sleptMs.get() }) }
+            model.setSleepTimer(30) // 30 ms, which pass while the device sleeps
+            sleptMs.set(3_600_000)
+        }
+        withTimeout(10_000) { exited.await() }
         scope.cancel()
     }
 

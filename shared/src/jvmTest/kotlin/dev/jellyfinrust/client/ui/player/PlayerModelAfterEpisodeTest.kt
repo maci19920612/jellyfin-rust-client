@@ -55,6 +55,7 @@ class PlayerModelAfterEpisodeTest {
     private var setting = AfterEpisode.Ask
     private var left = 0
     private var exits = 0
+    private var onScreen = true
 
     private fun TestScope.model(
         startId: String = "e1",
@@ -69,7 +70,7 @@ class PlayerModelAfterEpisodeTest {
         return PlayerModel(
             startId, resolver, { player }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
             episodes = episodes, offline = offline, sleepClock = clock, sleepMinuteMs = 1_000, afterStop = afterStop,
-            exitApp = { exits++; true }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window,
+            exitApp = { exits++; true }, onScreen = { onScreen }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window,
         ).also { runCurrent() }
     }
 
@@ -364,6 +365,70 @@ class PlayerModelAfterEpisodeTest {
         assertEquals("end 20000 ended=false", reports.last())
         assertEquals("stop", fake.calls.last())
         assertEquals(controls.opened, controls.closed)
+        m.dispose()
+    }
+
+    @Test
+    fun aSleepTimerNoticedLateWithTheAppNotOnScreenExitsTheApp() = runTest {
+        for (paused in listOf(false, true)) { // the question, or a paused episode
+            var suspendedMs = 0L
+            exits = 0
+            onScreen = false // the screen turned off, and the device slept
+            val player = FakeVideoPlayer()
+            val m = model(player = player, clock = { testScheduler.currentTime + suspendedMs })
+            m.setSleepTimer(30)
+            play(if (paused) PlayerStatus.Paused else PlayerStatus.Ended, 60_000, player)
+            suspendedMs = 60_000L
+            advanceTimeBy(SleepTimer.CHECK_MS)
+            runCurrent()
+            assertEquals("stop", player.calls.last())
+            assertEquals(0, exits) // the user may just be opening the app
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(1, exits)
+            assertEquals(0, left)
+            m.dispose()
+        }
+    }
+
+    @Test
+    fun anAppThatComesOnScreenJustAfterALateSleepTimerIsNotClosed() = runTest {
+        var suspendedMs = 0L
+        onScreen = false
+        val m = model(clock = { testScheduler.currentTime + suspendedMs })
+        m.setSleepTimer(30)
+        playToTheEnd()
+        suspendedMs = 8 * 3_600_000L
+        advanceTimeBy(SleepTimer.CHECK_MS) // the timer runs before the activity is started
+        runCurrent()
+        assertEquals(0, left)
+        onScreen = true
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(1, left)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, exits)
+        assertEquals(1, opens())
+        m.dispose()
+    }
+
+    @Test
+    fun anAppThatComesOnScreenWhileALateSleepTimerWaitsForTheStopReportIsNotClosed() = runTest {
+        var suspendedMs = 0L
+        onScreen = false
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() }, clock = { testScheduler.currentTime + suspendedMs })
+        play(PlayerStatus.Paused, 20_000)
+        m.setSleepTimer(30)
+        suspendedMs = 8 * 3_600_000L
+        advanceTimeBy(SleepTimer.CHECK_MS + 3_000)
+        runCurrent()
+        onScreen = true
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, left)
+        assertEquals(0, exits)
         m.dispose()
     }
 

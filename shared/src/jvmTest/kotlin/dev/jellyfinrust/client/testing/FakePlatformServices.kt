@@ -20,6 +20,7 @@ class FakePlatformServices(
     private val database: () -> RoomDatabase.Builder<AppDatabase> = { Room.inMemoryDatabaseBuilder<AppDatabase>() },
     override val sleepMinuteMs: Long = 60_000L,
     private val onExit: () -> Boolean = { true },
+    override val onScreen: Boolean = true,
     private val capabilities: dev.jellyfinrust.client.playback.DeviceCapabilities = dev.jellyfinrust.client.playback.DeviceCapabilities.Baseline,
     override val mediaControls: dev.jellyfinrust.client.playback.MediaControls = dev.jellyfinrust.client.playback.NoMediaControls,
     override val swipeLevels: dev.jellyfinrust.client.platform.SwipeLevels? = null,
