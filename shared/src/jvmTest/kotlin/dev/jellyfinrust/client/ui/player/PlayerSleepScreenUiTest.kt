@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.ui.player
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -19,6 +20,7 @@ import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class PlayerSleepScreenUiTest {
@@ -54,14 +56,19 @@ class PlayerSleepScreenUiTest {
             sleepMinuteMs = 1, exitApp = { false }, afterEpisode = { AfterEpisode.Ask },
         )
         var closed = 0
-        setContent { JellyfinTheme { PlayerScreen(model, surface = { _, _ -> }, onClose = { closed++ }) } }
+        var pictures = 0
+        setContent { JellyfinTheme { PlayerScreen(model, surface = { _, _ -> SideEffect { pictures++ } }, onClose = { closed++ }) } }
+        waitForIdle()
+        assertTrue(pictures > 0)
         player.state.value = PlayerState(status = PlayerStatus.Ended, positionMs = 60_000, durationMs = 60_000)
         onNodeWithTag("screen.nextQuestion").assertExists()
+        val before = pictures
         model.setSleepTimer(30) // 30 ms
         waitUntil(timeoutMillis = 5_000) { closed > 0 }
         waitForIdle()
         assertEquals(1, closed)
-        onNodeWithTag("screen.nextQuestion").assertExists() // no player in between, on the way out
+        onNodeWithTag("screen.nextQuestion").assertExists()
+        assertEquals(before, pictures) // the player didn't show again on the way out
         model.dispose()
     }
 }
