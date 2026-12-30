@@ -56,6 +56,7 @@ import dev.jellyfinrust.client.ui.home.HomeScreen
 import dev.jellyfinrust.client.ui.images.buildImageLoader
 import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
+import dev.jellyfinrust.client.ui.library.availableOffline
 import dev.jellyfinrust.client.ui.theme.AppIcons
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -215,6 +216,10 @@ fun App(graph: AppGraph) {
                                         byIds = graph.libraryRepository,
                                         fromServer = graph.libraryRepository.pageFromServer,
                                         checkServer = graph.libraryRepository::checkServer,
+                                        available = availableOffline(
+                                            route.id, route.collectionType, graph.connectivity.state, graph.downloadManager,
+                                            graph.sidebarLibraries.libraries, graph.libraryRepository,
+                                        ),
                                     )
                                 },
                                 posterFor,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.components.EmptyView
@@ -81,22 +85,32 @@ fun LibraryContent(
     available: (BaseItemDto) -> Boolean = { true },
 ) {
     when {
+        state.available.isNotEmpty() -> Unit // something to show, whatever became of the pages
         state.items.isEmpty() && state.error != null -> return Swipeable { ErrorView(state.error, onRetry) }
         state.items.isEmpty() && state.endReached -> return Swipeable { EmptyView("This library is empty") }
         state.items.isEmpty() -> return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
+    val groups = remember(state.items, state.available) { state.groups() }
     // A grid at its start stays there when a refresh puts something new first; it would come in out of sight, above the first row.
-    remember(state.items.first().id) {
+    // With groups shown, a heading is first and stays.
+    remember(groups.rest.firstOrNull()?.id) {
         Snapshot.withoutReadObservation { if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) gridState.requestScrollToItem(0) }
     }
+    // In an effect, which runs before the grid is laid out with the new groups.
+    DisposableEffect(gridState, groups.available) {
+        gridState.keepPlace(groups)
+        onDispose {}
+    }
     val nearEnd by rememberUpdatedState(onNearEnd)
-    val itemCount by rememberUpdatedState(state.items.size)
+    val cellCount by rememberUpdatedState(groups.size)
+    val notLoaded by rememberUpdatedState(groups.size - state.items.size) // headings, and available items of later pages
     LaunchedEffect(gridState) {
-        // Keyed on the item count too: a page can land without moving the last visible index.
-        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it to itemCount } }
+        // Keyed on the counts too: a page can land without moving the last visible index, and one of only
+        // available items, which are listed already, without adding a cell.
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { Triple(it, cellCount, notLoaded) } }
             .filterNotNull()
             .distinctUntilChanged()
-            .collect { (lastVisible, _) -> nearEnd(lastVisible) }
+            .collect { (lastVisible, _, extra) -> nearEnd(lastVisible - extra) }
     }
     val insets = LocalContentInsets.current
     val direction = LocalLayoutDirection.current
@@ -115,9 +129,15 @@ fun LibraryContent(
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize().testTag("library.grid"),
         ) {
-            items(state.items, key = { it.id }) { item ->
+            fun posters(items: List<BaseItemDto>, cell: LibraryCell) = items(items, key = { it.id }, contentType = { cell }) { item ->
                 PosterCard(item.name, posterSubtitle(item), posterModel(item), watchedFraction(item), downloaded = downloaded(item), played = isPlayed(item), enabled = available(item)) { onOpen(item) }
             }
+            if (groups.available.isNotEmpty()) {
+                heading("Available offline", "library.available")
+                posters(groups.available, LibraryCell.Available)
+                if (groups.rest.isNotEmpty()) heading("Not downloaded", "library.unavailable")
+            }
+            posters(groups.rest, LibraryCell.Rest)
             if (state.loadingMore || state.error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -139,4 +159,9 @@ private fun Swipeable(content: @Composable () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { Box(Modifier.fillParentMaxSize()) { content() } }
     }
+}
+
+/** A group's heading, across the grid. Its key, the test tag, can't be an item's id. */
+private fun LazyGridScope.heading(text: String, tag: String) = item(key = tag, span = { GridItemSpan(maxLineSpan) }, contentType = LibraryCell.Heading) {
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }.testTag(tag))
 }

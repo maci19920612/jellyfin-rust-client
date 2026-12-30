@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.library
 
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ClientInfo
+import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ItemsResult
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
@@ -21,6 +22,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -343,7 +347,7 @@ class LibraryModelTest {
         ItemsResult(serverItems.drop(start).take(limit), serverItems.size, start)
     }
 
-    private fun TestScope.pullable(source: PageSource = paged) = LibraryModel(
+    private fun TestScope.pullable(available: Flow<List<BaseItemDto>> = emptyFlow(), source: PageSource = paged) = LibraryModel(
         source, "l1", "movies", StandardTestDispatcher(testScheduler),
         beforeRefresh = { calls += "reports" }, changes = changes, byIds = byIds,
         fromServer = { _, _, start, limit ->
@@ -354,6 +358,7 @@ class LibraryModelTest {
             answer
         },
         checkServer = { calls += "check"; checkGate.await(); reachable },
+        available = available,
     )
 
     private fun TestScope.loadAll(m: LibraryModel) {
@@ -687,5 +692,67 @@ class LibraryModelTest {
         runCurrent()
         assertEquals(emptyList(), starts)
         assertEquals(50, m.state.value.items.size)
+    }
+
+    @Test
+    fun whatIsAvailableOfflineIsListedWithoutChangingThePaging() = runTest {
+        val available = MutableStateFlow(emptyList<BaseItemDto>())
+        val m = LibraryModel(fake, "l1", "movies", StandardTestDispatcher(testScheduler), available = available)
+        runCurrent()
+        assertEquals(emptyList(), m.state.value.available)
+        available.value = listOf(movie("m3"), movie("m110"))
+        runCurrent()
+        assertEquals(listOf("m3", "m110"), m.state.value.available.map { it.id })
+        assertEquals(all.take(50), m.state.value.items)
+        assertEquals(listOf(0), starts)
+        m.loadMoreIfNeeded(lastVisibleIndex = 49)
+        runCurrent()
+        assertEquals(listOf(0, 50), starts)
+        available.value = emptyList()
+        runCurrent()
+        assertEquals(emptyList(), m.state.value.available)
+        assertEquals(all.take(100), m.state.value.items)
+    }
+
+    @Test
+    fun aRefreshWhileOfflineLeavesWhatIsAvailableToTheConnection() = runTest {
+        val available = MutableStateFlow(listOf(movie("m3"), movie("m110")))
+        val m = pullable(available = available)
+        runCurrent()
+        val before = m.state.value
+        reachable = false
+        m.refresh()
+        runCurrent()
+        assertEquals(before, m.state.value)
+        // The server is back, and its answer is in before the groups are told.
+        reachable = true
+        serverItems = listOf(movie("new")) + all
+        starts.clear()
+        m.refresh()
+        runCurrent()
+        assertEquals("new", m.ids().first())
+        assertEquals(available.value, m.state.value.available)
+        available.value = emptyList()
+        runCurrent()
+        assertEquals(emptyList(), m.state.value.available)
+        m.loadMoreIfNeeded(lastVisibleIndex = 49)
+        runCurrent()
+        assertEquals(listOf(50), starts)
+        assertEquals(serverItems.take(100).map { it.id }, m.ids())
+    }
+
+    @Test
+    fun aPlayedItemIsRefreshedInBothGroups() = runTest {
+        positions = mapOf("m3" to 60_000_000, "m4" to 60_000_000)
+        val m = pullable(available = MutableStateFlow(listOf(movie("m3"))))
+        runCurrent()
+        changes.record(listOf("m3", "m4"))
+        m.onShown()
+        runCurrent()
+        val groups = m.state.value.groups()
+        val fresh = byIds.itemsByIds(listOf("m3", "m4"))
+        assertTrue(fresh.none { it in all })
+        assertEquals(fresh[0], groups.available.single())
+        assertEquals(fresh[1], groups.rest.single { it.id == "m4" })
     }
 }

@@ -20,6 +20,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextContains
@@ -30,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.jellyfinrust.client.api.ApiJson
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.ItemsResult
 import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.testing.RangeServer
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -1016,5 +1020,70 @@ class AppUiTest {
             onNode(offlineMessage).assertDoesNotExist()
             assertEquals(0.dp, onNodeWithTag("offline.region").getUnclippedBoundsInRoot().let { it.bottom - it.top })
         }
+    }
+
+    @Test
+    fun offlineTheLibraryListsTheDownloadedMovieFirstAndOnlineInItsPlace() = runComposeUiTest {
+        // 60 movies in two pages; the downloaded one is on the second, which the grid doesn't load by itself.
+        var movies = (0 until 60).map { BaseItemDto(id = "m$it", name = "Movie $it", type = "Movie") }
+        val bytes = ByteArray(1_000)
+        server.json("/UserViews", """{"Items":[{"Id":"l1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"}],"TotalRecordCount":1}""")
+        server.json("/Users/u1/Items/Latest", "[]")
+        server.on("/Users/u1/Items") {
+            val start = it.url.parameters["StartIndex"]?.toInt() ?: 0
+            respond(
+                ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(movies.drop(start).take(50), 60, start)),
+                HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        server.json(
+            "/Users/u1/Items/m55",
+            ApiJson.encodeToString(BaseItemDto.serializer(), movies[55].copy(locationType = "FileSystem", mediaSources = listOf(MediaSourceInfo("m55", "mkv", bytes.size.toLong())))),
+        )
+        val range = RangeServer(bytes)
+        server.on("/Videos/m55/stream") { range.handle(this, it) }
+        runBlocking {
+            graph.start()
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            graph.downloadManager.requestItem("m55")
+            for (start in listOf(0, 50)) graph.libraryRepository.page("l1", "movies", start, 50) // as the background sync does
+        }
+        waitUntil(timeoutMillis = 10_000) { runBlocking { graph.downloadManager.localMedia("m55") } != null }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        runOnIdle { graph.navigator.resetTo(Route.Library("l1", "Movies", "movies")) }
+        waitForTag("poster.Movie 0")
+        onNodeWithTag("library.available").assertDoesNotExist()
+
+        server.on("/System/Info/Public") { throw java.io.IOException("offline") }
+        graph.connectivity.reportFailure()
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("library.available")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("poster.Movie 55").assertIsDisplayed().assertIsEnabled()
+        onNodeWithTag("poster.Movie 0").assertIsNotEnabled()
+
+        server.publicInfo()
+        graph.connectivity.reportFailure() // the next periodic check, without the 30 s wait
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("library.available")).fetchSemanticsNodes().isEmpty() }
+        onNodeWithTag("poster.Movie 0").assertIsDisplayed().assertIsEnabled()
+        onNodeWithTag("poster.Movie 55").assertDoesNotExist()
+
+        // Offline again, and swiped down: first with the server still away, then with it back and a movie more.
+        server.on("/System/Info/Public") { throw java.io.IOException("offline") }
+        graph.connectivity.reportFailure()
+        waitForTag("library.available")
+        fun checked() = server.requests.count { it.url.encodedPath == "/System/Info/Public" }
+        fun swipe() = onNodeWithTag("library.available").performTouchInput { swipeDown(startY = 5f, endY = 500f) }
+        val checks = checked()
+        swipe()
+        waitUntil(timeoutMillis = 10_000) { checked() > checks }
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Movie 55").assertIsDisplayed().assertIsEnabled()
+        server.publicInfo()
+        movies = listOf(BaseItemDto(id = "new", name = "Newest", type = "Movie")) + movies
+        swipe()
+        waitForTag("poster.Newest")
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("library.available")).fetchSemanticsNodes().isEmpty() }
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Newest").assertIsDisplayed().assertIsEnabled()
     }
 }

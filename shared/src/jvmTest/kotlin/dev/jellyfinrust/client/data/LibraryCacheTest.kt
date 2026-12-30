@@ -86,6 +86,18 @@ class LibraryCacheTest {
     }
 
     @Test
+    fun aSavedPageIsReadWithoutAskingTheServer() = runTest {
+        val repo = repo()
+        assertNull(repo.savedPage("l1", "movies", 0, 50)) // never seen
+        server.json("/Users/u1/Items", items(listOf(movie("m1"))))
+        repo.page("l1", "movies", 0, 50)
+        val asked = server.requests.size
+        assertEquals(listOf("m1"), repo.savedPage("l1", "movies", 0, 50)?.items?.map { it.id })
+        assertNull(repo.savedPage("l1", "movies", 50, 50))
+        assertEquals(asked, server.requests.size)
+    }
+
+    @Test
     fun offlineWithNothingSavedStillFails() = runTest {
         val repo = repo()
         serverGoesDown()
