@@ -38,6 +38,10 @@ class AndroidDownloadBackground(
         main.post { DownloadKeeper.show(app, status) }
     }
 
+    override fun progressed() {
+        main.post { DownloadKeeper.progressed(app) }
+    }
+
     /** On screen, the app shows it itself. */
     override fun ended(download: DownloadEnded) {
         main.post { if (!visibility.visible) DownloadNotifications.ended(app, download) }
@@ -63,10 +67,8 @@ internal object DownloadKeeper : KeeperSystem {
     private const val TAG = "Downloads"
     private const val JOB_ID = 1
 
-    /** The backup job's delay: the longest a queue stands still after the app was ended, before Android 14. */
-    private const val BACKUP_MS = 10 * 60_000L
-
     private const val BACKOFF_MS = 60_000L
+    private const val SERVER_RESTS = "serverRests"
 
     override val byJob = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
@@ -91,6 +93,11 @@ internal object DownloadKeeper : KeeperSystem {
     fun show(context: Context, status: DownloadStatus?) {
         app = context.applicationContext
         keeper.show(status)
+    }
+
+    fun progressed(context: Context) {
+        app = context.applicationContext
+        keeper.progressed()
     }
 
     fun cancel(itemId: String?) = keeper.cancel(itemId)
@@ -129,7 +136,7 @@ internal object DownloadKeeper : KeeperSystem {
 
     private val scheduler get() = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
 
-    override fun scheduleJob() {
+    override fun scheduleJob(afterMs: Long) {
         val builder = JobInfo.Builder(JOB_ID, ComponentName(app, DownloadJobService::class.java))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // Any network, not one that Android has seen the internet through: the server may be at home, on a network without it.
@@ -137,7 +144,7 @@ internal object DownloadKeeper : KeeperSystem {
         } else {
             builder.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) builder.setUserInitiated(true) else builder.setMinimumLatency(BACKUP_MS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) builder.setUserInitiated(true) else builder.setMinimumLatency(afterMs)
         // After a failure (a server that doesn't answer) again in 1, 2, 3 minutes and so on. Doubled each time, as Android does by
         // itself, a server that was away for an evening would be waited for until the next day.
         builder.setBackoffCriteria(BACKOFF_MS, JobInfo.BACKOFF_POLICY_LINEAR)
@@ -148,6 +155,12 @@ internal object DownloadKeeper : KeeperSystem {
     }
 
     override fun jobScheduled(): Boolean = scheduler.getPendingJob(JOB_ID) != null
+
+    private val kept get() = app.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+
+    override var serverRests: Int
+        get() = kept.getInt(SERVER_RESTS, 0)
+        set(value) = kept.edit().putInt(SERVER_RESTS, value).apply()
 
     override fun cancelJob() = scheduler.cancel(JOB_ID)
 

@@ -137,6 +137,8 @@ class DownloadManager(
     private val waitForServer: suspend () -> Boolean = { false },
     /** A download has finished, or failed for good. */
     private val onEnded: (DownloadEnded) -> Unit = {},
+    /** The first bytes of a connection have arrived. */
+    private val onProgressed: () -> Unit = {},
     private val retryDelaysMs: List<Long> = listOf(2_000, 10_000, 30_000),
     private val progressIntervalMs: Long = 500,
     private val ioContext: CoroutineContext = Dispatchers.IO,
@@ -904,7 +906,10 @@ class DownloadManager(
         while (true) {
             var progressed = false
             val e: Exception = try {
-                downloadOnce(s, o, itemId) { progressed = true }
+                downloadOnce(s, o, itemId) {
+                    if (!progressed) onProgressed()
+                    progressed = true
+                }
                 return
             } catch (e: CancellationException) {
                 currentCoroutineContext().ensureActive() // really stopped (pause, delete, sign-out): pass it on

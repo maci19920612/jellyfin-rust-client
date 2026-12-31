@@ -143,6 +143,7 @@ class AppGraph private constructor(
                 }
             },
             onEnded = platform.downloadBackground::ended,
+            onProgressed = { platform.downloadBackground.progressed() },
         )
     }
 

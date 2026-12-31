@@ -134,7 +134,7 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
     minutes that starts the app again if it was ended. The user-initiated job can only be scheduled while the app is on screen, so it
     is at the press of the button. When Android stops the job (no network, say) with the app away, the queue is held
     (`DownloadManager.hold`) and goes on from the part file when the job runs again. A server that doesn't answer for two minutes in the
-    background ends the job too, to be tried again after 1, 2, 3 minutes and so on (before Android 14 every ten minutes). After a restart of the phone downloads go on when the app is opened. Check with `adb shell dumpsys jobscheduler dev.jellyfinrust.client`; stop the job as
+    background ends the job too, to be tried again after 1, 2, 3 minutes and so on (before Android 14 after 10, 20, 30 minutes and so on, at most 3 hours, and after 10 again once something has arrived or the app was opened; the count is in the shared preferences `downloads`). After a restart of the phone downloads go on when the app is opened. Check with `adb shell dumpsys jobscheduler dev.jellyfinrust.client`; stop the job as
     Android would with `adb shell cmd jobscheduler timeout dev.jellyfinrust.client 1`; end the app with
     `adb shell run-as dev.jellyfinrust.client kill -9 <pid>` (`am kill` leaves an app alone that has a job running).
   - iOS: `UrlSessionDownloads` hands files to a background `URLSession`, which goes on while the app is suspended or gone;

@@ -17,6 +17,9 @@ interface DownloadBackground {
     /** What the queue is doing, at every change, or null when there is nothing left to do. */
     fun show(status: DownloadStatus?)
 
+    /** Something of a download has arrived: told once for each connection that brings something. */
+    fun progressed() = Unit
+
     /** A download has finished or failed. */
     fun ended(download: DownloadEnded)
 

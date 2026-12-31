@@ -5,11 +5,17 @@ interface KeeperSystem {
     /** Whether the job itself is made for long downloads (Android 14 and later); else a foreground service carries them. */
     val byJob: Boolean
 
-    /** Schedules the job, in place of the one there is: a running one would be stopped by it. Without [byJob] it is due in ten minutes. */
-    fun scheduleJob()
+    /** Schedules the job, in place of the one there is: a running one would be stopped by it. Without [byJob] it is due [afterMs] from now. */
+    fun scheduleJob(afterMs: Long)
 
     /** Whether the job is scheduled or running. */
     fun jobScheduled(): Boolean
+
+    /**
+     * Without [byJob]: how often in a row the queue was let go for a server that didn't answer. Only [BackgroundKeeper]
+     * changes it; it is kept for the next run of the app, which may be ended between two jobs.
+     */
+    var serverRests: Int
 
     fun cancelJob()
 
@@ -40,7 +46,8 @@ interface KeeperSystem {
  *   on screen.
  * - Before that: a foreground service, and a job that is due in ten minutes, over and over: if the app is
  *   still there it does nothing, else it starts the app, which goes on downloading, in the service again or,
- *   where Android doesn't allow that from the background (12 and 13), for as long as the job may run.
+ *   where Android doesn't allow that from the background (12 and 13), for as long as the job may run. After
+ *   a server that didn't answer the job is due later each time ([restDelay]), as it wakes the phone up.
  *
  * When Android takes the time back while the app is not on screen (the network is gone, say), the queue is
  * held until the job runs again or the app is opened. One thread calls everything here.
@@ -76,6 +83,7 @@ class BackgroundKeeper(private val system: KeeperSystem) {
     /** The app came on screen or left it. */
     fun visible(onScreen: Boolean) {
         visible = onScreen
+        if (onScreen) forgetRests()
         if (onScreen) {
             queue?.hold(false)
             // Now it may be scheduled, also anew: one that waits for its turn after some failures runs at once.
@@ -98,6 +106,14 @@ class BackgroundKeeper(private val system: KeeperSystem) {
         watchServerWait()
     }
 
+    /** Something of a download has arrived from the server. */
+    fun progressed() = forgetRests()
+
+    /** The server is there again, or the user is: the next rest is a short one. */
+    private fun forgetRests() {
+        if (!system.byJob && system.serverRests != 0) system.serverRests = 0
+    }
+
     /** [itemId] is null for all of them. */
     fun cancel(itemId: String?) {
         queue?.cancel(itemId) ?: earlyCancels.add(itemId)
@@ -105,10 +121,10 @@ class BackgroundKeeper(private val system: KeeperSystem) {
 
     private fun begin() {
         if (system.byJob) {
-            system.scheduleJob()
+            system.scheduleJob(BACKUP_MS)
         } else {
             if (serviceAsked) return
-            if (!jobRuns) system.scheduleJob() // else it would be stopped, and is scheduled when the service takes over
+            if (!jobRuns) system.scheduleJob(BACKUP_MS) // else it would be stopped, and is scheduled when the service takes over
             serviceAsked = system.startService()
         }
     }
@@ -181,7 +197,7 @@ class BackgroundKeeper(private val system: KeeperSystem) {
 
     /** The backup job, once the one that runs now has ended. Also for an app that doesn't know its queue yet: [end] cancels it. */
     private fun scheduleSoon() {
-        system.later(1_000) { if ((!known || status != null) && !jobRuns) system.scheduleJob() }
+        system.later(1_000) { if ((!known || status != null) && !jobRuns) system.scheduleJob(BACKUP_MS) }
     }
 
     /** In the background, a server that doesn't answer must not keep the phone awake for hours. */
@@ -195,19 +211,32 @@ class BackgroundKeeper(private val system: KeeperSystem) {
         }
     }
 
-    /** The job tries again later: on Android 14 and later at growing intervals, before that in ten minutes. */
+    /** The job tries again later, at growing intervals: Android's own on Android 14 and later, before that [restDelay]. */
     private fun restForServer() {
         serverWait = null
         queue?.hold(true)
         endJob(again = true)
         endService()
-        if (!system.byJob) system.scheduleJob()
+        if (!system.byJob) {
+            val rests = system.serverRests + 1
+            system.serverRests = rests
+            system.scheduleJob(restDelay(rests))
+        }
         system.cancelNotification()
     }
 
     companion object {
         /** How long the app stays awake in the background for a server that doesn't answer. */
         const val SERVER_WAIT_MS = 2 * 60_000L
+
+        /** The backup job's delay: the longest a queue stands still after the app was ended, before Android 14. */
+        const val BACKUP_MS = 10 * 60_000L
+
+        /** The longest rest: a server that was away for a night is found again in the morning. */
+        const val MAX_REST_MS = 3 * 60 * 60_000L
+
+        /** How long the queue rests the [rests]th time in a row that the server didn't answer: 10, 20, 30 minutes and so on. */
+        fun restDelay(rests: Int): Long = (rests * BACKUP_MS).coerceIn(BACKUP_MS, MAX_REST_MS)
 
         /** By then an app that was started for the job knows its queue, or never will (it can't open its database). */
         const val START_WAIT_MS = 30_000L

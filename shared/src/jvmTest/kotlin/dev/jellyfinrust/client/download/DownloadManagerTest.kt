@@ -163,6 +163,7 @@ class DownloadManagerTest {
         val ranges = mutableMapOf<String, RangeServer>()
         val rejected = mutableListOf<String>()
         val ended = mutableListOf<DownloadEnded>()
+        var progressed = 0
         /** Whether the server as a whole is unreachable (not just one stream failing). */
         val serverDown = MutableStateFlow(false)
 
@@ -185,6 +186,7 @@ class DownloadManagerTest {
             onUnauthorized = { token -> rejected += token; session.value = null },
             waitForServer = { serverWait() },
             onEnded = { ended += it },
+            onProgressed = { progressed++ },
             ioContext = dispatcher,
         )
 
@@ -1613,6 +1615,21 @@ class DownloadManagerTest {
         range.status = null
         h.manager.hold(false) // the server may still be thought to be down
         h.await("m1", DownloadState.Done)
+    }
+
+    @Test
+    fun progressIsToldOnlyOnceSomethingArrives() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { status = HttpStatusCode.ServiceUnavailable }
+        h.serverDown.value = true
+        h.manager.requestItem("m1")
+        withTimeout(600_000) { h.manager.status.first { it?.waitingForServer == true } }
+        assertEquals(0, h.progressed) // it tried several times
+
+        range.status = null
+        h.serverDown.value = false
+        h.await("m1", DownloadState.Done)
+        assertEquals(1, h.progressed) // not at every buffer
     }
 
     @Test

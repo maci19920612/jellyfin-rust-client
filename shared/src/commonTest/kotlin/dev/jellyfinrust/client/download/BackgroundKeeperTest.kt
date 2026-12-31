@@ -10,16 +10,19 @@ class BackgroundKeeperTest {
     private val noServer = busy.copy(waitingForServer = true)
 
     /** Android as the keeper sees it: it writes down what is asked, and lets the test tell what happens. */
-    private class FakeSystem(override val byJob: Boolean) : KeeperSystem {
+    private class FakeSystem(override val byJob: Boolean, override var serverRests: Int = 0) : KeeperSystem {
         val asked = mutableListOf<String>()
         val shown = mutableListOf<DownloadStatus>()
         var scheduled = false
+
+        /** When the job that was scheduled last is due, in minutes. */
+        var dueIn = 0L
 
         /** Android 12 and 13 refuse the service to an app in the background. */
         var serviceAllowed = true
         private val timers = mutableListOf<Triple<Long, Any, () -> Unit>>()
 
-        override fun scheduleJob() { asked += "schedule"; scheduled = true }
+        override fun scheduleJob(afterMs: Long) { asked += "schedule"; scheduled = true; dueIn = afterMs / 60_000 }
         override fun jobScheduled() = scheduled
         override fun cancelJob() { asked += "cancel job"; scheduled = false }
         override fun finishJob(again: Boolean) { asked += if (again) "finish, again later" else "finish"; scheduled = again }
@@ -301,5 +304,99 @@ class BackgroundKeeperTest {
         assertTrue(queue.held)
         assertTrue(keeper.jobStarted())
         assertFalse(queue.held)
+    }
+
+    /** One attempt of the backup job in the background, with a server that stays away: it ends in a rest. */
+    private fun BackgroundKeeper.tryInVain(system: FakeSystem) {
+        assertTrue(jobStarted())
+        serviceStarted()
+        show(busy) // the queue was let go, and tries
+        system.pass(1_000)
+        assertEquals(10, system.dueIn) // should the app be ended now, it is started again soon
+        show(noServer)
+        system.pass(BackgroundKeeper.SERVER_WAIT_MS)
+        assertTrue(queue.held)
+    }
+
+    @Test
+    fun eachRestForAServerThatStaysAwayIsLongerUpToAFewHours() {
+        val system = FakeSystem(byJob = false)
+        val keeper = keeper(system, onScreen = false)
+        val rests = List(25) {
+            keeper.tryInVain(system)
+            system.dueIn
+        }
+        assertEquals(listOf(10L, 20L, 30L, 40L), rests.take(4))
+        assertEquals(List(8) { 180L }, rests.takeLast(8))
+        assertEquals(rests.sorted(), rests)
+    }
+
+    @Test
+    fun theRestsGrowOnInAnAppThatWasEndedBetweenTheJobs() {
+        var kept = 0
+        val rests = List(3) {
+            val system = FakeSystem(byJob = false, serverRests = kept)
+            keeper(system, onScreen = false).tryInVain(system)
+            kept = system.serverRests
+            system.dueIn
+        }
+        assertEquals(listOf(10L, 20L, 30L), rests)
+    }
+
+    @Test
+    fun whereTheServiceMayNotStartTheRestsGrowToo() {
+        val system = FakeSystem(byJob = false).apply { serviceAllowed = false }
+        val keeper = keeper(system, onScreen = false)
+        val rests = List(3) {
+            keeper.jobStarted()
+            keeper.show(noServer)
+            system.pass(BackgroundKeeper.SERVER_WAIT_MS)
+            system.dueIn
+        }
+        assertEquals(listOf(10L, 20L, 30L), rests)
+    }
+
+    @Test
+    fun aDownloadThatMovesOnMakesTheNextRestShortAgain() {
+        val system = FakeSystem(byJob = false, serverRests = 5)
+        val keeper = keeper(system, onScreen = false)
+        keeper.jobStarted()
+        keeper.serviceStarted()
+        keeper.show(busy)
+        assertEquals(5, system.serverRests) // it only tries so far
+        keeper.progressed()
+        keeper.show(noServer)
+        system.pass(BackgroundKeeper.SERVER_WAIT_MS)
+        assertEquals(10, system.dueIn)
+    }
+
+    @Test
+    fun openingTheAppEndsALongRestAndMakesTheNextOneShortAgain() {
+        val system = FakeSystem(byJob = false, serverRests = 5)
+        val keeper = keeper(system, onScreen = false)
+        keeper.tryInVain(system)
+        assertEquals(60, system.dueIn)
+        keeper.visible(true)
+        assertFalse(queue.held)
+        assertEquals(10, system.dueIn)
+        keeper.visible(false)
+        keeper.serviceStarted()
+        keeper.show(noServer)
+        system.pass(BackgroundKeeper.SERVER_WAIT_MS)
+        assertEquals(10, system.dueIn)
+    }
+
+    @Test
+    fun androidCountsTheRestsItselfWhereItsJobBacksOff() {
+        val system = FakeSystem(byJob = true)
+        val keeper = keeper(system)
+        keeper.show(busy)
+        keeper.jobStarted()
+        keeper.visible(false)
+        keeper.show(noServer)
+        system.take()
+        system.pass(BackgroundKeeper.SERVER_WAIT_MS)
+        assertEquals(listOf("finish, again later"), system.take())
+        assertEquals(0, system.serverRests)
     }
 }
