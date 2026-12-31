@@ -10,9 +10,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Tests and mobile builds
-    runs-on: macos-15
+  # Everything that needs no Mac: the JVM tests and the desktop and Android builds.
+  linux:
+    name: Tests, desktop and Android
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -25,13 +26,75 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: false # by default only runs on main save the cache, and there are none
-      - name: Unit and UI tests, desktop, Android and iOS compile
-        run: ./gradlew :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :shared:compileKotlinIosSimulatorArm64
-      # jvmTest skips the tests that load libmpv, as none is staged there: this stages it and runs them.
+      # jvmTest skips the tests that load libmpv, as none is staged: the desktop player job runs them.
+      # xvfb gives AWT a display, which the UI tests' cursors and windows ask for.
+      - name: Unit and UI tests, desktop and Android builds
+        run: xvfb-run -a ./gradlew :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug
+      - name: Keep test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-linux
+          path: shared/build/reports/tests
+
+  desktop-player:
+    name: Desktop player tests (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platforms;android-37.2
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # The other two jobs save what Gradle downloads; a third copy would only push theirs out of the repository's 10 GB.
+          cache-read-only: true
+      - name: Cache libmpv
+        id: mpv
+        uses: actions/cache@v6
+        with:
+          path: desktopApp/mpv-dist/macos-arm64
+          key: mpv-macos-arm64-${{ hashFiles('desktopApp/mpv/prepare-mpv.sh', 'desktopApp/mpv/mpv-sources.properties') }}
       - name: Desktop player tests
+        env:
+          JFR_MPV_CACHED: ${{ steps.mpv.outputs.cache-hit }} # "true": the staging script has nothing to do
         run: ./gradlew :shared:mpvTest
+      - name: Keep test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-macos-desktop-player
+          path: shared/build/reports/tests
+
+  ios:
+    name: iOS player tests and simulator app
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platforms;android-37.2
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+      - name: Cache libmpv
+        id: mpv
+        uses: actions/cache@v6
+        with:
+          path: iosApp/mpv-dist
+          key: mpv-ios-${{ hashFiles('iosApp/mpv/prepare-ios-mpv.sh') }}
       # Plays a clip through the bundled libmpv on a simulator, then links the app with it.
       - name: iOS player tests and simulator app
+        env:
+          JFR_MPV_CACHED: ${{ steps.mpv.outputs.cache-hit }}
         run: |
           ./gradlew :shared:iosSimulatorArm64Test
           xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
@@ -40,5 +103,5 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-reports
+          name: test-reports-ios
           path: shared/build/reports/tests
