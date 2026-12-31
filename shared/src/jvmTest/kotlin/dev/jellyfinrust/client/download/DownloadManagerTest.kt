@@ -2136,4 +2136,68 @@ class DownloadManagerTest {
         assertFalse(exists(dirs.downloadDir(owner, "m1")))
         assertFalse(exists(dirs.imageFile(owner, "m1")))
     }
+
+    /** With m0 running, and m1 and m2 queued behind it; [ahead] as with the system's transfer. */
+    private suspend fun TestScope.threeQueued(ahead: Boolean): Harness {
+        lateinit var http: io.ktor.client.HttpClient
+        val real = object : FileTransfer {
+            // The harness makes the client; the transfer needs it only once it runs.
+            override suspend fun run(url: String, headers: Map<String, String>, part: Path, expectedBytes: Long?, onTotal: suspend (Long, Long) -> Unit, onProgress: suspend (Long) -> Unit) =
+                DownloadTransfer(http).run(url, headers, part, expectedBytes, onTotal, onProgress)
+            override suspend fun kept(part: Path) = SystemFileSystem.metadataOrNull(part)?.size ?: 0L
+        }
+        val h = Harness(this, transfer = if (ahead) AheadTransfer(real) else real)
+        http = h.http
+        for (id in listOf("m0", "m1", "m2")) {
+            h.serve(movie(id), movieBytes).chunkDelayMs = 100
+            h.manager.requestItem(id)
+            advanceTimeBy(1)
+        }
+        advanceTimeBy(300)
+        assertEquals(DownloadState.Downloading, h.row("m0")!!.state)
+        return h
+    }
+
+    private suspend fun TestScope.goesOnAfterAFailedDelete(ahead: Boolean) {
+        val h = threeQueued(ahead)
+        val stuck = java.io.File(dirs.downloadDir(owner, "m1").toString()).apply { mkdirs(); resolve("held").writeText("x") }
+        stuck.setWritable(false)
+        val failure = try {
+            runCatching { h.manager.deleteItems(listOf("m0", "m1")) }.exceptionOrNull()
+        } finally {
+            stuck.setWritable(true)
+        }
+        assertEquals(1, assertIs<DownloadsNotDeleted>(failure).failed)
+        h.await("m2", DownloadState.Done)
+        assertNull(h.row("m0"))
+        assertEquals(DownloadManager.CANT_DELETE, h.row("m1")!!.error)
+    }
+
+    @Test
+    fun theQueueGoesOnAfterABatchInWhichADeleteFails() = runTest { goesOnAfterAFailedDelete(ahead = false) }
+
+    @Test
+    fun aQueueFetchedAheadGoesOnAfterABatchInWhichADeleteFails() = runTest { goesOnAfterAFailedDelete(ahead = true) }
+
+    private suspend fun TestScope.goesOnAfterACancelledBatch(ahead: Boolean) {
+        val h = threeQueued(ahead)
+        h.dao.progressWriteMs = 5_000
+        advanceTimeBy(1_000)
+        assertTrue(h.dao.writingProgress, "the transfer is in a write that a delete must wait for")
+        val batch = launch { h.manager.deleteItems(listOf("m0", "m1")) }
+        runCurrent() // it waits for m0's transfer to stop, with m1 still to come
+        batch.cancel()
+        batch.join()
+        h.dao.progressWriteMs = 0
+
+        h.await("m2", DownloadState.Done)
+        assertNull(h.row("m0"))
+        assertEquals(DownloadState.Done, h.row("m1")!!.state) // its delete never began
+    }
+
+    @Test
+    fun theQueueGoesOnAfterABatchDeleteIsCancelledMidway() = runTest { goesOnAfterACancelledBatch(ahead = false) }
+
+    @Test
+    fun aQueueFetchedAheadGoesOnAfterABatchDeleteIsCancelledMidway() = runTest { goesOnAfterACancelledBatch(ahead = true) }
 }
