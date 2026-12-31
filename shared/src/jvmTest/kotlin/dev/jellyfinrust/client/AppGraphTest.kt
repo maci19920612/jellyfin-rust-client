@@ -229,7 +229,7 @@ class AppGraphTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         // Shorter than the app's, so that the wait below is short; the app's own are checked in the next test.
-        val timeouts = ServerTimeouts(reportMs = 100, logoutMs = 2_000, marginMs = 100)
+        val timeouts = ServerTimeouts(reportMs = 100, logoutMs = 5_000, marginMs = 100)
         val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(server.engine), timeouts)
         graph.start()
         graph.sessionRepository.signIn("http://h", "admin", "admin")

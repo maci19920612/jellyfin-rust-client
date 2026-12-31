@@ -580,14 +580,16 @@ class PlayerWiringTest {
         val (graph, scope) = transcodingGraph(server, player)
         // Slower than a play waits (0.1 s in this test), but it does arrive: the server holds it back until the play has opened.
         val mayArrive = CompletableDeferred<Unit>()
-        server.on("/Playback/BitrateTest") { mayArrive.await(); respond(ByteArray(500_000), HttpStatusCode.OK) }
+        server.on("/Playback/BitrateTest") {
+            mayArrive.await()
+            delay(350) // the download then takes over 0.3 s: long enough to be trusted, so that no larger one follows
+            respond(ByteArray(500_000), HttpStatusCode.OK)
+        }
         open(graph, bitrateWaitMs = 100)
         // The play opens while the test is still running: its request carries the default.
         withTimeout(5_000) { while (player.opened == null) delay(10) }
         val first = server.requests.first { it.url.encodedPath == "/Items/m1/PlaybackInfo" }
         assertEquals(StreamingBitrate.DEFAULT_BITRATE.toString(), ApiJson.parseToJsonElement((first.body as TextContent).text).jsonObject["MaxStreamingBitrate"].toString())
-        // 500 kB in over 0.3 s: long enough to be trusted, so that no larger download follows.
-        delay(300)
         mayArrive.complete(Unit)
         // The measurement went on in the app, and its result is kept: the next play asks with it, without testing again.
         withTimeout(5_000) { while (server.requests.count { it.url.encodedPath == "/Items/m1/PlaybackInfo" } < 1 || graph.streamingBitrate.cachedFor(graph.sessionRepository.session.value!!.serverId + graph.sessionRepository.session.value!!.userId) == null) delay(20) }
