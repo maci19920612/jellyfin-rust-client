@@ -883,8 +883,9 @@ class DownloadManager(
             }
             fetchingAssets.withLock { assets.fetch(s, stored, row.seriesId) }
             mutex.withLock {
-                // Deleted meanwhile: what was saved after that goes too.
-                if (wanted()) fetched += key else if (key !in deleting) removeFiles(o, row.itemId)
+                // Deleted meanwhile: what was saved after that goes too. In a batch the item is still held back then,
+                // though its own delete is over; one that still has its row is yet to be deleted, files and all.
+                if (wanted()) fetched += key else if (dao.get(o.serverId, o.userId, row.itemId) == null) removeFiles(o, row.itemId)
             }
         }
     }

@@ -131,7 +131,12 @@ class DownloadManagerTest {
         /** Runs after each row delete. */
         var afterDelete: (itemId: String) -> Unit = {}
 
+        /** Holds each row delete after the first this long, as a batch of big files does. */
+        var deleteMs = 0L
+        private var deletes = 0
+
         override suspend fun delete(serverId: String, userId: String, itemId: String) {
+            if (deletes++ > 0) delay(deleteMs)
             real.delete(serverId, userId, itemId)
             afterDelete(itemId)
         }
@@ -2105,6 +2110,29 @@ class DownloadManagerTest {
         }
         h.manager.delete("m1")
         advanceTimeBy(5_000)
+        assertFalse(exists(dirs.downloadDir(owner, "m1")))
+        assertFalse(exists(dirs.imageFile(owner, "m1")))
+    }
+
+    @Test
+    fun aBatchDeleteWhilePostersAreFetchedAheadLeavesNothing() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        h.serve(movie("m0"), movieBytes)
+        h.serveMovie()
+        h.serve(movie("m2"), movieBytes)
+        h.server.on("/Items/m1/Images/Primary") {
+            delay(1_000)
+            respond(byteArrayOf(1), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+        }
+        for (id in listOf("m0", "m1", "m2")) {
+            h.manager.requestItem(id)
+            advanceTimeBy(100)
+        }
+        h.dao.deleteMs = 5_000 // m1 is gone while the batch still has m2 to delete
+        h.manager.deleteItems(listOf("m1", "m2"))
+        advanceTimeBy(5_000)
+        assertNull(h.row("m1"))
         assertFalse(exists(dirs.downloadDir(owner, "m1")))
         assertFalse(exists(dirs.imageFile(owner, "m1")))
     }
