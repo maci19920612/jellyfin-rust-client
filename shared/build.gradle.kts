@@ -171,3 +171,9 @@ tasks.withType<Test>().configureEach {
 tasks.withType<Test>().configureEach {
     providers.gradleProperty("jfr.liveServer").orNull?.let { systemProperty("jfr.liveServer", it) }
 }
+
+// Keep macOS test worker JVMs in agent mode so AWT/Swing init does not pop a Dock icon or steal window focus,
+// while preserving non-headless cursor/clipboard/Swing behavior (ignored on Linux and Windows).
+tasks.withType<Test>().configureEach {
+    systemProperty("apple.awt.UIElement", "true")
+}

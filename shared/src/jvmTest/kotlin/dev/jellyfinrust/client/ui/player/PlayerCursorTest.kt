@@ -22,4 +22,9 @@ class PlayerCursorTest {
         assertEquals(PointerIcon.Default, playerPointerIcon(playing))
         assertEquals(PointerIcon.Default, playerPointerIcon(playing.copy(controlsVisible = false, error = "Couldn't play this file.")))
     }
+
+    @Test
+    fun testsRunWithoutStealingMacOsFocus() {
+        assertEquals("true", System.getProperty("apple.awt.UIElement"))
+    }
 }
