@@ -73,6 +73,9 @@ class BackgroundKeeper(private val system: KeeperSystem) {
     /** Calls off [restForServer], while the server doesn't answer. */
     private var serverWait: (() -> Unit)? = null
 
+    /** Calls off [scheduleSoon]. */
+    private var soon: (() -> Unit)? = null
+
     /** The app has its queue. */
     fun attach(queue: BackgroundQueue) {
         this.queue = queue
@@ -197,7 +200,11 @@ class BackgroundKeeper(private val system: KeeperSystem) {
 
     /** The backup job, once the one that runs now has ended. Also for an app that doesn't know its queue yet: [end] cancels it. */
     private fun scheduleSoon() {
-        system.later(1_000) { if ((!known || status != null) && !jobRuns) system.scheduleJob(BACKUP_MS) }
+        soon?.invoke()
+        soon = system.later(1_000) {
+            soon = null
+            if ((!known || status != null) && !jobRuns) system.scheduleJob(BACKUP_MS)
+        }
     }
 
     /** In the background, a server that doesn't answer must not keep the phone awake for hours. */
@@ -217,6 +224,8 @@ class BackgroundKeeper(private val system: KeeperSystem) {
         queue?.hold(true)
         endJob(again = true)
         endService()
+        soon?.invoke() // it would put the job back to ten minutes
+        soon = null
         if (!system.byJob) {
             val rests = system.serverRests + 1
             system.serverRests = rests

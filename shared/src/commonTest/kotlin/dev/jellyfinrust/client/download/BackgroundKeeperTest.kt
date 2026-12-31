@@ -37,7 +37,7 @@ class BackgroundKeeperTest {
         }
 
         /** Lets every timer of up to [ms] run out. */
-        fun pass(ms: Long) = timers.filter { it.first <= ms }.forEach { timers -= it; it.third() }
+        fun pass(ms: Long) = timers.filter { it.first <= ms }.forEach { if (timers.remove(it)) it.third() }
 
         /** What was asked since the last look. */
         fun take() = asked.toList().also { asked.clear() }
@@ -398,5 +398,17 @@ class BackgroundKeeperTest {
         system.pass(BackgroundKeeper.SERVER_WAIT_MS)
         assertEquals(listOf("finish, again later"), system.take())
         assertEquals(0, system.serverRests)
+    }
+
+    @Test
+    fun aBackupJobAboutToBePutOffDoesntCutALongRestShort() {
+        val system = FakeSystem(byJob = false, serverRests = 5)
+        val keeper = keeper(system, onScreen = false)
+        keeper.show(busy)
+        keeper.serviceStarted()
+        keeper.show(noServer)
+        assertFalse(keeper.jobStarted()) // the backup job comes just before the rest
+        system.pass(BackgroundKeeper.SERVER_WAIT_MS)
+        assertEquals(60, system.dueIn)
     }
 }
