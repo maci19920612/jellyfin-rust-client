@@ -59,10 +59,12 @@ jobs:
         with:
           path: desktopApp/mpv-dist/macos-arm64
           key: mpv-macos-arm64-${{ hashFiles('desktopApp/mpv/prepare-mpv.sh', 'desktopApp/mpv/mpv-sources.properties') }}
-      - name: Desktop player tests
+      # DisplayWakeLockTest's live test asks macOS to keep the display on: jvmTest skips it on the Linux job.
+      # --tests narrows only the task before it, and fails the build if it matches nothing.
+      - name: Desktop player and macOS wake lock tests
         env:
           JFR_MPV_CACHED: ${{ steps.mpv.outputs.cache-hit }} # "true": the staging script has nothing to do
-        run: ./gradlew :shared:mpvTest
+        run: ./gradlew :shared:mpvTest :shared:jvmTest --tests '*DisplayWakeLockTest'
       - name: Keep test reports
         if: failure()
         uses: actions/upload-artifact@v7
