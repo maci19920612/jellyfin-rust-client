@@ -1,5 +1,8 @@
 package dev.jellyfinrust.client.ui
 
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.requiredSize
@@ -98,6 +101,14 @@ class SidebarManyLibrariesUiTest {
     /** What is on screen of the entry, without what a scrolling list cuts off. */
     private fun ComposeUiTest.visible(tag: String): Rect = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
+    /** [visible] of every entry, all found by one look at the screen: a lookup each takes long with two dozen of them. */
+    private fun ComposeUiTest.visibleEntries(): Map<String, Rect> {
+        val nodes = onAllNodes(SemanticsMatcher("a sidebar entry") { it.config.getOrNull(SemanticsProperties.TestTag) in entries }).fetchSemanticsNodes()
+        val tags = nodes.map { it.config[SemanticsProperties.TestTag] }
+        assertEquals(entries.sorted(), tags.sorted()) // each is there, once
+        return tags.zip(nodes.map { it.boundsInRoot }).toMap()
+    }
+
     /** Scrolls to the entry, unless it is outside the part that scrolls. */
     private fun ComposeUiTest.reveal(tag: String) = onNodeWithTag(tag).also {
         if (onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasScrollAction())).fetchSemanticsNodes().isNotEmpty()) it.performScrollTo()
@@ -114,7 +125,7 @@ class SidebarManyLibrariesUiTest {
             assertEquals(whole.toFloat(), spot.height, 1f, "$tag is squeezed or cut off")
             assertTrue(spot.top >= rootTop && spot.bottom <= rootTop + window.height - bottom, "$tag at $spot is under a bar")
             // Nothing on screen covers anything else, wherever the list is scrolled to.
-            val shown = entries.map { it to visible(it) }.filter { it.second.height > 0 }.sortedBy { it.second.top }
+            val shown = visibleEntries().toList().filter { it.second.height > 0 }.sortedBy { it.second.top }
             shown.zipWithNext { (a, first), (b, second) -> assertTrue(first.bottom <= second.top + 0.5f, "$a and $b overlap: $first, $second") }
         }
     }
@@ -161,7 +172,7 @@ class SidebarManyLibrariesUiTest {
         open(window)
         reveal(libraries.last())
         reveal("nav.settings")
-        fun places() = entries.map { visible(it) }
+        fun places() = visibleEntries()
         val before = places()
         onNodeWithTag("nav.settings").performClick()
         onNodeWithTag("screen.settings").assertExists()
