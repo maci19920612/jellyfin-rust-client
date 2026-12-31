@@ -141,7 +141,13 @@ val stagedMpvElsewhere: String? = providers.gradleProperty("jfr.mpvDir").orNull
 val stagedMpvDir: String =
     stagedMpvElsewhere ?: rootProject.layout.projectDirectory.dir("desktopApp/mpv-dist/$mpvPlatform").asFile.absolutePath
 
+// How many JVMs run jvmTest's classes side by side. Each takes a few hundred MB, and UI tests that wait at most a second for
+// the screen fail on a crowded machine, so only half the cores are used, and three at most. -Pjfr.testForks=<n> sets it.
+val testForks: Int = providers.gradleProperty("jfr.testForks").orNull?.toInt()
+    ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3)
+
 val jvmTestTask = tasks.named<Test>("jvmTest") {
+    maxParallelForks = testForks
     systemProperty("jfr.mpv.dir", stagedMpvDir)
     if (stagedMpvElsewhere == null) mustRunAfter(":desktopApp:prepareMpv")
 }
