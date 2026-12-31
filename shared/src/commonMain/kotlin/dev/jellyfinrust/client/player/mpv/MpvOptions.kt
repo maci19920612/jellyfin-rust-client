@@ -9,8 +9,11 @@ import kotlin.math.floor
  * them, and the youtube-dl hook would run a yt-dlp from the user's PATH with the URL and its token),
  * leave out mpv's own UI and key bindings, keep the file open at its end, and cap the demuxer cache.
  * Builds without Lua don't know `osc` and `ytdl`; mpv logs that and carries on.
+ *
+ * [aheadMiB] is the most mpv loads ahead: what it plays from while the network is interrupted. The default (mpv's own) holds about
+ * 25 s of a film of 50 Mbit/s, or 15 s at 80 Mbit/s.
  */
-fun mpvOptions(hwdec: String = "auto-copy-safe"): List<Pair<String, String>> = listOf(
+fun mpvOptions(hwdec: String = "auto-copy-safe", aheadMiB: Int = 150): List<Pair<String, String>> = listOf(
     "vo" to "libmpv",
     "hwdec" to hwdec,
     "config" to "no",
@@ -22,7 +25,7 @@ fun mpvOptions(hwdec: String = "auto-copy-safe"): List<Pair<String, String>> = l
     "terminal" to "no",
     "keep-open" to "yes",
     "idle" to "yes",
-    "demuxer-max-bytes" to "64MiB",
+    "demuxer-max-bytes" to "${aheadMiB}MiB",
     "demuxer-max-back-bytes" to "16MiB",
 )
 
