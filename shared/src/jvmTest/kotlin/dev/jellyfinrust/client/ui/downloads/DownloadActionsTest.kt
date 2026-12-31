@@ -26,6 +26,7 @@ class FakeControls : DownloadControls {
     override suspend fun requestSeries(seriesId: String) { calls += "series $seriesId" }
     override suspend fun pause(itemId: String) { calls += "pause $itemId" }
     override suspend fun resume(itemId: String) { calls += "resume $itemId" }
+    override suspend fun cancel(itemId: String) { calls += "cancel $itemId" }
     override suspend fun delete(itemId: String) {
         calls += "delete $itemId"
         if (itemId in failDeleteOf) throw kotlinx.io.IOException("$itemId is in use")
@@ -51,13 +52,14 @@ class DownloadActionsTest {
         actions.downloadSeries("s1")
         actions.pause("m1")
         actions.resume("m1")
+        actions.cancel("m1")
         actions.delete("m1")
         actions.deleteAll(listOf("e1", "e2"))
         actions.deleteSeries("s1")
         runCurrent()
 
         assertEquals(
-            listOf("item m1", "season s1 season-1", "series s1", "pause m1", "resume m1", "delete m1", "deleteItems e1 e2", "deleteSeries s1"),
+            listOf("item m1", "season s1 season-1", "series s1", "pause m1", "resume m1", "cancel m1", "delete m1", "deleteItems e1 e2", "deleteSeries s1"),
             controls.calls,
         )
     }

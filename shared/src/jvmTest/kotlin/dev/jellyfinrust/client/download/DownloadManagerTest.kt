@@ -1852,6 +1852,26 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aCancelTakesAPausedAndAFailedDownloadToo() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        h.manager.pause("m1")
+        assertTrue(exists(dirs.partFile(owner, "m1", "mkv")))
+        h.serve(movie("m2"), movieBytes).status = HttpStatusCode.NotFound
+        h.manager.requestItem("m2")
+        h.await("m2", DownloadState.Failed)
+
+        // Their buttons say "Cancel download" as well.
+        for (id in listOf("m1", "m2")) {
+            h.manager.cancel(id)
+            assertNull(h.row(id))
+            assertFalse(exists(dirs.downloadDir(owner, id)))
+        }
+    }
+
+    @Test
     fun cancelAllLeavesADownloadThatFinishedSinceTheQueueWasRead() = runTest {
         val h = Harness(this)
         h.serveMovie().chunkDelayMs = 100

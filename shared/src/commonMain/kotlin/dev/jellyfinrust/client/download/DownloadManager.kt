@@ -94,6 +94,10 @@ interface DownloadControls {
     suspend fun requestSeries(seriesId: String)
     suspend fun pause(itemId: String)
     suspend fun resume(itemId: String)
+    /** Deletes a download that isn't finished; one that has finished by now stays: a late press must not cost the file. */
+    suspend fun cancel(itemId: String)
+
+    /** Deletes a download, a finished one too. */
     suspend fun delete(itemId: String)
 
     /**
@@ -493,12 +497,12 @@ class DownloadManager(
         deleteItems(currentOwner() ?: return@withContext, itemIds)
     }
 
-    private suspend fun deleteItems(o: Owner, itemIds: List<String>, onlyUnfinished: Boolean = false) {
+    private suspend fun deleteItems(o: Owner, itemIds: List<String>, only: Set<DownloadState> = ANY) {
         val failures = mutableListOf<Exception>()
         heldBack(o, itemIds) {
             for (id in itemIds) {
                 try {
-                    deleteItem(o, id, onlyUnfinished)
+                    deleteItem(o, id, only)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -536,9 +540,9 @@ class DownloadManager(
         if (left > 0) deleting[key] = left else deleting.remove(key)
     }
 
-    /** Cancels a download that is running or queued. One that has finished meanwhile stays: a late press must not cost the file. */
-    suspend fun cancel(itemId: String): Unit = withContext(ioContext) {
-        deleteItem(currentOwner() ?: return@withContext, itemId, onlyUnfinished = true)
+    /** Takes a paused or failed download too: only a finished one stays. */
+    override suspend fun cancel(itemId: String): Unit = withContext(ioContext) {
+        deleteItem(currentOwner() ?: return@withContext, itemId, only = UNFINISHED)
     }
 
     /**
@@ -549,7 +553,7 @@ class DownloadManager(
         val o = currentOwner() ?: return@withContext
         val ids = dao.observeActive(o.serverId, o.userId).first().map { it.itemId }
         val runs = mutex.withLock { ids.firstOrNull { runningJob(o, it) != null } }
-        deleteItems(o, ids.sortedBy { it != runs }, onlyUnfinished = true)
+        deleteItems(o, ids.sortedBy { it != runs }, only = ACTIVE)
     }
 
     /**
@@ -568,19 +572,17 @@ class DownloadManager(
     }
 
     /**
-     * [delete] for [o], whoever is signed in by now. [onlyUnfinished] leaves what isn't downloading or queued
-     * any more. That is settled under the lock, where a download becomes finished too: once its transfer is
+     * [delete] for [o], whoever is signed in by now. A download in none of the states of [only]
+     * stays. That is settled under the lock, where a download becomes finished too: once its transfer is
      * cancelled there it can't finish any more. It is still looked at again before anything is removed, as a file
      * that is here in full must never go.
      */
-    private suspend fun deleteItem(o: Owner, itemId: String, onlyUnfinished: Boolean = false) {
+    private suspend fun deleteItem(o: Owner, itemId: String, only: Set<DownloadState> = ANY) {
         AppDirs.safeId(itemId)
         val key = ItemKey(o, itemId)
         val job = mutex.withLock {
-            if (onlyUnfinished) {
-                val state = dao.get(o.serverId, o.userId, itemId)?.state
-                if (state != DownloadState.Downloading && state != DownloadState.Queued) return
-            }
+            // An ordinary delete goes on without a row too: files may be left.
+            if (only != ANY && dao.get(o.serverId, o.userId, itemId)?.state !in only) return
             deleting[key] = (deleting[key] ?: 0) + 1
             runningJob(o, itemId)?.also { it.cancel() }
         }
@@ -594,7 +596,7 @@ class DownloadManager(
                     mutex.withLock {
                         try {
                             val row = dao.get(o.serverId, o.userId, itemId)
-                            if (!onlyUnfinished || row?.state != DownloadState.Done) {
+                            if (DownloadState.Done in only || row?.state != DownloadState.Done) {
                                 removeFiles(o, itemId)
                                 dao.delete(o.serverId, o.userId, itemId)
                                 row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
@@ -1151,6 +1153,9 @@ class DownloadManager(
         private const val OFFLINE_ASSETS_MS = 5_000L
         private const val COMPLETE_ASK_MS = 3_000L
         private const val END_MS = 1_000L
+        private val ANY = DownloadState.entries.toSet()
+        private val UNFINISHED = ANY - DownloadState.Done
+        private val ACTIVE = setOf(DownloadState.Queued, DownloadState.Downloading)
         private const val ERROR_PAUSE_MS = 5_000L
         private const val MISSING_FILE = "File is missing"
         const val WAITING_FOR_SERVER = "Waiting for the server"

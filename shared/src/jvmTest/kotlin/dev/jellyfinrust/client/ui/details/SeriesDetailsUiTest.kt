@@ -259,7 +259,7 @@ class SeriesDetailsUiTest {
             JellyfinTheme {
                 Box(Modifier.size(width.dp, 800.dp)) {
                     SeriesDetailsContent(rows, { null }, {}, {}, episodeDownloadSlot = {
-                        DownloadButton(it.id, entity, {}, {}, {}, {}, compact = true)
+                        DownloadButton(it.id, entity, {}, {}, {}, {}, {}, compact = true)
                     })
                 }
             }

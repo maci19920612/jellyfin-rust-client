@@ -52,6 +52,19 @@ class DownloadSlotsUiTest {
     }
 
     @Test
+    fun itemSlotCancelsWhatIsNotFinished() = runComposeUiTest {
+        var row by mutableStateOf(downloadRow("m1", DownloadState.Queued))
+        setContent { JellyfinTheme { ItemDownloadSlot(movie("m1"), mapOf("m1" to row), actions) } }
+        val unfinished = listOf(DownloadState.Queued, DownloadState.Downloading, DownloadState.Paused, DownloadState.Failed)
+        for (state in unfinished) {
+            row = downloadRow("m1", state)
+            waitForIdle()
+            onNodeWithTag("download.m1.cancel").performClick()
+        }
+        assertEquals(unfinished.map { "cancel m1" }, controls.calls)
+    }
+
+    @Test
     fun itemSlotDownloads() = runComposeUiTest {
         setContent { JellyfinTheme { ItemDownloadSlot(movie("m1"), emptyMap(), actions) } }
         onNodeWithTag("download.m1.start").performClick()

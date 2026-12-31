@@ -58,6 +58,7 @@ fun DownloadsScreen(
     onPlay: (String) -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
+    onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
     /** Deletes these downloads: a show's row passes the finished episodes it lists, not its downloads in progress. */
     onDeleteAll: (List<String>) -> Unit,
@@ -71,7 +72,7 @@ fun DownloadsScreen(
             poster = { id -> downloads.posters[id]?.toPath() ?: remotePoster(id) },
             expanded = expanded,
             onToggleSeries = model::toggleSeries,
-            onPlay = onPlay, onPause = onPause, onResume = onResume, onDelete = onDelete, onDeleteAll = onDeleteAll,
+            onPlay = onPlay, onPause = onPause, onResume = onResume, onCancel = onCancel, onDelete = onDelete, onDeleteAll = onDeleteAll,
         )
     }
 }
@@ -86,6 +87,7 @@ fun DownloadsContent(
     onPlay: (String) -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
+    onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
     onDeleteAll: (List<String>) -> Unit,
 ) {
@@ -98,7 +100,7 @@ fun DownloadsContent(
     val button: @Composable (DownloadEntity) -> Unit = { row ->
         DownloadButton(
             row.itemId, row, onDownload = {}, onPause = { onPause(row.itemId) }, onResume = { onResume(row.itemId) },
-            onDelete = { onDelete(row.itemId) }, actionsOnly = true,
+            onCancel = { onCancel(row.itemId) }, onDelete = { onDelete(row.itemId) }, actionsOnly = true,
         )
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {

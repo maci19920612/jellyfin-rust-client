@@ -28,6 +28,8 @@ class DownloadActions(
     fun downloadSeries(seriesId: String) = request { controls.requestSeries(seriesId) }
     fun pause(itemId: String) = run("Couldn't pause the download") { controls.pause(itemId) }
     fun resume(itemId: String) = run("Couldn't resume the download") { controls.resume(itemId) }
+    /** Leaves a download that has finished by now, which [delete] doesn't. */
+    fun cancel(itemId: String) = run("Couldn't cancel the download") { controls.cancel(itemId) }
     fun delete(itemId: String) = run(DELETE) { controls.delete(itemId) }
     /**
      * Deletes each of [itemIds] as one batch, for the account signed in now (a sign-in meanwhile never

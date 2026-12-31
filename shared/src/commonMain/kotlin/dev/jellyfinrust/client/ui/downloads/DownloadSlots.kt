@@ -42,6 +42,7 @@ fun ItemDownloadSlot(item: BaseItemDto, downloads: Map<String, DownloadEntity>, 
         onDownload = { actions.download(item.id) },
         onPause = { actions.pause(item.id) },
         onResume = { actions.resume(item.id) },
+        onCancel = { actions.cancel(item.id) },
         onDelete = { actions.delete(item.id) },
         compact = compact,
     )

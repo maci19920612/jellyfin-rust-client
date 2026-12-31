@@ -206,6 +206,7 @@ fun App(graph: AppGraph) {
                                 onPlay = { id -> navigator.push(Route.Player(id)) },
                                 onPause = downloadActions::pause,
                                 onResume = downloadActions::resume,
+                                onCancel = downloadActions::cancel,
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )

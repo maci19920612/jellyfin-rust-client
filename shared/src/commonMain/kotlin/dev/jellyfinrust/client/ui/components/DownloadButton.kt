@@ -47,6 +47,8 @@ fun DownloadButton(
     onDownload: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    /** Of a download that isn't finished: must leave one that has finished since this was drawn. */
+    onCancel: () -> Unit,
     onDelete: () -> Unit,
     compact: Boolean = false,
     actionsOnly: Boolean = false,
@@ -71,7 +73,7 @@ fun DownloadButton(
             }
             DownloadState.Queued -> {
                 if (status) Status("Queued")
-                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
+                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onCancel)
             }
             DownloadState.Downloading -> {
                 if (!status) {
@@ -88,12 +90,12 @@ fun DownloadButton(
                     if (!compact) Status("Downloading", Modifier.padding(start = 6.dp))
                 }
                 Action(AppIcons.Pause, "Pause download", "$tag.pause", onPause)
-                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
+                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onCancel)
             }
             DownloadState.Paused -> {
                 if (status) Status(if (compact || percent == null) "Paused" else "Paused $percent%")
                 Action(AppIcons.Download, "Resume download", "$tag.resume", onResume)
-                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
+                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onCancel)
             }
             DownloadState.Done -> {
                 if (status) Icon(AppIcons.DownloadDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
@@ -124,7 +126,7 @@ fun DownloadButton(
                     )
                     TextButton(onClick = onResume, modifier = Modifier.testTag("$tag.retry")) { Text("Retry") }
                 }
-                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onDelete)
+                Action(Icons.Filled.Close, "Cancel download", "$tag.cancel", onCancel)
             }
         }
     }

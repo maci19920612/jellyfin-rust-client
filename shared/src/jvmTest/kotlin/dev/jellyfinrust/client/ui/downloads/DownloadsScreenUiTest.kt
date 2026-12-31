@@ -44,7 +44,7 @@ class DownloadsScreenUiTest {
             Box(Modifier.size(width.dp, 800.dp)) { DownloadsContent(
                 state, poster = { null }, expanded = expanded, onToggleSeries = { expanded = if (it in expanded) expanded - it else expanded + it },
                 onPlay = { calls += "play $it" }, onPause = { calls += "pause $it" }, onResume = { calls += "resume $it" },
-                onDelete = { calls += "delete $it" }, onDeleteAll = { calls += "deleteAll ${it.joinToString(",")}" },
+                onCancel = { calls += "cancel $it" }, onDelete = { calls += "delete $it" }, onDeleteAll = { calls += "deleteAll ${it.joinToString(",")}" },
             ) }
         }
     }
@@ -168,6 +168,6 @@ class DownloadsScreenUiTest {
         onNodeWithTag("download.m2.resume").performClick()
         onNodeWithTag("download.e1.retry").performClick()
         onNodeWithTag("download.m1.cancel").performClick()
-        assertEquals(listOf("pause m1", "resume m2", "resume e1", "delete m1"), calls)
+        assertEquals(listOf("pause m1", "resume m2", "resume e1", "cancel m1"), calls)
     }
 }

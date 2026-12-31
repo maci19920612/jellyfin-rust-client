@@ -24,7 +24,7 @@ class DownloadButtonUiTest {
             DownloadButton(
                 "m1", entity,
                 onDownload = { calls += "download" }, onPause = { calls += "pause" },
-                onResume = { calls += "resume" }, onDelete = { calls += "delete" }, compact = compact,
+                onResume = { calls += "resume" }, onCancel = { calls += "cancel" }, onDelete = { calls += "delete" }, compact = compact,
             )
         }
     }
@@ -41,7 +41,7 @@ class DownloadButtonUiTest {
         show(downloadRow("m1", DownloadState.Queued))
         onNodeWithText("Queued").assertExists()
         onNodeWithTag("download.m1.cancel").performClick()
-        assertEquals(listOf("delete"), calls)
+        assertEquals(listOf("cancel"), calls)
     }
 
     @Test
@@ -51,7 +51,7 @@ class DownloadButtonUiTest {
         onNodeWithTag("download.m1.progress").assertExists()
         onNodeWithTag("download.m1.pause").performClick()
         onNodeWithTag("download.m1.cancel").performClick()
-        assertEquals(listOf("pause", "delete"), calls)
+        assertEquals(listOf("pause", "cancel"), calls)
     }
 
     @Test
@@ -59,7 +59,8 @@ class DownloadButtonUiTest {
         show(downloadRow("m1", DownloadState.Paused, done = 450))
         onNodeWithText("Paused 45%").assertExists()
         onNodeWithTag("download.m1.resume").performClick()
-        assertEquals(listOf("resume"), calls)
+        onNodeWithTag("download.m1.cancel").performClick()
+        assertEquals(listOf("resume", "cancel"), calls)
     }
 
     @Test
@@ -76,7 +77,7 @@ class DownloadButtonUiTest {
         onNodeWithText("Not enough space").assertExists()
         onNodeWithTag("download.m1.retry").performClick()
         onNodeWithTag("download.m1.cancel").performClick()
-        assertEquals(listOf("resume", "delete"), calls)
+        assertEquals(listOf("resume", "cancel"), calls)
     }
 
     @Test
@@ -95,7 +96,7 @@ class DownloadButtonUiTest {
             JellyfinTheme {
                 DownloadButton(
                     "m1", downloadRow("m1", DownloadState.Failed, error = DownloadManager.CANT_DELETE),
-                    onDownload = {}, onPause = {}, onResume = { calls += "resume" }, onDelete = { calls += "delete" }, actionsOnly = true,
+                    onDownload = {}, onPause = {}, onResume = { calls += "resume" }, onCancel = { calls += "cancel" }, onDelete = { calls += "delete" }, actionsOnly = true,
                 )
             }
         }
@@ -125,7 +126,7 @@ class DownloadButtonUiTest {
             JellyfinTheme {
                 DownloadButton(
                     "m1", downloadRow("m1", DownloadState.Paused, done = 450),
-                    onDownload = {}, onPause = {}, onResume = { calls += "resume" }, onDelete = {}, actionsOnly = true,
+                    onDownload = {}, onPause = {}, onResume = { calls += "resume" }, onCancel = {}, onDelete = {}, actionsOnly = true,
                 )
             }
         }

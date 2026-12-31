@@ -116,7 +116,7 @@ class ScreenInsetsUiTest {
     @Test
     fun downloadsKeepTheirTitleAndLastRowClear() = runComposeUiTest {
         val rows = (1..20).map { downloadRow("d$it", DownloadState.Done) }
-        screen { DownloadsContent(DownloadsState(movies = rows), { null }, emptySet(), {}, {}, {}, {}, {}, {}) }
+        screen { DownloadsContent(DownloadsState(movies = rows), { null }, emptySet(), {}, {}, {}, {}, {}, {}, {}) }
         assertTrue(onNodeWithText("Downloads").getUnclippedBoundsInRoot().top >= top, "the title starts too high")
         onNode(hasScrollAction()).performScrollToNode(hasTestTag("downloads.movie.d20"))
         assertTrue(onNodeWithTag("downloads.movie.d20").getUnclippedBoundsInRoot().bottom <= height - bottom, "the last row sits under the bar")
