@@ -403,9 +403,9 @@ class PlayerWiringTest {
         val events = mutableListOf<String>()
         fun event(what: String) = synchronized(events) { events += what }
         server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
-        // Each report takes 0.7 s: under a report's own timeout of 1 s here, and the two together longer than a wait for one.
-        val timeouts = ServerTimeouts(reportMs = 1_000, logoutMs = 2_000, marginMs = 100)
-        val answerMs = 700L
+        // Each report takes 1 s: under a report's own timeout of 1.5 s here, and the two together longer than a wait for one.
+        val timeouts = ServerTimeouts(reportMs = 1_500, logoutMs = 2_000, marginMs = 100)
+        val answerMs = 1_000L
         assertTrue(answerMs < timeouts.reportMs && 2 * answerMs > timeouts.reportMs + timeouts.marginMs)
         server.on("/Sessions/Playing/Progress") { delay(answerMs); event("progress answered"); respond("", HttpStatusCode.NoContent) }
         server.on("/Sessions/Playing/Stopped") { delay(answerMs); event("stopped answered"); respond("", HttpStatusCode.NoContent) }
