@@ -488,12 +488,15 @@ class DownloadManager(
     }
 
     override suspend fun deleteItems(itemIds: List<String>): Unit = withContext(ioContext) {
-        val o = currentOwner() ?: return@withContext
+        deleteItems(currentOwner() ?: return@withContext, itemIds)
+    }
+
+    private suspend fun deleteItems(o: Owner, itemIds: List<String>, onlyUnfinished: Boolean = false) {
         val failures = mutableListOf<Exception>()
         heldBack(o, itemIds) {
             for (id in itemIds) {
                 try {
-                    deleteItem(o, id)
+                    deleteItem(o, id, onlyUnfinished)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -505,11 +508,10 @@ class DownloadManager(
     }
 
     /**
-     * Runs [block], which deletes [itemIds] one by one. A transfer that runs ahead is told first that all of them are
-     * out of the queue: told at each, it would start one after the other only to have it deleted.
+     * Runs [block], which deletes [itemIds] one by one, with all of them out of the queue first: else each that
+     * goes would have the next one started, only to have it deleted, or finished just before that.
      */
     private suspend fun heldBack(o: Owner, itemIds: List<String>, block: suspend () -> Unit) {
-        if (!transfer.runsAhead) return block()
         val keys = itemIds.map { ItemKey(o, it) }
         mutex.withLock { keys.forEach { deleting[it] = (deleting[it] ?: 0) + 1 } }
         try {
@@ -534,13 +536,19 @@ class DownloadManager(
 
     /** Cancels a download that is running or queued. One that has finished meanwhile stays: a late press must not cost the file. */
     suspend fun cancel(itemId: String): Unit = withContext(ioContext) {
-        val o = currentOwner() ?: return@withContext
-        val state = dao.get(o.serverId, o.userId, itemId)?.state
-        if (state == DownloadState.Downloading || state == DownloadState.Queued) deleteItem(o, itemId)
+        deleteItem(currentOwner() ?: return@withContext, itemId, onlyUnfinished = true)
     }
 
-    /** Cancels everything of the current user's that is downloading or queued; finished, paused and failed downloads stay. */
-    suspend fun cancelAll() = deleteItems(active().first().map { it.itemId })
+    /**
+     * Cancels everything of the current user's that is downloading or queued; finished, paused and failed downloads stay,
+     * also those that became so meanwhile. The running one goes first, before it is finished while the others are removed.
+     */
+    suspend fun cancelAll(): Unit = withContext(ioContext) {
+        val o = currentOwner() ?: return@withContext
+        val ids = dao.observeActive(o.serverId, o.userId).first().map { it.itemId }
+        val runs = mutex.withLock { ids.firstOrNull { runningJob(o, it) != null } }
+        deleteItems(o, ids.sortedBy { it != runs }, onlyUnfinished = true)
+    }
 
     /**
      * Holds the queue, or lets it go on. Held, the running transfer stops as for a pause, but its row stays
@@ -557,11 +565,20 @@ class DownloadManager(
         }
     }
 
-    /** [delete] for [o], whoever is signed in by now. */
-    private suspend fun deleteItem(o: Owner, itemId: String) {
+    /**
+     * [delete] for [o], whoever is signed in by now. [onlyUnfinished] leaves what isn't downloading or queued
+     * any more. That is settled under the lock, where a download becomes finished too: once its transfer is
+     * cancelled there it can't finish any more. It is still looked at again before anything is removed, as a file
+     * that is here in full must never go.
+     */
+    private suspend fun deleteItem(o: Owner, itemId: String, onlyUnfinished: Boolean = false) {
         AppDirs.safeId(itemId)
         val key = ItemKey(o, itemId)
         val job = mutex.withLock {
+            if (onlyUnfinished) {
+                val state = dao.get(o.serverId, o.userId, itemId)?.state
+                if (state != DownloadState.Downloading && state != DownloadState.Queued) return
+            }
             deleting[key] = (deleting[key] ?: 0) + 1
             runningJob(o, itemId)?.also { it.cancel() }
         }
@@ -574,10 +591,12 @@ class DownloadManager(
                 try {
                     mutex.withLock {
                         try {
-                            removeFiles(o, itemId)
                             val row = dao.get(o.serverId, o.userId, itemId)
-                            dao.delete(o.serverId, o.userId, itemId)
-                            row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
+                            if (!onlyUnfinished || row?.state != DownloadState.Done) {
+                                removeFiles(o, itemId)
+                                dao.delete(o.serverId, o.userId, itemId)
+                                row?.let { removeEmptyContainers(o, it.seriesId, it.seasonId) }
+                            }
                         } finally {
                             letGo(key)
                             deletesDone.value++

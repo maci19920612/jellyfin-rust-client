@@ -34,6 +34,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -134,6 +135,19 @@ class DownloadManagerTest {
             real.delete(serverId, userId, itemId)
             afterDelete(itemId)
         }
+
+        /** Holds each write of a finished row this long: its transfer is through, but the table doesn't say so yet. */
+        var doneWriteMs = 0L
+
+        override suspend fun upsert(download: DownloadEntity) {
+            if (doneWriteMs > 0 && download.state == DownloadState.Done) delay(doneWriteMs)
+            real.upsert(download)
+        }
+
+        /** Runs between a read of the running and queued rows and its answer, which is old by then. */
+        var afterActiveRead: suspend () -> Unit = {}
+
+        override fun observeActive(serverId: String, userId: String) = real.observeActive(serverId, userId).onEach { afterActiveRead() }
     }
 
     private inner class Harness(val test: TestScope, start: Boolean = true, transfer: FileTransfer? = null) {
@@ -1802,6 +1816,110 @@ class DownloadManagerTest {
         h.manager.cancel("m1")
         assertEquals(DownloadState.Done, h.row("m1")!!.state)
         assertTrue(exists(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun aCancelWhileTheDownloadIsJustBeingFinishedLeavesIt() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.dao.doneWriteMs = 5_000
+        h.manager.requestItem("m1")
+        advanceTimeBy(2_000)
+        assertTrue(exists(dirs.mediaFile(owner, "m1", "mkv")), "the file is here in full")
+        assertEquals(DownloadState.Downloading, h.row("m1")!!.state)
+
+        h.manager.cancel("m1")
+
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun cancelAllLeavesADownloadThatFinishedSinceTheQueueWasRead() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        h.serve(movie("m2"), movieBytes).chunkDelayMs = 100
+        h.manager.requestItem("m1")
+        advanceTimeBy(1)
+        h.manager.requestItem("m2")
+        advanceTimeBy(300)
+        h.dao.afterActiveRead = {
+            h.dao.afterActiveRead = {}
+            h.await("m1", DownloadState.Done)
+        }
+
+        h.manager.cancelAll()
+
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+        assertNull(h.row("m2"))
+        assertFalse(exists(dirs.downloadDir(owner, "m2")))
+    }
+
+    @Test
+    fun aDownloadFoundFinishedOnceItsTransferHasStoppedStays() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        h.manager.requestItem("m1")
+        advanceTimeBy(300)
+        h.dao.progressWriteMs = 5_000
+        advanceTimeBy(1_000)
+        assertTrue(h.dao.writingProgress, "the transfer is in a write that a cancel must wait for")
+
+        val cancel = async { h.manager.cancel("m1") }
+        runCurrent() // it has stopped the transfer and waits for its end
+        h.dao.upsert(h.row("m1")!!.copy(state = DownloadState.Done))
+        cancel.await()
+
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+        assertTrue(exists(dirs.downloadDir(owner, "m1")))
+        h.manager.delete("m1") // the user's own delete takes a finished one too
+        assertNull(h.row("m1"))
+        assertFalse(exists(dirs.downloadDir(owner, "m1")))
+    }
+
+    @Test
+    fun cancelAllStopsTheRunningDownloadFirstAndStartsNoneOfTheOthers() = runTest {
+        val h = Harness(this)
+        // The running one is the last of them in every order the table may give.
+        val ids = listOf("m9", "m1", "m2", "m3")
+        for (id in ids) {
+            h.serve(movie(id), movieBytes).chunkDelayMs = 100
+            h.manager.requestItem(id)
+            advanceTimeBy(1)
+        }
+        advanceTimeBy(300)
+        val deleted = mutableListOf<String>()
+        h.dao.afterDelete = { deleted += it }
+
+        h.manager.cancelAll()
+        advanceTimeBy(1_000)
+
+        assertEquals("m9", deleted.first())
+        assertEquals(ids.toSet(), deleted.toSet())
+        assertEquals(listOf("m9"), h.streamRequests())
+        h.manager.requestItem("m1") // and the queue goes on with what is asked for next
+        h.await("m1", DownloadState.Done)
+    }
+
+    @Test
+    fun anAccountChangeDuringCancelAllLeavesTheNewAccountsDownloadsAlone() = runTest {
+        val h = Harness(this)
+        h.manager.hold(true)
+        for (id in listOf("m1", "m2")) {
+            h.serve(movie(id), movieBytes)
+            h.manager.requestItem(id)
+            h.dao.upsert(downloadRow(id, DownloadState.Queued).copy(userId = "u2"))
+        }
+        // Alice signs out and bob signs in just as her queue has been read.
+        h.dao.afterActiveRead = { h.session.value = testSession.copy(userId = "u2", userName = "bob", token = "tok2") }
+
+        h.manager.cancelAll()
+
+        for (id in listOf("m1", "m2")) {
+            assertNotNull(h.dao.get("srv1", "u2", id), "bob's stay")
+            assertNull(h.dao.get("srv1", "u1", id), "alice's are gone")
+        }
     }
 
     @Test
