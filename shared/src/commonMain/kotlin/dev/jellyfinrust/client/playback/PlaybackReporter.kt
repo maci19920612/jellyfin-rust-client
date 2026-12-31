@@ -10,7 +10,10 @@ import dev.jellyfinrust.client.data.Session
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.PlaybackPositionDao
 import dev.jellyfinrust.client.data.db.PlaybackPositionEntity
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.CancellationException
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -23,6 +26,11 @@ interface PlaybackReporting {
         /** The server's id of the play (a transcode's URL has it); null: a new one is made. */
         playSessionId: String? = null,
     )
+    /**
+     * The tracks in use, as the server's stream indexes (a subtitle of -1 is off; null: not known), which every report made
+     * from now on carries. Tell them before a report.
+     */
+    fun tracks(audio: Int?, subtitle: Int?) = Unit
     fun progress(positionMs: Long, durationMs: Long, paused: Boolean)
     fun end(positionMs: Long, durationMs: Long, ended: Boolean)
 }
@@ -56,9 +64,29 @@ class PlaybackReporter(
         val runtimeMs: Long,
         /** Reports go out as the session the playback started in, even after a sign-out cleared it. */
         val credentials: Credentials,
-    )
+    ) {
+        /** Where it was last reported paused, and when: a stop there later says nothing newer. */
+        var pausedAt: Pair<Long, Long>? = null
+
+        lateinit var start: PlaybackReport
+
+        /** The server took the start report. */
+        @Volatile
+        var started = false
+
+        /** How often the start report got no answer in time: the server may have it, or was never reached. */
+        @Volatile
+        var startsUnanswered = 0
+    }
 
     private var current: Playback? = null
+    private var audio: Int? = null
+    private var subtitle: Int? = null
+
+    override fun tracks(audio: Int?, subtitle: Int?) {
+        this.audio = audio
+        this.subtitle = subtitle
+    }
 
     @OptIn(ExperimentalUuidApi::class)
     override fun begin(
@@ -75,33 +103,70 @@ class PlaybackReporter(
         changes.record(playback.changed)
         // The resume point, not where playback opens (a restart opens at 0): if nothing follows (the app
         // dies), a server's idle-session cleanup may store this position.
-        queue.enqueue(playback) { send { api.reportStart(playback.report(startPositionMs, paused = false, stopping = false), playback.credentials) } }
+        playback.start = playback.report(startPositionMs, paused = false, stopping = false)
+        queue.enqueue(playback) { sendStart(playback) }
     }
 
     override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) {
         val playback = current ?: return
+        val at = playback.reachedAt(positionMs)
+        playback.pausedAt = if (paused) positionMs to at else null
+        val report = playback.report(positionMs, paused, stopping = false)
         // A newer progress report replaces one still waiting for a stalled server.
         queue.enqueue(playback, replaceable = true) {
-            val synced = send { api.reportProgress(playback.report(positionMs, paused, stopping = false), playback.credentials) }
-            store(playback, positionMs, durationMs, ended = false, synced = synced)
+            sendStart(playback)
+            val synced = send { api.reportProgress(report, playback.credentials) }
+            store(playback, positionMs, durationMs, ended = false, synced = synced, at = at)
         }
     }
 
     override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
         val playback = current ?: return
         current = null
+        val at = if (ended) clock() else playback.reachedAt(positionMs)
+        val report = playback.report(positionMs, paused = false, stopping = true)
         // Again: what a screen loaded while this played has the watch state of that moment.
         changes.record(playback.changed)
         // Takes the place of a progress report still waiting; it carries the newer position.
         queue.enqueue(playback) {
-            val synced = send { api.reportStopped(playback.report(positionMs, paused = false, stopping = true), playback.credentials) }
-            store(playback, positionMs, durationMs, ended = ended, synced = synced)
+            sendStart(playback)
+            val synced = send { api.reportStopped(report, playback.credentials) }
+            store(playback, positionMs, durationMs, ended = ended, synced = synced, at = at)
         }
     }
 
     /** Waits until every report so far has been handled. */
     suspend fun flush() = queue.flush()
 
+    /**
+     * Waits until the server has the start of what plays (see [sendStart]), sending it again if it failed; false when it fails again.
+     * After three that got no answer in time it is taken to have it.
+     */
+    suspend fun awaitStart(): Boolean {
+        val playback = current
+        if (playback == null || playback.startsUnanswered >= MAX_UNANSWERED) return true
+        if (!playback.started) queue.enqueue { sendStart(playback, evenIfUnanswered = true) }
+        queue.flush()
+        return playback.started
+    }
+
+    /**
+     * Sends the start report, also again before a later report when it failed (the server was away): without it the server
+     * takes the later ones for the playback before, which it may have asked to stop. One that got no answer in time is
+     * repeated only when [evenIfUnanswered]: a slow server would count the playback again with every report.
+     */
+    private suspend fun sendStart(playback: Playback, evenIfUnanswered: Boolean = false) {
+        if (playback.started || (playback.startsUnanswered > 0 && !evenIfUnanswered)) return
+        send {
+            try {
+                api.reportStart(playback.start, playback.credentials)
+                playback.started = true
+            } catch (e: ApiException.Network) {
+                if (e.cause is HttpRequestTimeoutException) playback.startsUnanswered++
+                throw e
+            }
+        }
+    }
 
     /**
      * True when the server took the report. Every report is tried, whatever [connectivity] says:
@@ -122,7 +187,14 @@ class PlaybackReporter(
         }
     }
 
-    private suspend fun store(playback: Playback, positionMs: Long, durationMs: Long, ended: Boolean, synced: Boolean) {
+    /**
+     * When playback got to [positionMs]: when it was paused, if it still stands there (mpv says that it is paused up to 250 ms
+     * before it says where exactly). So a player left paused doesn't
+     * pass its old position off as newer than where another device played on to meanwhile.
+     */
+    private fun Playback.reachedAt(positionMs: Long): Long = pausedAt?.takeIf { abs(it.first - positionMs) < SAME_PLACE_MS }?.second ?: clock()
+
+    private suspend fun store(playback: Playback, positionMs: Long, durationMs: Long, ended: Boolean, synced: Boolean, at: Long) {
         if (!playback.storeLocally) return
         val duration = durationMs.takeIf { it > 0 } ?: playback.runtimeMs
         val played = ended || (duration > 0 && positionMs * 10 >= duration * 9)
@@ -135,7 +207,7 @@ class PlaybackReporter(
                     // A finished item starts over next time, as the server resets it when it marks it played.
                     positionTicks = if (played) 0 else positionMs * TICKS_PER_MS,
                     played = played,
-                    updatedAt = clock(),
+                    updatedAt = at,
                     synced = synced,
                 ),
             )
@@ -157,9 +229,13 @@ class PlaybackReporter(
         isPaused = paused,
         playSessionId = if (stopping) playSessionId else null,
         playMethod = playMethod.wire,
+        audioStreamIndex = audio,
+        subtitleStreamIndex = subtitle,
     )
 
     private companion object {
         const val TICKS_PER_MS = 10_000L
+        const val MAX_UNANSWERED = 3
+        const val SAME_PLACE_MS = 1_000L
     }
 }

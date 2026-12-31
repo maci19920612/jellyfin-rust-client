@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.api
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -27,9 +28,13 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlinx.io.IOException
@@ -397,6 +402,72 @@ class JellyfinApi(
     suspend fun reportStopped(report: PlaybackReport, session: Credentials? = null) =
         report("/Sessions/Playing/Stopped", report, session)
 
+    /** The sessions that were active in the last [activeWithinS] seconds, with what they play: the user's own, or everyone's for an admin. */
+    suspend fun sessions(deviceId: String? = null, activeWithinS: Int = SESSION_ACTIVE_S): List<SessionInfoDto> {
+        val c = creds()
+        return call(ListSerializer(SessionInfoDto.serializer()), c) {
+            http.get("${c.baseUrl}/Sessions") {
+                auth(c.token)
+                if (deviceId != null) parameter("deviceId", deviceId)
+                parameter("activeWithinSeconds", activeWithinS)
+            }
+        }
+    }
+
+    /**
+     * Sends a session a playback command (`Pause`, `Stop`...). Fails with [ApiException.NotFound] on a server without such commands.
+     * [takenOver]: this device goes on with what the session plays, which the session's device then tells its user; a server that doesn't know that ignores it.
+     */
+    suspend fun sendPlaystateCommand(sessionId: String, command: String, takenOver: Boolean = false) {
+        val c = creds()
+        send(c) {
+            http.post("${c.baseUrl}/Sessions/${sessionId.path()}/Playing/${command.path()}") {
+                auth(c.token)
+                if (takenOver) parameter("takenOver", true)
+                timeout { requestTimeoutMillis = REPORT_TIMEOUT_MS }
+            }
+        }
+    }
+
+    /**
+     * Holds the server's WebSocket open and gives each of its messages to [onMessage], until the
+     * connection ends or fails (it throws then) or nothing came for [silenceMs]: the server answers every
+     * keep-alive, so the network has gone without a word. [first] is sent before anything else, and [onOpen] is called once it stands.
+     */
+    suspend fun listen(
+        onOpen: () -> Unit = {},
+        keepAliveMs: Long = KEEP_ALIVE_MS,
+        silenceMs: Long = keepAliveMs * 5 / 2,
+        first: String? = null,
+        onMessage: suspend (String) -> Unit,
+    ) {
+        val c = creds()
+        http.webSocket({
+            url.takeFrom(c.baseUrl.replaceFirst("http", "ws") + "/socket") // https becomes wss
+            parameter("deviceId", clientInfo.deviceId) // how upstream finds the session, with the token
+            auth(c.token)
+            // Above [silenceMs], which ends a dead connection: an engine that applies it to an open one (Darwin may) must not end a quiet one.
+            timeout { socketTimeoutMillis = silenceMs + SOCKET_MARGIN_MS }
+        }) {
+            if (first != null) outgoing.send(Frame.Text(first))
+            onOpen()
+            val keepAlive = launch {
+                while (true) {
+                    delay(keepAliveMs)
+                    outgoing.send(Frame.Text(KEEP_ALIVE_MESSAGE))
+                }
+            }
+            try {
+                while (true) {
+                    val frame = withTimeoutOrNull(silenceMs) { incoming.receiveCatching().getOrNull() } ?: break
+                    if (frame is Frame.Text) onMessage(frame.readText())
+                }
+            } finally {
+                keepAlive.cancel()
+            }
+        }
+    }
+
     /** Ends the session on the server. Best effort: failures are ignored, and it gives up after 5 s. */
     suspend fun logout(session: Credentials? = credentials()) {
         val c = session ?: return
@@ -497,6 +568,12 @@ class JellyfinApi(
         const val REPORT_TIMEOUT_MS = 3_000L
         /** PlaybackInfo is asked right before playing, so a slow answer isn't worth waiting for: the original file plays then. */
         const val PLAYBACK_INFO_TIMEOUT_MS = 6_000L
+        /** A session that plays was heard of in this time: a paused one may be silent for the 15 minutes that rust-impl lists it. */
+        private const val SESSION_ACTIVE_S = 16 * 60
+        /** Both servers ask for a sign of life every 60 s, and close the connection without one. */
+        private const val KEEP_ALIVE_MS = 30_000L
+        private const val SOCKET_MARGIN_MS = 15_000L
+        private const val KEEP_ALIVE_MESSAGE = """{"MessageType":"KeepAlive"}"""
         private const val BITRATE_TEST_TIMEOUT_MS = 4_000L
         private const val BITRATE_TEST_CHUNK = 64 * 1024
         private const val MAX_POST_REDIRECTS = 5

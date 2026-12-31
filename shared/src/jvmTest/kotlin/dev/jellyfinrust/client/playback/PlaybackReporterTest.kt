@@ -14,6 +14,7 @@ import dev.jellyfinrust.client.testing.episode
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.testing.testSession
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CompletableDeferred
@@ -383,5 +384,96 @@ class PlaybackReporterTest {
         r.end(30_000, 600_000, ended = false)
         r.flush()
         assertEquals(emptyList(), server.requests)
+    }
+
+    @Test
+    fun reportsCarryTheTracksToldBeforeThem() = runTest {
+        val r = reporter()
+        r.tracks(audio = 1, subtitle = null)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
+        r.tracks(audio = 2, subtitle = -1)
+        r.progress(10_000, 600_000, paused = false)
+        r.tracks(audio = 2, subtitle = 3)
+        r.end(20_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(1 to null, reports("/Sessions/Playing").single().let { it.audioStreamIndex to it.subtitleStreamIndex })
+        // The first two waited in line: each still says what was so when it was made.
+        assertEquals(2 to 3, reports("/Sessions/Playing/Stopped").single().let { it.audioStreamIndex to it.subtitleStreamIndex })
+    }
+
+    @Test
+    fun aStartThatFailedIsSentAgainBeforeTheNextReport() = runTest {
+        // Without it the server would take the reports for the playback before, which it may have asked to stop.
+        var away = true
+        server.on("/Sessions/Playing") { respond("", if (away) HttpStatusCode.ServiceUnavailable else HttpStatusCode.NoContent) }
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 5_000)
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        assertEquals(1, reports("/Sessions/Playing/Progress").size) // tried all the same
+        assertFalse(r.awaitStart())
+
+        away = false
+        server.requests.clear()
+        assertTrue(r.awaitStart())
+        r.progress(20_000, 600_000, paused = false)
+        r.end(30_000, 600_000, ended = false)
+        r.flush()
+        assertEquals("/Sessions/Playing", server.requests.first().url.encodedPath)
+        assertEquals(50_000_000, reports("/Sessions/Playing").single().positionTicks)
+        assertTrue(stored()!!.synced)
+    }
+
+    @Test
+    fun aStartTheServerIsSlowToAnswerHoldsNothingUpAndIsNotRepeated() = runTest {
+        var slow = true
+        server.on("/Sessions/Playing") { if (slow) throw HttpRequestTimeoutException("http://h/Sessions/Playing", 3_000) else respond("", HttpStatusCode.NoContent) }
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
+        r.progress(10_000, 600_000, paused = false)
+        r.progress(15_000, 600_000, paused = false)
+        r.flush()
+        assertEquals(1, reports("/Sessions/Playing").size)
+        assertEquals(15_000L * 10_000, reports("/Sessions/Playing/Progress").last().positionTicks)
+
+        // Whether the server has it must be known before it may send commands: it may never have been reached.
+        assertFalse(r.awaitStart())
+        slow = false
+        assertTrue(r.awaitStart())
+        assertEquals(3, reports("/Sessions/Playing").size)
+        r.end(20_000, 600_000, ended = false)
+        r.flush()
+        assertEquals(200_000_000, reports("/Sessions/Playing/Stopped").single().positionTicks)
+    }
+
+    @Test
+    fun aStartTheServerNeverAnswersInTimeIsNotSentForever() = runTest {
+        server.on("/Sessions/Playing") { throw HttpRequestTimeoutException("http://h/Sessions/Playing", 3_000) }
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
+        val answers = List(4) { r.awaitStart() }
+        assertEquals(listOf(false, false, true, true), answers)
+        assertEquals(3, reports("/Sessions/Playing").size)
+    }
+
+    @Test
+    fun aDownloadLeftPausedKeepsTheTimeItWasPausedAt() = runTest {
+        // Else its old position would count as newer than where another device went on to meanwhile.
+        val r = reporter()
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
+        now = 5_000
+        r.progress(10_000, 600_000, paused = true)
+        now = 9_000
+        r.progress(10_000, 600_000, paused = true) // another device asked where it is
+        r.end(10_130, 600_000, ended = false) // mpv says the exact place a moment after the pause
+        r.flush()
+        assertEquals(5_000, stored()!!.updatedAt)
+
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 10_000)
+        r.progress(10_000, 600_000, paused = true)
+        now = 12_000
+        r.end(20_000, 600_000, ended = false) // it moved on
+        r.flush()
+        assertEquals(12_000, stored()!!.updatedAt)
     }
 }

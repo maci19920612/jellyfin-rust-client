@@ -14,12 +14,17 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
+import dev.jellyfinrust.client.playback.RemotePlayback
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -312,5 +317,220 @@ class HomeModelTest {
         val model = model(HomeSource { throw ApiException.NotFound() }, checkServer = { false })
         runCurrent()
         assertEquals(Loadable.Ready(old), model.state.value)
+    }
+
+    private fun playback(id: String) = RemotePlayback("s-$id", "tv", "TV", movie(id), 0, false, null, null, null, null)
+
+    @Test
+    fun whatPlaysElsewhereIsAskedForOnlyWhileItIsWatched() = runTest {
+        var asked = 0
+        var fail = false
+        val model = HomeModel(
+            HomeSource { HomeData(emptyList(), emptyList()) }, StandardTestDispatcher(testScheduler),
+            playingElsewhere = { asked++; if (fail) throw ApiException.Network(IOException("x")) else listOf(playback("m$asked")) },
+        )
+        advanceTimeBy(60_000)
+        assertEquals(0, asked)
+
+        val watching = launch { model.watchElsewhere() }
+        runCurrent()
+        assertEquals("m1", model.elsewhere.value.single().item.id)
+        advanceTimeBy(10_001)
+        assertEquals("m2", model.elsewhere.value.single().item.id)
+        fail = true
+        advanceTimeBy(10_000)
+        assertEquals(emptyList(), model.elsewhere.value) // the server is away
+        fail = false
+        advanceTimeBy(10_000)
+        assertEquals("m4", model.elsewhere.value.single().item.id)
+
+        watching.cancel() // the screen is left
+        runCurrent()
+        assertEquals(emptyList(), model.elsewhere.value)
+        advanceTimeBy(60_000)
+        assertEquals(4, asked)
+    }
+
+    @Test
+    fun offlineNothingIsOfferedNorAskedForAndARefreshAsksAtOnce() = runTest {
+        var asked = 0
+        val offline = MutableStateFlow(false)
+        val model = HomeModel(
+            HomeSource { old }, StandardTestDispatcher(testScheduler),
+            playingElsewhere = { asked++; listOf(playback("m$asked")) }, offline = offline,
+        )
+        val watching = launch { model.watchElsewhere() }
+        runCurrent()
+        assertEquals("m1", model.elsewhere.value.single().item.id)
+
+        offline.value = true
+        runCurrent()
+        assertEquals(emptyList(), model.elsewhere.value) // with the offline strip, not up to ten seconds later
+        advanceTimeBy(60_000)
+        assertEquals(1, asked)
+
+        offline.value = false
+        runCurrent()
+        assertEquals("m2", model.elsewhere.value.single().item.id)
+
+        advanceTimeBy(3_000)
+        model.refresh() // swiped down
+        runCurrent()
+        assertEquals("m3", model.elsewhere.value.single().item.id)
+        advanceTimeBy(9_000)
+        assertEquals(3, asked) // the next one is ten seconds after that
+        watching.cancel()
+    }
+
+    /** What the server tells by itself, and how often it is asked. */
+    private inner class Told(scheduler: TestCoroutineScheduler) {
+        val messages = Channel<List<RemotePlayback>?>(Channel.UNLIMITED)
+        var connections = 0
+        var connected = false
+        var asked = 0
+        var fail = false
+        val offline = MutableStateFlow(false)
+        val model = HomeModel(
+            HomeSource { old }, StandardTestDispatcher(scheduler),
+            playingElsewhere = { asked++; if (fail) throw ApiException.Network(IOException("x")) else listOf(playback("asked$asked")) },
+            elsewhereChanges = flow {
+                connections++
+                connected = true
+                try { for (m in messages) emit(m) } finally { connected = false }
+            },
+            offline = offline,
+        )
+        fun ids() = model.elsewhere.value.map { it.item.id }
+    }
+
+    @Test
+    fun whatTheServerTellsIsShownAndItIsNotAsked() = runTest {
+        val told = Told(testScheduler)
+        val watching = launch { told.model.watchElsewhere() }
+        runCurrent()
+        told.messages.send(listOf(playback("m1")))
+        runCurrent()
+        assertEquals(listOf("m1"), told.ids())
+        advanceTimeBy(120_000)
+        assertEquals(listOf("m1"), told.ids()) // silence: nothing has changed
+        told.messages.send(emptyList())
+        runCurrent()
+        assertEquals(emptyList(), told.ids())
+        assertEquals(0, told.asked)
+        watching.cancel()
+        runCurrent()
+        assertEquals(false, told.connected)
+    }
+
+    @Test
+    fun aServerThatTellsNothingIsAskedUntilItDoes() = runTest {
+        val told = Told(testScheduler)
+        var watching = launch { told.model.watchElsewhere() }
+        advanceTimeBy(2_999)
+        assertEquals(0, told.asked)
+        advanceTimeBy(20_002)
+        assertEquals(3, told.asked)
+        watching.cancel()
+
+        watching = launch { told.model.watchElsewhere() } // back on the screen: known by now, and asked at once
+        runCurrent()
+        assertEquals(4, told.asked)
+        told.messages.send(listOf(playback("m1")))
+        advanceTimeBy(60_000)
+        assertEquals(4, told.asked)
+        assertEquals(listOf("m1"), told.ids())
+        watching.cancel()
+    }
+
+    @Test
+    fun aLostConnectionIsBridgedByAskingWhenItLasts() = runTest {
+        val told = Told(testScheduler)
+        val watching = launch { told.model.watchElsewhere() }
+        told.messages.send(listOf(playback("m1")))
+        runCurrent()
+        told.messages.send(null)
+        advanceTimeBy(2_000)
+        assertEquals(listOf("m1"), told.ids())
+        told.messages.send(listOf(playback("m2"))) // connected again
+        advanceTimeBy(30_000)
+        assertEquals(listOf("m2"), told.ids())
+        assertEquals(0, told.asked)
+
+        told.messages.send(null)
+        advanceTimeBy(2_000)
+        told.messages.send(null) // the next attempt fails too, which doesn't put the asking off
+        advanceTimeBy(1_001)
+        assertEquals(1, told.asked)
+        assertEquals(listOf("asked1"), told.ids())
+        advanceTimeBy(10_000)
+        assertEquals(2, told.asked)
+        told.messages.send(listOf(playback("m3")))
+        advanceTimeBy(60_000)
+        assertEquals(2, told.asked)
+        assertEquals(listOf("m3"), told.ids())
+        watching.cancel()
+    }
+
+    @Test
+    fun offlineTheConnectionIsClosed() = runTest {
+        val told = Told(testScheduler)
+        val watching = launch { told.model.watchElsewhere() }
+        told.messages.send(listOf(playback("m1")))
+        runCurrent()
+        told.offline.value = true
+        runCurrent()
+        assertEquals(false, told.connected)
+        assertEquals(emptyList(), told.ids())
+        advanceTimeBy(60_000)
+        assertEquals(0, told.asked)
+        told.offline.value = false
+        runCurrent()
+        assertEquals(2, told.connections)
+        watching.cancel()
+    }
+
+    @Test
+    fun aRefreshAsksOnceAlsoWhileTheServerTells() = runTest {
+        val told = Told(testScheduler)
+        val watching = launch { told.model.watchElsewhere() }
+        told.messages.send(listOf(playback("m1")))
+        runCurrent()
+        told.model.refresh()
+        advanceTimeBy(60_000)
+        assertEquals(1, told.asked)
+        assertEquals(listOf("asked1"), told.ids())
+        assertEquals(1, told.connections)
+        told.fail = true
+        told.model.refresh()
+        runCurrent()
+        assertEquals(2, told.asked)
+        assertEquals(listOf("asked1"), told.ids())
+        watching.cancel()
+    }
+
+    @Test
+    fun theScreenHearsOnlyOfWhatItShows() = runTest {
+        val told = Told(testScheduler)
+        val watching = launch { told.model.watchElsewhere() }
+        var changes = 0
+        val seen = launch { told.model.elsewhere.collect { changes++ } }
+        val a = playback("a")
+        val b = playback("b")
+        told.messages.send(listOf(a, b))
+        runCurrent()
+        assertEquals(2, changes) // empty, then these
+        // Ten seconds later, and listed the other way round: the one that reported last is first.
+        told.messages.send(listOf(b.copy(positionMs = 10_000, reportedAt = "t1"), a))
+        runCurrent()
+        assertEquals(2, changes)
+        assertEquals(10_000, told.model.latest(b).positionMs) // what is continued has it
+        told.messages.send(listOf(b.copy(paused = true), a))
+        runCurrent()
+        assertEquals(listOf("a" to false, "b" to true), told.model.elsewhere.value.map { it.item.id to it.paused })
+        told.messages.send(listOf(playback("c"), b, a))
+        runCurrent()
+        assertEquals(listOf("c", "a", "b"), told.ids())
+        seen.cancel()
+        watching.cancel()
     }
 }

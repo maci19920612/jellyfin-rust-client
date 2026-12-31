@@ -57,6 +57,8 @@ import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.TakenOver
+import dev.jellyfinrust.client.playback.TakenOverBy
 import kotlin.test.AfterTest
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.assertIsNotSelected
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import kotlin.test.Test
@@ -1085,5 +1088,74 @@ class AppUiTest {
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("library.available")).fetchSemanticsNodes().isEmpty() }
         waitForTag("refresh.idle")
         onNodeWithTag("poster.Newest").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test
+    fun continuingHereStopsTheOtherDeviceAndPlaysFromWhereItWas() = runComposeUiTest {
+        val player = FakeVideoPlayer()
+        val graph = runBlocking {
+            AppGraph.create(FakePlatformServices(player = player), CoroutineScope(SupervisorJob() + Dispatchers.Default), createHttpClient(server.engine))
+        }
+        // The other device reported 100 s; when asked to pause it is at 107 s.
+        val item = """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}"""
+        val commands = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.on("/Sessions") {
+            val at = if (commands.isEmpty()) 100 else 107
+            val playing = if (commands.any { it.startsWith("Stop") }) "" else """"NowPlayingItem":$item,"""
+            respond("""[{"Id":"s9","UserId":"u1","DeviceId":"tv","DeviceName":"Living Room TV",$playing"PlayState":{"PositionTicks":${at}0000000,"IsPaused":${commands.isNotEmpty()}},"LastPlaybackCheckIn":"t${commands.size}"}]""")
+        }
+        for (command in listOf("Pause", "Stop")) server.on("/Sessions/s9/Playing/$command") { request ->
+            commands += command + (request.url.parameters["takenOver"]?.let { " takenOver=$it" } ?: "")
+            respond("", HttpStatusCode.NoContent)
+        }
+        server.json("/Users/u1/Items/m1", item)
+        server.json("/Users/u1/Items/Resume", """{"Items":[$item],"TotalRecordCount":1}""")
+        server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
+        runBlocking { graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        setContent { App(graph) }
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("home.continueHere")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Playing on Living Room TV").assertExists()
+        onNodeWithTag("home.continueHere").performClick()
+        waitUntil(timeoutMillis = 5_000) { player.opened != null }
+        assertEquals(107_000, player.opened?.third)
+        assertEquals(listOf("Pause", "Stop takenOver=true"), commands.toList())
+        onNodeWithTag("screen.player").assertExists()
+    }
+
+    @Test
+    fun aTakenOverPlaybackIsToldOnTheScreenBehindThePlayer() = runComposeUiTest {
+        runBlocking { graph.start(); graph.sessionRepository.signIn("http://h", "admin", "admin") }
+        val taken = TakenOver("Test Movie", TakenOverBy("Living Room TV", "Jellyfin Web"))
+        var window by mutableStateOf(1)
+        setContent { key(window) { App(graph) } }
+        waitForTag("screen.home")
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitForTag("screen.player")
+        graph.takenOver.show(taken) // the stop came, and its report is on its way
+        waitForIdle()
+        onNodeWithTag("takenOver").assertDoesNotExist()
+        runOnIdle { graph.navigator.pop() }
+        waitForTag("takenOver.ok")
+        window = 2 // the window is made again (an Android rotation)
+        waitForTag("takenOver.ok")
+        graph.takenOver.show(taken.copy(title = "Another"))
+        waitUntil { onAllNodes(hasText("“Another” is now playing on Living Room TV (Jellyfin Web).")).fetchSemanticsNodes().size == 1 }
+        onNodeWithTag("takenOver.ok").performClick()
+        onNodeWithTag("takenOver").assertDoesNotExist()
+        onNodeWithTag("screen.home").assertExists()
+
+        // Something else that is started, and a sign-out, take it away.
+        graph.takenOver.show(taken)
+        waitForTag("takenOver.ok")
+        runOnIdle { graph.navigator.push(Route.Player("m1")) }
+        waitForTag("screen.player")
+        assertEquals(null, graph.takenOver.current.value)
+        runOnIdle { graph.navigator.pop() }
+        graph.takenOver.show(taken)
+        graph.signOut()
+        waitForTag("login.submit")
+        waitUntil { graph.takenOver.current.value == null }
+        onNodeWithTag("takenOver").assertDoesNotExist()
     }
 }

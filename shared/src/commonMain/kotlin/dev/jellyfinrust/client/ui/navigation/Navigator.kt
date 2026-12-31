@@ -1,6 +1,7 @@
 package dev.jellyfinrust.client.ui.navigation
 
 import androidx.compose.runtime.mutableStateListOf
+import dev.jellyfinrust.client.playback.RemotePlayback
 
 /** Where the app can go. */
 sealed interface Route {
@@ -17,8 +18,8 @@ sealed interface Route {
     data object AfterEpisodeSetting : SettingDetails
     /** The settings that are still being tried out, a switch each. */
     data object ExperimentalSettings : SettingDetails
-    /** [restart] starts from 0:00 instead of the resume point. */
-    data class Player(val itemId: String, val restart: Boolean = false) : Route
+    /** [restart] starts from 0:00 instead of the resume point; [from] continues the playback of another device, which stops. */
+    data class Player(val itemId: String, val restart: Boolean = false, val from: RemotePlayback? = null) : Route
 }
 
 /**

@@ -10,6 +10,8 @@ import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.TakenOver
+import dev.jellyfinrust.client.playback.TakenOverBy
 import dev.jellyfinrust.client.playback.ResolvedPlayback
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakeMediaControls
@@ -21,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -57,6 +60,11 @@ class PlayerModelAfterEpisodeTest {
     private var exits = 0
     private var onScreen = true
 
+    /** What other devices ask this one for. */
+    private val commands = MutableSharedFlow<RemoteCommand>()
+
+    private val taken = mutableListOf<TakenOver>()
+
     private fun TestScope.model(
         startId: String = "e1",
         resolver: PlaybackResolver = PlaybackResolver { id -> ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") },
@@ -70,7 +78,7 @@ class PlayerModelAfterEpisodeTest {
         return PlayerModel(
             startId, resolver, { player }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
             episodes = episodes, offline = offline, sleepClock = clock, sleepMinuteMs = 1_000, afterStop = afterStop,
-            exitApp = { exits++; true }, onScreen = { onScreen }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window,
+            exitApp = { exits++; true }, onScreen = { onScreen }, mediaControls = controls, leave = { left++ }, afterEpisode = { setting }, window = window, commands = commands, onTakenOver = { taken += it },
         ).also { runCurrent() }
     }
 
@@ -591,6 +599,99 @@ class PlayerModelAfterEpisodeTest {
         setting = AfterEpisode.Ask
         playToTheEnd()
         assertEquals("e3", m.ui.value.asksForNext?.id)
+        m.dispose()
+    }
+
+    private suspend fun TestScope.fromAnotherDevice(command: RemoteCommand) {
+        commands.emit(command)
+        runCurrent()
+    }
+
+    @Test
+    fun aStopFromAnotherDeviceTakesTheQuestionAway() = runTest {
+        val m = model()
+        playToTheEnd()
+        for (command in listOf(RemoteCommand.Pause, RemoteCommand.Play, RemoteCommand.TogglePause, RemoteCommand.Next)) fromAnotherDevice(command)
+        assertEquals("e2", m.ui.value.asksForNext?.id) // nothing plays that they could be meant for
+        assertEquals(0, left)
+        fromAnotherDevice(RemoteCommand.Stop)
+        assertEquals(1, left)
+        m.playAskedFor()
+        runCurrent()
+        assertEquals(1, opens())
+        assertEquals(listOf("begin e1", "end 60000 ended=true"), reports)
+        m.dispose()
+    }
+
+    @Test
+    fun aTakeoverDuringTheQuestionOrWithASleepTimerNamesTheEpisode() = runTest {
+        val by = TakenOverBy("TV", "Web")
+        val m = model()
+        m.setSleepTimer(30)
+        playToTheEnd()
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        fromAnotherDevice(RemoteCommand.TakenOver(by))
+        assertEquals(listOf(TakenOver(shortTitle(items.getValue("e1")), by)), taken)
+        assertEquals(1, left)
+        advanceTimeBy(60_000)
+        assertEquals(0, exits)
+        m.dispose()
+    }
+
+    @Test
+    fun aStopWhileTheNextEpisodeIsLookedUpStartsNothingMore() = runTest {
+        setting = AfterEpisode.PlayNext
+        val answer = CompletableDeferred<List<BaseItemDto>>()
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() }, episodes = { _, _ -> answer.await() })
+        playToTheEnd()
+        assertTrue(m.ui.value.waitsForNext)
+        fromAnotherDevice(RemoteCommand.Stop)
+        answer.complete(series) // the lookup is done while the stop report is still on its way
+        runCurrent()
+        assertEquals(1, opens())
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, left)
+        m.dispose()
+    }
+
+    @Test
+    fun aStopFromAnotherDeviceEndsTheSleepTimerAndTheAppStays() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        play(PlayerStatus.Playing, 1_000)
+        m.setLocked(true) // the lock is about the screen only
+        m.setSleepTimer(30)
+        runCurrent()
+        fromAnotherDevice(RemoteCommand.Stop)
+        assertNull(m.ui.value.sleepDeadlineMs)
+        assertEquals(0, controls.closed) // on Android they keep the app alive until the report is sent
+        assertEquals(NowPlayingStatus.Paused, controls.shown.last().status)
+        advanceTimeBy(60_000)
+        assertEquals(0, exits)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, controls.closed)
+        assertEquals(1, left)
+        assertEquals(0, exits)
+        m.dispose()
+    }
+
+    @Test
+    fun aStopWhileTheSleepTimerEndsTheAppDoesNotKeepItOpen() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val m = model(afterStop = { sent.await() })
+        play(PlayerStatus.Playing, 1_000)
+        m.setSleepTimer(1)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals("end 1000 ended=false", reports.last())
+        fromAnotherDevice(RemoteCommand.Stop)
+        sent.complete(Unit)
+        runCurrent()
+        assertEquals(1, exits)
+        assertEquals(0, left)
         m.dispose()
     }
 }

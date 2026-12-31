@@ -79,6 +79,9 @@ sealed interface RemoteCommand {
 
     /** End playback and leave the player (the app was removed from the recent apps). */
     data object Stop : RemoteCommand
+
+    /** The same, because another device of the user goes on with the playback; only from the server. */
+    data class TakenOver(val by: TakenOverBy) : RemoteCommand
 }
 
 /**

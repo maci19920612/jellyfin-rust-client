@@ -21,6 +21,10 @@ import dev.jellyfinrust.client.download.DownloadAssets
 import dev.jellyfinrust.client.download.DownloadManager
 import dev.jellyfinrust.client.download.DownloadTransfer
 import dev.jellyfinrust.client.platform.PlatformServices
+import dev.jellyfinrust.client.playback.PlaybackTransfer
+import dev.jellyfinrust.client.playback.SESSIONS_START
+import dev.jellyfinrust.client.playback.TakenOverNotice
+import dev.jellyfinrust.client.playback.sessionsMessage
 import dev.jellyfinrust.client.playback.ReportQueue
 import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.SubtitlePrefsStore
@@ -160,6 +164,18 @@ class AppGraph private constructor(
     /** Every player's reports, in order, as pending work. */
     val playbackReports = ReportQueue(pendingScope)
 
+    /** What the user's other devices play, and how to go on with it here. */
+    val playbackTransfer = PlaybackTransfer(
+        sessions = { device -> api.sessions(device) },
+        command = { session, command -> api.sendPlaystateCommand(session, command, takenOver = command == "Stop") }, // it stops there because it goes on here
+        userId = { sessionRepository.session.value?.userId },
+        deviceId = clientInfo.deviceId,
+        listen = { onOpen, onSessions -> api.listen(onOpen, first = SESSIONS_START) { message -> sessionsMessage(message)?.let { onSessions(it) } } },
+    )
+
+    /** The playback that another device took over from this one, for the user to hear of. */
+    val takenOver = TakenOverNotice()
+
     /** What playback changed, so screens coming back refresh just those items. */
     val watchStateChanges = WatchStateChanges()
 
@@ -198,6 +214,7 @@ class AppGraph private constructor(
         // A new session means a server to check now, not at the next retry.
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }
+        scope.launch { sessionRepository.session.collect { if (it == null) takenOver.dismiss() } }
         sidebarLibraries.start(scope)
         val owner = sessionRepository.session.map { s -> s?.let { it.serverId to it.userId } }.stateIn(scope, SharingStarted.Eagerly, null)
         subtitlePrefs.start(scope, owner = owner, connection = connectivity.state)

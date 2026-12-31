@@ -9,8 +9,15 @@ import dev.jellyfinrust.client.api.BaseItemDto
  */
 fun playerTitles(item: BaseItemDto): Pair<String, String?> {
     if (item.type != "Episode") return item.name to null
-    val numbers = listOfNotNull(item.parentIndexNumber?.let { "S$it" }, item.indexNumber?.let { "E$it" }).joinToString(":")
-    val episode = listOf(numbers, item.name).filter { it.isNotBlank() }.joinToString(" - ")
+    val episode = listOf(numbers(item), item.name).filter { it.isNotBlank() }.joinToString(" - ")
     val series = item.seriesName.orEmpty()
     return if (series.isBlank()) episode to null else series to episode.ifEmpty { null }
 }
+
+/** [playerTitles] in one short line: an episode as its series and numbers (`Series S1:E2`), or its name where there are none. */
+fun shortTitle(item: BaseItemDto): String {
+    val (title, episode) = playerTitles(item)
+    return if (episode == null) title else "$title ${numbers(item).ifEmpty { episode }}"
+}
+
+private fun numbers(item: BaseItemDto) = listOfNotNull(item.parentIndexNumber?.let { "S$it" }, item.indexNumber?.let { "E$it" }).joinToString(":")

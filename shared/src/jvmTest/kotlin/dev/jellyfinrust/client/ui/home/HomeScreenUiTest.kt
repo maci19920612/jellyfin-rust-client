@@ -31,6 +31,12 @@ import dev.jellyfinrust.client.testing.library
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import dev.jellyfinrust.client.playback.RemotePlayback
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -216,5 +222,41 @@ class HomeScreenUiTest {
         up = true
         onNodeWithTag("screen.home").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
         waitUntil { onAllNodes(hasTestTag("home.list")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private val elsewhere = RemotePlayback("s1", "tv", "Living Room TV", episode("e7", seriesId = "s9", name = "Elsewhere"), 10_000, false, null, null, null, null)
+
+    @Test
+    fun aPlaybackOnAnotherDeviceIsOfferedOnTop() = runComposeUiTest {
+        var continued: String? = null
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}, elsewhere = listOf(elsewhere), onContinueHere = { continued = it.sessionId }) } }
+        onNodeWithText("Playing on Living Room TV").assertExists()
+        onNodeWithText("Series s9").assertExists()
+        onNodeWithText("S1E1 - Elsewhere").assertExists()
+        assertTrue(onNodeWithTag("home.elsewhere").fetchSemanticsNode().boundsInRoot.bottom < onNodeWithText("My Media").fetchSemanticsNode().boundsInRoot.top)
+        onNodeWithText("Continue here").performClick()
+        assertEquals("s1", continued)
+    }
+
+    @Test
+    fun aPausedPlaybackSaysSo() = runComposeUiTest {
+        setContent { JellyfinTheme { HomeContent(Loadable.Ready(data), { null }, {}, {}, elsewhere = listOf(elsewhere.copy(paused = true))) } }
+        onNodeWithText("Paused on Living Room TV").assertExists()
+    }
+
+    @Test
+    fun anOfferThatComesLaterIsSeenAtTheTopAndDoesNotMoveAScrolledList() = runComposeUiTest {
+        var offers by mutableStateOf(emptyList<RemotePlayback>())
+        setContent { JellyfinTheme { Box(Modifier.size(400.dp, 500.dp)) { HomeContent(Loadable.Ready(data), { null }, {}, {}, elsewhere = offers) } } }
+        onNodeWithTag("home.elsewhere").assertDoesNotExist()
+        offers = listOf(elsewhere)
+        onNodeWithTag("home.elsewhere").assertIsDisplayed()
+        offers = emptyList()
+        onNodeWithText("My Media").assertIsDisplayed()
+
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(2)
+        val before = onNodeWithText("Next Up").fetchSemanticsNode().boundsInRoot.top
+        offers = listOf(elsewhere)
+        assertEquals(before, onNodeWithText("Next Up").fetchSemanticsNode().boundsInRoot.top)
     }
 }

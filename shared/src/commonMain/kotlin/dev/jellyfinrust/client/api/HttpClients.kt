@@ -5,6 +5,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.websocket.WebSockets
 
 /** The HTTP engine of the current platform. */
 expect val platformEngine: HttpClientEngineFactory<*>
@@ -27,4 +28,5 @@ private fun io.ktor.client.HttpClientConfig<*>.configure() {
         connectTimeoutMillis = 10_000
         socketTimeoutMillis = 30_000
     }
+    install(WebSockets) // JellyfinApi.listen
 }

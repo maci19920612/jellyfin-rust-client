@@ -81,7 +81,9 @@ import dev.jellyfinrust.client.ui.navigation.dropDoubleClicksIntoSettings
 import dev.jellyfinrust.client.ui.navigation.SystemBackHandler
 import dev.jellyfinrust.client.ui.navigation.routeFor
 import dev.jellyfinrust.client.ui.player.PlayerScreen
+import dev.jellyfinrust.client.ui.player.TakenOverDialog
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
+import dev.jellyfinrust.client.ui.player.offlineFlag
 import dev.jellyfinrust.client.ui.player.playerModel
 import dev.jellyfinrust.client.ui.settings.SettingDetailsScreen
 import dev.jellyfinrust.client.ui.settings.SettingsScreen
@@ -184,6 +186,9 @@ fun App(graph: AppGraph) {
                                         beforeRefresh = graph::awaitPlaybackReports,
                                         saved = graph.libraryRepository.saved,
                                         checkServer = graph.libraryRepository::checkServer,
+                                        playingElsewhere = graph.playbackTransfer::elsewhere,
+                                        elsewhereChanges = graph.playbackTransfer.changes,
+                                        offline = offlineFlag(graph.connectivity.state),
                                     )
                                 },
                                 posterFor, open, isDownloaded,
@@ -191,6 +196,7 @@ fun App(graph: AppGraph) {
                                 libraryModel = libraryImageFor,
                                 onOpenLibrary = { library -> navigator.push(Route.Library(library.id, library.name, library.collectionType)) },
                                 available = available,
+                                onContinueHere = { navigator.push(Route.Player(it.item.id, from = it)) },
                             )
                             Route.Downloads -> DownloadsScreen(
                                 navigator.model(entry) { DownloadsModel(graph.downloadManager) },
@@ -256,7 +262,7 @@ fun App(graph: AppGraph) {
                                 available = available,
                             )
                             is Route.Player -> PlayerScreen(
-                                navigator.model(entry) { playerModel(graph, route.itemId, route.restart) },
+                                navigator.model(entry) { playerModel(graph, route.itemId, route.restart, from = route.from) },
                                 surface = { player, modifier -> graph.platform.VideoSurface(player, modifier) },
                                 // Not when the player left by itself (its end) a moment before the button was pressed.
                                 onClose = { if (navigator.current === entry) navigator.pop() },
@@ -312,6 +318,9 @@ fun App(graph: AppGraph) {
                 }
                 SystemBarScrims()
             }
+            // Over the screen behind the player, once that is left.
+            val takenOver by graph.takenOver.current.collectAsState()
+            takenOver?.takeIf { route !is Route.Player && route != Route.Login }?.let { TakenOverDialog(it, graph.takenOver::dismiss) }
         }
     }
 }
