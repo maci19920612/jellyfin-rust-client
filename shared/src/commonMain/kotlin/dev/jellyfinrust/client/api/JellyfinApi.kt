@@ -53,6 +53,9 @@ class JellyfinApi(
     private val onUnauthorized: suspend (rejected: Credentials) -> Unit = {},
     /** Where responses are read and parsed: never the UI thread, since big lists take a while. */
     private val decodeContext: CoroutineContext = Dispatchers.Default,
+    /** How long a playback report or command, and a logout, may take; only tests shorten them. */
+    private val reportTimeoutMs: Long = REPORT_TIMEOUT_MS,
+    private val logoutTimeoutMs: Long = LOGOUT_TIMEOUT_MS,
     private val credentials: () -> Credentials?,
 ) {
     suspend fun publicInfo(baseUrl: String): PublicSystemInfo = resolveServer(baseUrl).info
@@ -424,7 +427,7 @@ class JellyfinApi(
             http.post("${c.baseUrl}/Sessions/${sessionId.path()}/Playing/${command.path()}") {
                 auth(c.token)
                 if (takenOver) parameter("takenOver", true)
-                timeout { requestTimeoutMillis = REPORT_TIMEOUT_MS }
+                timeout { requestTimeoutMillis = reportTimeoutMs }
             }
         }
     }
@@ -475,7 +478,7 @@ class JellyfinApi(
             send(rejected = null) {
                 http.post("${c.baseUrl}/Sessions/Logout") {
                     auth(c.token)
-                    timeout { requestTimeoutMillis = LOGOUT_TIMEOUT_MS }
+                    timeout { requestTimeoutMillis = logoutTimeoutMs }
                 }
             }
         } catch (_: ApiException) {
@@ -488,7 +491,7 @@ class JellyfinApi(
             http.post("${c.baseUrl}$path") {
                 auth(c.token)
                 // Reports wait in line; a server that accepts and then stalls mustn't hold up the rest.
-                timeout { requestTimeoutMillis = REPORT_TIMEOUT_MS }
+                timeout { requestTimeoutMillis = reportTimeoutMs }
                 jsonBody(ApiJson.encodeToString(PlaybackReport.serializer(), report))
             }
         }

@@ -27,7 +27,7 @@ import kotlinx.io.readByteArray
 import kotlin.time.Clock
 
 /** The player screen's model, wired to the app's repositories, the platform's player and its window. */
-fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS, from: RemotePlayback? = null, sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() }): PlayerModel {
+fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitrateWaitMs: Long = BITRATE_WAIT_MS, from: RemotePlayback? = null, sleepClock: () -> Long = { Clock.System.now().toEpochMilliseconds() }, openingMs: Long = PlayerModel.OPENING_MS): PlayerModel {
     val session = { graph.sessionRepository.session.value }
     graph.takenOver.dismiss() // the user has gone on to something else
     val reporter = PlaybackReporter(
@@ -77,6 +77,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
             exited
         },
         onScreen = { graph.platform.onScreen },
+        openingMs = openingMs,
         restart = restart,
         mediaControls = graph.platform.mediaControls,
         // Only where there are media controls to show it in: the desktop asks for no picture.
@@ -121,10 +122,10 @@ private const val ARTWORK_TIMEOUT_MS = 10_000L
 private const val BITRATE_WAIT_MS = 6_000L
 
 /**
- * Waits, at most [AppGraph.REPORTS_WAIT_MS], for playback reports still on their way to the server,
+ * Waits, at most [AppGraph.REPORTS_WAIT_MS] (by the graph's [AppGraph.timeouts]), for playback reports still on their way to the server,
  * so a screen shown after the player reads the new position. Other pending work (a player shutting
  * down) isn't waited for.
  */
 suspend fun AppGraph.awaitPlaybackReports() {
-    withTimeoutOrNull(AppGraph.REPORTS_WAIT_MS) { playbackReports.flush() }
+    withTimeoutOrNull(timeouts.reportsWaitMs) { playbackReports.flush() }
 }

@@ -60,6 +60,24 @@ sealed interface Startup {
     data class Failed(val dataFolder: String?, val reason: String) : Startup
 }
 
+/**
+ * How long the server calls that a sign-out or the app's exit waits for may take, and the waits sized from them. The
+ * defaults are the app's; tests shorten them to see the same order in less time.
+ */
+data class ServerTimeouts(
+    /** The longest one playback report may take. */
+    val reportMs: Long = JellyfinApi.REPORT_TIMEOUT_MS,
+    /** The longest a sign-out's server call may take. */
+    val logoutMs: Long = JellyfinApi.LOGOUT_TIMEOUT_MS,
+    val marginMs: Long = 1_000L,
+) {
+    /** For the playback reports still on their way: the stop report may wait behind one in flight, each up to its own timeout. */
+    val reportsWaitMs: Long get() = 2 * reportMs + marginMs
+
+    /** For pending work at exit: a sign-out's report wait and logout, with a margin. */
+    val exitWaitMs: Long get() = reportsWaitMs + logoutMs + marginMs
+}
+
 /** Builds and holds the app's long-lived objects. Create it with [AppGraph.create]. */
 class AppGraph private constructor(
     val platform: PlatformServices,
@@ -67,6 +85,7 @@ class AppGraph private constructor(
     val database: AppDatabase,
     val clientInfo: ClientInfo,
     val http: HttpClient,
+    val timeouts: ServerTimeouts,
 ) {
     val sessionRepository: SessionRepository
     val api: JellyfinApi
@@ -93,7 +112,10 @@ class AppGraph private constructor(
 
     init {
         lateinit var sessions: SessionRepository
-        api = JellyfinApi(http, clientInfo, onUnauthorized = { sessions.onUnauthorized(it.token) }) {
+        api = JellyfinApi(
+            http, clientInfo, onUnauthorized = { sessions.onUnauthorized(it.token) },
+            reportTimeoutMs = timeouts.reportMs, logoutTimeoutMs = timeouts.logoutMs,
+        ) {
             sessions.session.value?.credentials()
         }
         sessions = SessionRepository(database.sessionDao(), api)
@@ -206,7 +228,7 @@ class AppGraph private constructor(
     fun signOut() {
         val ended = sessionRepository.session.value // the one on screen now, not whatever is current later
         pendingScope.launch {
-            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(REPORTS_WAIT_MS) { playbackReports.flush() } })
+            sessionRepository.signOut(ended, beforeLogout = { withTimeoutOrNull(timeouts.reportsWaitMs) { playbackReports.flush() } })
         }
     }
 
@@ -254,14 +276,13 @@ class AppGraph private constructor(
 
     companion object {
         /**
-         * How long to wait for playback reports still on their way: the stop report may wait behind
-         * one in flight, each up to its own timeout. A sign-out waits this long before revoking the
+         * How long to wait for playback reports still on their way. A sign-out waits this long before revoking the
          * session, and Play or a screen shown after the player before reading the position.
          */
-        const val REPORTS_WAIT_MS = 2 * JellyfinApi.REPORT_TIMEOUT_MS + 1_000L
+        val REPORTS_WAIT_MS = ServerTimeouts().reportsWaitMs
 
-        /** How long the app waits at exit for pending work: a sign-out's report wait and logout, with a margin. */
-        const val EXIT_WAIT_MS = REPORTS_WAIT_MS + JellyfinApi.LOGOUT_TIMEOUT_MS + 1_000L
+        /** How long the app waits at exit for pending work. */
+        val EXIT_WAIT_MS = ServerTimeouts().exitWaitMs
 
         /** Builds and starts the graph, reporting any failure (including native library errors) instead of throwing. */
         suspend fun startOrFail(
@@ -298,6 +319,7 @@ class AppGraph private constructor(
             platform: PlatformServices,
             scope: CoroutineScope,
             http: HttpClient = createHttpClient(platform.httpEngine),
+            timeouts: ServerTimeouts = ServerTimeouts(),
         ): AppGraph {
             var database: AppDatabase? = null
             try {
@@ -311,7 +333,7 @@ class AppGraph private constructor(
                 val deviceId = keyValues.get(DEVICE_ID_KEY)
                     ?: Uuid.random().toString().also { keyValues.put(KeyValueEntity(DEVICE_ID_KEY, it)) }
                 val clientInfo = ClientInfo(deviceName = platform.deviceName, deviceId = deviceId)
-                return AppGraph(platform, scope, db, clientInfo, http)
+                return AppGraph(platform, scope, db, clientInfo, http, timeouts)
             } catch (e: Throwable) {
                 http.close()
                 try {

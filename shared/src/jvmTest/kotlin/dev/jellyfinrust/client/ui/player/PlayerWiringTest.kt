@@ -1,5 +1,8 @@
 package dev.jellyfinrust.client.ui.player
 
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.StandardTestDispatcher
+import dev.jellyfinrust.client.ServerTimeouts
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.ApiJson
 import dev.jellyfinrust.client.api.JellyfinApi
@@ -334,8 +337,8 @@ class PlayerWiringTest {
     }
 
     @Test
-    fun comingBackWaitsForAStopReportBehindOneInFlight() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    fun comingBackWaitsForAStopReportBehindOneInFlight() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)) // the reports pass in virtual time
         val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(MockServer().engine))
         val stopSent = AtomicBoolean(false)
         // A progress report in flight, then the stop report, each close to a report's own timeout.
@@ -400,13 +403,16 @@ class PlayerWiringTest {
         val events = mutableListOf<String>()
         fun event(what: String) = synchronized(events) { events += what }
         server.on("/Sessions/Playing") { respond("", HttpStatusCode.NoContent) }
-        // Each report takes 2.5 s: under a report's own timeout, longer than the old 2 s wait.
-        server.on("/Sessions/Playing/Progress") { delay(2_500); event("progress answered"); respond("", HttpStatusCode.NoContent) }
-        server.on("/Sessions/Playing/Stopped") { delay(2_500); event("stopped answered"); respond("", HttpStatusCode.NoContent) }
+        // Each report takes 0.7 s: under a report's own timeout of 1 s here, and the two together longer than a wait for one.
+        val timeouts = ServerTimeouts(reportMs = 1_000, logoutMs = 2_000, marginMs = 100)
+        val answerMs = 700L
+        assertTrue(answerMs < timeouts.reportMs && 2 * answerMs > timeouts.reportMs + timeouts.marginMs)
+        server.on("/Sessions/Playing/Progress") { delay(answerMs); event("progress answered"); respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Playing/Stopped") { delay(answerMs); event("stopped answered"); respond("", HttpStatusCode.NoContent) }
         server.on("/Sessions/Logout") { event("logout"); respond("", HttpStatusCode.NoContent) }
         val player = FakeVideoPlayer()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine), timeouts)
         graph.start()
         graph.sessionRepository.signIn("http://h", "admin", "admin")
         withTimeout(2_000) { graph.connectivity.state.first { it == ConnectionState.Online } }
@@ -425,7 +431,7 @@ class PlayerWiringTest {
             graph.navigator.pop()
             graph.signOut()
         }
-        pendingWorkShutdownHook(graph).run() // and the app quits at once, with the default exit budget
+        pendingWorkShutdownHook(graph).run() // and the app quits at once, with the graph's exit budget
 
         assertEquals(listOf("progress answered", "stopped answered", "logout"), synchronized(events) { events.toList() })
         scope.cancel()
@@ -484,7 +490,7 @@ class PlayerWiringTest {
         val sleptMs = AtomicLong(0)
         withContext(Dispatchers.Main) {
             graph.navigator.push(Route.Player("m1"))
-            val model = graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", sleepClock = { start + sleptMs.get() }) }
+            val model = graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1", sleepClock = { start + sleptMs.get() }, openingMs = 200) }
             model.setSleepTimer(30) // 30 ms, which pass while the device sleeps
             sleptMs.set(3_600_000)
         }
@@ -572,19 +578,23 @@ class PlayerWiringTest {
         val server = MockServer().apply { publicInfo(); auth() }
         val player = FakeVideoPlayer()
         val (graph, scope) = transcodingGraph(server, player)
-        // 500 kB take 1.5 s here: slower than a play waits (0.3 s in this test), but it does arrive.
-        server.on("/Playback/BitrateTest") { delay(1_500); respond(ByteArray(500_000), HttpStatusCode.OK) }
-        open(graph, bitrateWaitMs = 300)
-        // The play opens while the test is still running (it takes 1.5 s): its request carries the default.
+        // Slower than a play waits (0.1 s in this test), but it does arrive: the server holds it back until the play has opened.
+        val mayArrive = CompletableDeferred<Unit>()
+        server.on("/Playback/BitrateTest") { mayArrive.await(); respond(ByteArray(500_000), HttpStatusCode.OK) }
+        open(graph, bitrateWaitMs = 100)
+        // The play opens while the test is still running: its request carries the default.
         withTimeout(5_000) { while (player.opened == null) delay(10) }
         val first = server.requests.first { it.url.encodedPath == "/Items/m1/PlaybackInfo" }
         assertEquals(StreamingBitrate.DEFAULT_BITRATE.toString(), ApiJson.parseToJsonElement((first.body as TextContent).text).jsonObject["MaxStreamingBitrate"].toString())
+        // 500 kB in over 0.3 s: long enough to be trusted, so that no larger download follows.
+        delay(300)
+        mayArrive.complete(Unit)
         // The measurement went on in the app, and its result is kept: the next play asks with it, without testing again.
         withTimeout(5_000) { while (server.requests.count { it.url.encodedPath == "/Items/m1/PlaybackInfo" } < 1 || graph.streamingBitrate.cachedFor(graph.sessionRepository.session.value!!.serverId + graph.sessionRepository.session.value!!.userId) == null) delay(20) }
         val tests = server.requests.count { it.url.encodedPath == "/Playback/BitrateTest" }
         withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
         player.opened = null
-        open(graph, bitrateWaitMs = 300)
+        open(graph, bitrateWaitMs = 100)
         withTimeout(5_000) { while (player.opened == null) delay(10) }
         val second = server.requests.last { it.url.encodedPath == "/Items/m1/PlaybackInfo" }
         val limit = ApiJson.parseToJsonElement((second.body as TextContent).text).jsonObject["MaxStreamingBitrate"]!!.toString().toLong()
