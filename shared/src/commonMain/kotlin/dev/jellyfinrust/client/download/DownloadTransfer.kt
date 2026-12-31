@@ -48,7 +48,7 @@ class DownloadTransfer(
     private val fs: FileSystem = SystemFileSystem,
     private val bufferSize: Int = 65_536,
     private val openSink: (Path, append: Boolean) -> RawSink = { path, append -> fs.sink(path, append) },
-) {
+) : FileTransfer {
     /**
      * Downloads [url] into [part] and returns the file's total size. [onTotal] gets that size, and how
      * many bytes of the part it keeps (the part's size on a resume, 0 when the server sends the file
@@ -57,15 +57,15 @@ class DownloadTransfer(
      * can be stale. [onProgress] gets the bytes on disk after every buffer. Throws [TransferException] on every failure of its own; what the callbacks throw reaches
      * the caller as it is (a session that changed is not a network error to retry).
      */
-    suspend fun run(
+    override suspend fun run(
         url: String,
         headers: Map<String, String>,
         part: Path,
         expectedBytes: Long?,
-        onTotal: suspend (total: Long, kept: Long) -> Unit = { _, _ -> },
+        onTotal: suspend (total: Long, kept: Long) -> Unit,
         onProgress: suspend (Long) -> Unit,
     ): Long {
-        val existing = fs.metadataOrNull(part)?.takeIf { it.isRegularFile }?.size ?: 0L
+        val existing = kept(part)
         return try {
             attempt(url, headers, part, existing, expectedBytes, onTotal, onProgress)
         } catch (_: StartOver) {
@@ -82,6 +82,8 @@ class DownloadTransfer(
             }
         }
     }
+
+    override suspend fun kept(part: Path): Long = fs.metadataOrNull(part)?.takeIf { it.isRegularFile }?.size ?: 0L
 
     private suspend fun attempt(
         url: String,

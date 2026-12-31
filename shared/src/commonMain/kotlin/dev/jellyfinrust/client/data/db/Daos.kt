@@ -46,6 +46,21 @@ interface DownloadDao {
     )
     suspend fun nextQueued(serverId: String, userId: String): DownloadEntity?
 
+    /** The first [limit] queued rows, in the order [nextQueued] takes them. */
+    @Query(
+        "SELECT * FROM download WHERE state = 'Queued' AND serverId = :serverId AND userId = :userId " +
+            "ORDER BY createdAt, sortKey LIMIT :limit",
+    )
+    suspend fun queued(serverId: String, userId: String, limit: Int): List<DownloadEntity>
+
+    /** The running and the queued rows. */
+    @Query(
+        "SELECT itemId, kind, title, sortKey, expectedBytes, downloadedBytes, state, error, createdAt, " +
+            "(SELECT c.title FROM offline_container c WHERE c.serverId = d.serverId AND c.userId = d.userId AND c.itemId = d.seriesId) AS series " +
+            "FROM download d WHERE serverId = :serverId AND userId = :userId AND state IN ('Downloading', 'Queued')",
+    )
+    fun observeActive(serverId: String, userId: String): Flow<List<ActiveDownload>>
+
     @Upsert
     suspend fun upsert(download: DownloadEntity)
 

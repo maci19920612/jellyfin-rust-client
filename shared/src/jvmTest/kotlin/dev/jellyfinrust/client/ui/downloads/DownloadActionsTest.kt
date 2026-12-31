@@ -63,6 +63,21 @@ class DownloadActionsTest {
     }
 
     @Test
+    fun onlyAskingForADownloadIsTheMomentToAskAboutNotifications() = runTest {
+        var asked = 0
+        val actions = DownloadActions(FakeControls(), backgroundScope, onAsked = { asked++ })
+        actions.pause("m1")
+        actions.resume("m1")
+        actions.delete("m1")
+        assertEquals(0, asked)
+        actions.download("m1")
+        assertEquals(1, asked) // at once, while the press is still the reason
+        actions.downloadSeason("s1", "season-1")
+        actions.downloadSeries("s1")
+        assertEquals(3, asked)
+    }
+
+    @Test
     fun deleteAllIsOneBatchReportedOnce() = runTest {
         val controls = FakeControls().apply { failDeleteOf = setOf("e1") }
         val actions = DownloadActions(controls, backgroundScope)

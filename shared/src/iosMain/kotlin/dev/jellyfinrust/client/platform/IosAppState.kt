@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.platform
 
 import platform.Foundation.NSLock
 import platform.Foundation.NSNotificationCenter
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.posix.usleep
@@ -9,7 +10,8 @@ import kotlin.concurrent.Volatile
 
 /**
  * Whether the app is on screen, readable on any thread (UIKit's own answer is for the main thread
- * only). It listens from its first use, which the app makes at its start, on screen.
+ * only). It listens from its first use, which the app makes at its start: on screen, or else
+ * [startedInBackground] says so.
  *
  * It is the one listener to iOS for this, and tells the others ([observe]): two listeners to the
  * same notification are called in no promised order, so one that asked the other for the state
@@ -28,7 +30,12 @@ internal object IosAppState {
         val center = NSNotificationCenter.defaultCenter
         center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, null) { changed(foreground = false) }
         center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { changed(foreground = true) }
+        // An app that iOS started in the background comes on screen for the first time later: active, it is there for sure.
+        center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, null) { if (!inForeground) changed(foreground = true) }
     }
+
+    /** iOS started the app for its downloads, not on screen. On the main thread, like iOS's notifications. */
+    fun startedInBackground() = changed(foreground = false)
 
     private fun changed(foreground: Boolean) = locked {
         inForeground = foreground

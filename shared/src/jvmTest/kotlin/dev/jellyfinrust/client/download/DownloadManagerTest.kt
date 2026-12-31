@@ -34,6 +34,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -135,7 +136,7 @@ class DownloadManagerTest {
         }
     }
 
-    private inner class Harness(val test: TestScope, start: Boolean = true) {
+    private inner class Harness(val test: TestScope, start: Boolean = true, transfer: FileTransfer? = null) {
         val dispatcher = StandardTestDispatcher(test.testScheduler)
         val server = MockServer(dispatcher)
         val db = inMemoryDb(dispatcher)
@@ -147,6 +148,7 @@ class DownloadManagerTest {
         val api = JellyfinApi(http, clientInfo, decodeContext = dispatcher) { session.value?.credentials() }
         val ranges = mutableMapOf<String, RangeServer>()
         val rejected = mutableListOf<String>()
+        val ended = mutableListOf<DownloadEnded>()
         /** Whether the server as a whole is unreachable (not just one stream failing). */
         val serverDown = MutableStateFlow(false)
 
@@ -157,7 +159,7 @@ class DownloadManagerTest {
             dao = dao,
             containers = containers,
             api = api,
-            transfer = DownloadTransfer(http),
+            transfer = transfer ?: DownloadTransfer(http),
             assets = DownloadAssets(http, dirs, clientInfo),
             dirs = dirs,
             fs = SystemFileSystem,
@@ -168,6 +170,7 @@ class DownloadManagerTest {
             // Like SessionRepository: a rejected token signs out.
             onUnauthorized = { token -> rejected += token; session.value = null },
             waitForServer = { serverWait() },
+            onEnded = { ended += it },
             ioContext = dispatcher,
         )
 
@@ -1541,5 +1544,413 @@ class DownloadManagerTest {
 
         assertNull(range.ranges.last())
         assertContentEquals(replaced, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    // --- In the background ----------------------------------------------------------------------
+
+    @Test
+    fun heldTheQueueKeepsWhatArrivedAndGoesOnFromThere() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { chunkDelayMs = 100 }
+        val part = dirs.partFile(owner, "m1", "mkv")
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+
+        h.manager.hold(true)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(DownloadState.Queued, h.row("m1")!!.state)
+        assertNull(h.row("m1")!!.error)
+        val kept = SystemFileSystem.metadataOrNull(part)!!.size
+        assertTrue(kept in 1 until movieBytes.size, "kept $kept")
+        assertEquals(1, range.requestCount)
+
+        h.manager.hold(false)
+        h.await("m1", DownloadState.Done)
+        assertEquals(listOf(null, "bytes=$kept-"), range.ranges)
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun aRequestWhileHeldWaits() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie()
+        h.manager.hold(true)
+        h.manager.requestItem("m1")
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, range.requestCount)
+        h.manager.hold(false)
+        h.await("m1", DownloadState.Done)
+    }
+
+    @Test
+    fun heldWhileItWaitsForTheServerItAsksAgainAtOnceWhenLetGo() = runTest {
+        val h = Harness(this)
+        val range = h.serveMovie().apply { status = HttpStatusCode.ServiceUnavailable }
+        h.serverDown.value = true
+        h.manager.requestItem("m1")
+        withTimeout(600_000) { h.manager.status.first { it?.waitingForServer == true } }
+
+        h.manager.hold(true)
+        runCurrent()
+        assertEquals(false, h.manager.status.first()?.waitingForServer)
+        range.status = null
+        h.manager.hold(false) // the server may still be thought to be down
+        h.await("m1", DownloadState.Done)
+    }
+
+    @Test
+    fun theStatusFollowsTheQueueFromThePressOfTheButtonToItsEnd() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        val item = movie("m1", "Test Movie").copy(mediaSources = listOf(MediaSourceInfo("m1", "mkv", movieBytes.size.toLong())))
+        h.server.on("/Users/u1/Items/m1") {
+            delay(300) // the server takes a moment to say what it is
+            respond(ApiJson.encodeToString(BaseItemDto.serializer(), item), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val seen = mutableListOf<DownloadStatus?>()
+        backgroundScope.launch(h.dispatcher) { h.manager.status.collect { seen += it } }
+        advanceTimeBy(2_000)
+        assertEquals(listOf<DownloadStatus?>(null), seen)
+
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        advanceTimeBy(2_000)
+
+        assertEquals(DownloadStatus(null, "Downloads"), seen[1]) // before the server has said what it is
+        assertEquals("Test Movie", seen[2]!!.title)
+        val percents = seen.mapNotNull { it?.percent }
+        assertTrue(percents.size > 1 && percents == percents.sorted(), "$percents")
+        assertEquals(seen.lastIndex, seen.lastIndexOf(null)) // the end, and never before it
+        assertEquals(1, seen.drop(1).count { it == null })
+        assertEquals(listOf(DownloadEnded("m1", "Test Movie", null, null)), h.ended.toList())
+    }
+
+    @Test
+    fun aRequestThatFailsLeavesNoStatus() = runTest {
+        val h = Harness(this)
+        val seen = mutableListOf<DownloadStatus?>()
+        backgroundScope.launch(h.dispatcher) { h.manager.status.collect { seen += it } }
+        runCurrent()
+        assertTrue(runCatching { h.manager.requestItem("gone") }.isFailure)
+        advanceTimeBy(2_000)
+        assertNull(seen.last())
+    }
+
+    @Test
+    fun aFailureIsToldOnceWithItsReasonButAPauseOrADeleteIsNoEnd() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        runCurrent()
+        h.manager.pause("m1")
+        h.manager.delete("m1")
+        assertTrue(h.ended.isEmpty())
+
+        h.free = 0
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Failed)
+        assertEquals(listOf(DownloadEnded("m1", "Test Movie", null, "Not enough space")), h.ended.toList())
+    }
+
+    @Test
+    fun cancelAllTakesWhatRunsOrWaitsAndLeavesTheRest() = runTest {
+        val h = Harness(this)
+        for (id in listOf("m1", "m2", "m3", "m4")) h.serve(movie(id), movieBytes).chunkDelayMs = 100
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        h.manager.requestItem("m2")
+        advanceTimeBy(300)
+        runCurrent()
+        h.manager.pause("m2")
+        h.manager.requestItem("m3")
+        h.manager.requestItem("m4")
+        advanceTimeBy(300)
+        runCurrent()
+
+        h.manager.cancelAll()
+
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+        assertEquals(DownloadState.Paused, h.row("m2")!!.state)
+        assertNull(h.row("m3"))
+        assertNull(h.row("m4"))
+        assertFalse(exists(dirs.downloadDir(owner, "m3")))
+    }
+
+    /** A transfer that is told what comes next, as the system's is. */
+    private class AheadTransfer(private val real: FileTransfer) : FileTransfer by real {
+        val prepared = mutableListOf<List<String>>()
+        val files = mutableMapOf<String, NextFile>()
+        override val runsAhead = true
+        var turn: String? = null
+        override suspend fun prepare(next: List<NextFile>, running: Path?) {
+            turn = running?.parent?.name
+            prepared += next.map { it.part.parent!!.name }
+            next.forEach { files[it.part.parent!!.name] = it }
+        }
+    }
+
+    @Test
+    fun aTransferThatRunsAheadIsToldWhatComesNext() = runTest {
+        lateinit var ahead: AheadTransfer
+        lateinit var http: io.ktor.client.HttpClient
+        val h = Harness(this, transfer = object : FileTransfer {
+            // The harness makes the client; the transfer needs it only once it runs.
+            override suspend fun run(url: String, headers: Map<String, String>, part: Path, expectedBytes: Long?, onTotal: suspend (Long, Long) -> Unit, onProgress: suspend (Long) -> Unit) =
+                DownloadTransfer(http).run(url, headers, part, expectedBytes, onTotal, onProgress)
+            override suspend fun kept(part: Path) = SystemFileSystem.metadataOrNull(part)?.size ?: 0L
+        }.let { AheadTransfer(it).also { a -> ahead = a } })
+        http = h.http
+        val ids = listOf("m1", "m2", "m3")
+        for (id in ids) h.serve(movie(id), movieBytes).chunkDelayMs = 100
+        ids.forEach {
+            h.manager.requestItem(it)
+            runCurrent()
+        }
+        assertEquals(listOf("m2", "m3"), ahead.prepared.last())
+        assertEquals("m1", ahead.turn)
+        // As the download itself will ask for it.
+        val next = ahead.files.getValue("m2")
+        assertEquals(dirs.partFile(owner, "m2", "mkv").toString(), next.part.toString())
+        assertTrue(next.headers.getValue(HttpHeaders.Authorization).contains("Token=\"tok\""))
+
+        h.manager.pause("m2")
+        assertEquals(listOf("m3"), ahead.prepared.last())
+        h.manager.resume("m2")
+        assertEquals(listOf("m2", "m3"), ahead.prepared.last())
+        h.manager.delete("m3")
+        assertEquals(listOf("m2"), ahead.prepared.last())
+
+        h.await("m2", DownloadState.Downloading)
+        runCurrent()
+        assertEquals(emptyList(), ahead.prepared.last()) // the queue has gone on by itself
+        assertEquals("m2", ahead.turn)
+        h.await("m2", DownloadState.Done)
+        runCurrent()
+        assertNull(ahead.turn)
+        val stream = h.server.requests.last { it.url.encodedPath == "/Videos/m2/stream" }
+        assertEquals(stream.url.toString(), next.url)
+
+        // Only what there is room for: nobody watches the disk while the app is away.
+        h.manager.requestItem("m3")
+        runCurrent()
+        h.free = DownloadManager.FREE_SPACE_MARGIN + 1
+        h.serve(movie("m4"), movieBytes)
+        h.manager.requestItem("m4")
+        assertEquals(emptyList(), ahead.prepared.last())
+
+        h.session.value = null
+        runCurrent()
+        assertEquals(emptyList(), ahead.prepared.last())
+    }
+
+    /** The system's downloads, which come in when the test says so. */
+    private class FakeSystemDownloads : SystemDownloads {
+        val names = mutableMapOf<String, String>()
+        val started = mutableListOf<String>()
+        override var listener: SystemDownloadListener? = null
+        override suspend fun running() = names.map { (name, key) -> SystemDownload(name, key, 0) }
+        override fun start(name: String, key: String, url: String, headers: Map<String, String>, resumeData: ByteArray?) {
+            names[name] = key
+            started += name
+        }
+        override suspend fun stop(name: String): SystemResumeData? = null.also { names.remove(name) }
+    }
+
+    @Test
+    fun aFileLostAheadOfItsTurnIsStartedAgain() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        for (id in listOf("m1", "m2")) h.serve(movie(id), movieBytes)
+        for (id in listOf("m1", "m2")) h.manager.requestItem(id)
+        runCurrent()
+        val (name, key) = system.names.entries.first { "/m2/" in it.key }
+        system.names.remove(name)
+        system.listener!!.failed(name, key, "cancelled", noSpace = false, resume = null)
+        advanceTimeBy(11_000)
+        assertEquals(2, system.started.count { it == name })
+    }
+
+    @Test
+    fun deletingAWholeQueueStartsNothingOfIt() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        val ids = (1..30).map { "m$it" }
+        for (id in ids) {
+            h.serve(movie(id), movieBytes)
+            h.manager.requestItem(id)
+            advanceTimeBy(1) // one after the other in the queue
+        }
+        runCurrent()
+        assertEquals(11, system.started.size) // the running one, and those that may run ahead
+        h.manager.cancelAll()
+        runCurrent()
+        assertEquals(11, system.started.size)
+        assertTrue(system.names.isEmpty())
+        assertNull(h.row("m30"))
+    }
+
+    @Test
+    fun aLateCancelLeavesAFinishedDownload() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        h.manager.cancel("m1")
+        assertEquals(DownloadState.Done, h.row("m1")!!.state)
+        assertTrue(exists(dirs.mediaFile(owner, "m1", "mkv")))
+    }
+
+    @Test
+    fun theStatusNamesTheShowOfAnEpisode() = runTest {
+        val h = Harness(this)
+        h.serveSeries()
+        h.manager.hold(true)
+        h.manager.requestSeason("s1", "season-1")
+        val status = h.manager.status.first { it?.itemId != null }!!
+        assertEquals("S1:E1 · Episode e1", status.title)
+        assertEquals("Starting · 1 more waiting · Test Show", status.text)
+    }
+
+    @Test
+    fun whatTheRunningFileStillNeedsIsNotGivenToTheNext() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        for (id in listOf("m1", "m2")) h.serve(movie(id), movieBytes)
+        h.free = DownloadManager.FREE_SPACE_MARGIN + movieBytes.size * 3 / 2
+        h.manager.requestItem("m1")
+        runCurrent()
+        h.manager.requestItem("m2")
+        runCurrent()
+        assertEquals(1, system.names.size)
+    }
+
+    @Test
+    fun filesTheSystemFetchedAheadNeedNoMoreRoom() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        val ids = listOf("m1", "m2", "m3")
+        for (id in ids) h.serve(movie(id), movieBytes)
+        h.free = DownloadManager.FREE_SPACE_MARGIN + 3 * movieBytes.size
+        ids.forEach { h.manager.requestItem(it) }
+        runCurrent()
+        assertEquals(3, system.names.size)
+
+        // All of them came in while the app was suspended, and have taken their room.
+        h.free = DownloadManager.FREE_SPACE_MARGIN
+        for ((name, key) in system.names.toMap()) {
+            system.names.remove(name)
+            val temp = Path(root, "temp").also { file -> SystemFileSystem.sink(file).buffered().use { it.write(movieBytes) } }
+            system.listener!!.finished(name, key, temp, SystemAnswer(200, movieBytes.size.toLong(), null))
+        }
+        ids.forEach { h.await(it, DownloadState.Done) }
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m3", "mkv")))
+    }
+
+    @Test
+    fun filesTheSystemFetchedAreFinishedAndPlayableWithoutTheServer() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        val ids = listOf("m1", "m2", "m3")
+        for (id in ids) {
+            h.serve(movie(id), movieBytes)
+            h.manager.requestItem(id)
+            advanceTimeBy(1)
+        }
+        runCurrent()
+        // The phone leaves the server's network while the app is suspended, with two of them in.
+        for (id in ids) h.server.on("/Users/u1/Items/$id") { throw IOException("no route") }
+        h.serverDown.value = true
+        for (id in listOf("m1", "m2")) {
+            val (name, key) = system.names.entries.first { "/$id/" in it.key }.toPair()
+            system.names.remove(name)
+            val temp = Path(root, "temp").also { file -> SystemFileSystem.sink(file).buffered().use { it.write(movieBytes) } }
+            system.listener!!.finished(name, key, temp, SystemAnswer(200, movieBytes.size.toLong(), null))
+        }
+        h.await("m2", DownloadState.Done)
+        assertNotNull(h.manager.localMedia("m2"))
+        assertContentEquals(movieBytes, read(dirs.mediaFile(owner, "m2", "mkv")))
+        withTimeout(600_000) { h.manager.status.first { it?.waitingForServer == true } }
+        assertEquals(DownloadState.Queued, h.row("m3")!!.state)
+    }
+
+    @Test
+    fun filesThatAreHereDontWaitForASilentServerOrForOneThatIsNot() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        val ids = listOf("m1", "m2", "m3")
+        for (id in ids) {
+            h.serve(movie(id), movieBytes)
+            h.manager.requestItem(id)
+            advanceTimeBy(1)
+        }
+        runCurrent()
+        h.serverDown.value = true
+        // The server's address swallows every call. m2 and m3 are in; m1, whose turn it was, has just failed.
+        for (id in ids) h.server.on("/Users/u1/Items/$id") { delay(30_000); throw IOException("timed out") }
+        for (id in listOf("m2", "m3", "m1")) {
+            val (name, key) = system.names.entries.first { "/$id/" in it.key }.toPair()
+            system.names.remove(name)
+            if (id == "m1") {
+                system.listener!!.failed(name, key, "lost", noSpace = false, resume = null)
+                continue
+            }
+            val temp = Path(root, "temp").also { file -> SystemFileSystem.sink(file).buffered().use { it.write(movieBytes) } }
+            system.listener!!.finished(name, key, temp, SystemAnswer(200, movieBytes.size.toLong(), null))
+        }
+        h.await("m3", DownloadState.Done)
+        assertEquals(DownloadState.Done, h.row("m2")!!.state)
+        assertTrue(h.row("m1")!!.state in setOf(DownloadState.Queued, DownloadState.Downloading)) // it goes on waiting
+    }
+
+    @Test
+    fun aFileFinishedWithoutTheServerHasItsPosterAndSubtitles() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        h.serve(movie("m0"), movieBytes)
+        h.serveMovie()
+        for (id in listOf("m0", "m1")) {
+            h.manager.requestItem(id)
+            advanceTimeBy(100)
+        }
+        runCurrent()
+        assertNotNull(h.manager.localImage("m0")) // also of the one that is running
+        for (path in listOf("/Users/u1/Items/m0", "/Users/u1/Items/m1", "/Items/m1/Images/Primary", "/Videos/m1/m1/Subtitles/2/Stream.srt")) {
+            h.server.on(path) { throw IOException("no route") }
+        }
+        h.serverDown.value = true
+        val (name, key) = system.names.entries.first { "/m1/" in it.key }.toPair()
+        system.names.remove(name)
+        val temp = Path(root, "temp").also { file -> SystemFileSystem.sink(file).buffered().use { it.write(movieBytes) } }
+        system.listener!!.finished(name, key, temp, SystemAnswer(200, movieBytes.size.toLong(), null))
+        val (first, firstKey) = system.names.entries.single().toPair()
+        system.names.remove(first)
+        system.listener!!.failed(first, firstKey, "lost", noSpace = false, resume = null)
+        h.await("m1", DownloadState.Done)
+        assertEquals(listOf(2), h.manager.localMedia("m1")!!.subtitles.map { it.index })
+        assertNotNull(h.manager.localImage("m1"))
+    }
+
+    @Test
+    fun aDeleteWhilePostersAreFetchedAheadLeavesNothing() = runTest {
+        val system = FakeSystemDownloads()
+        val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
+        h.serve(movie("m0"), movieBytes)
+        h.serveMovie()
+        h.server.on("/Items/m1/Images/Primary") {
+            delay(1_000)
+            respond(byteArrayOf(1), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+        }
+        for (id in listOf("m0", "m1")) {
+            h.manager.requestItem(id)
+            advanceTimeBy(100)
+        }
+        h.manager.delete("m1")
+        advanceTimeBy(5_000)
+        assertFalse(exists(dirs.downloadDir(owner, "m1")))
+        assertFalse(exists(dirs.imageFile(owner, "m1")))
     }
 }

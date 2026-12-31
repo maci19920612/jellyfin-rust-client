@@ -6,6 +6,11 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
+import dev.jellyfinrust.client.download.DownloadBackground
+import dev.jellyfinrust.client.download.FileTransfer
+import dev.jellyfinrust.client.download.IosDownloadBackground
+import dev.jellyfinrust.client.download.SystemFileTransfer
+import dev.jellyfinrust.client.download.UrlSessionDownloads
 import dev.jellyfinrust.client.playback.DeviceCapabilities
 import dev.jellyfinrust.client.playback.MediaControls
 import dev.jellyfinrust.client.player.mpv.IosMediaControls
@@ -15,6 +20,7 @@ import dev.jellyfinrust.client.player.mpv.IosMpvPlayer
 import dev.jellyfinrust.client.player.mpv.IosVideoSurface
 import dev.jellyfinrust.client.player.mpv.iosMpvOptions
 import dev.jellyfinrust.client.storage.AppDirs
+import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -63,6 +69,19 @@ class IosPlatformServices : PlatformServices {
 
     /** iOS has no way for an app to set the phone's volume: there the swipe changes the player's own. */
     override val swipeLevels = SwipeLevels(iosScreenBrightness(), deviceVolume = null)
+
+    /** The system fetches the files of downloads, so that they go on while the app is suspended. */
+    private val downloads: SystemFileTransfer = SystemFileTransfer(
+        UrlSessionDownloads(UrlSessionDownloads.backgroundConfiguration()) { background.eventsTold() },
+        dirs.downloadsRoot,
+        mayReorder = { IosAppState.inForeground },
+    )
+
+    override fun fileTransfer(http: HttpClient): FileTransfer = downloads
+
+    private val background = IosDownloadBackground(downloads.waiting, UiBackgroundTime("Between two downloads"))
+
+    override val downloadBackground: DownloadBackground = background
 
     override fun deviceCapabilities(): DeviceCapabilities = DeviceCapabilities.Permissive
 

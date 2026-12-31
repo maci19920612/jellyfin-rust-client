@@ -44,6 +44,21 @@ data class DownloadEntity(
     val createdAt: Long,
 )
 
+/** What a notification needs of a running or queued [DownloadEntity], which is read at every progress: not its metadata. */
+data class ActiveDownload(
+    val itemId: String,
+    val kind: String,
+    val title: String,
+    /** The show's name, from its own row. */
+    val series: String?,
+    val sortKey: Long,
+    val expectedBytes: Long,
+    val downloadedBytes: Long,
+    val state: DownloadState,
+    val error: String?,
+    val createdAt: Long,
+)
+
 @Entity(tableName = "offline_container", primaryKeys = ["serverId", "userId", "itemId"])
 data class OfflineContainerEntity(
     val itemId: String,

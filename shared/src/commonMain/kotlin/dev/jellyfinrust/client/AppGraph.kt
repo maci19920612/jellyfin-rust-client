@@ -17,9 +17,10 @@ import dev.jellyfinrust.client.data.changesFrom
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.data.db.KeyValueEntity
+import dev.jellyfinrust.client.download.BackgroundQueue
 import dev.jellyfinrust.client.download.DownloadAssets
 import dev.jellyfinrust.client.download.DownloadManager
-import dev.jellyfinrust.client.download.DownloadTransfer
+import dev.jellyfinrust.client.download.NoDownloadBackground
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.playback.PlaybackTransfer
 import dev.jellyfinrust.client.playback.SESSIONS_START
@@ -122,7 +123,7 @@ class AppGraph private constructor(
             dao = database.downloadDao(),
             containers = database.offlineContainerDao(),
             api = api,
-            transfer = DownloadTransfer(http),
+            transfer = platform.fileTransfer(http),
             assets = DownloadAssets(http, platform.dirs, clientInfo),
             dirs = platform.dirs,
             fs = SystemFileSystem,
@@ -141,7 +142,25 @@ class AppGraph private constructor(
                     true
                 }
             },
+            onEnded = platform.downloadBackground::ended,
         )
+    }
+
+    /** What the platform asks of the downloads while the app is in the background, or the user in a notification. */
+    private val backgroundQueue = object : BackgroundQueue {
+        override fun hold(held: Boolean) = downloadManager.hold(held)
+
+        override fun cancel(itemId: String?) {
+            scope.launch {
+                try {
+                    if (itemId == null) downloadManager.cancelAll() else downloadManager.cancel(itemId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    println("Couldn't cancel the download: $e") // its row says so too
+                }
+            }
+        }
     }
 
     /**
@@ -210,7 +229,10 @@ class AppGraph private constructor(
         settings.load()
         sessionRepository.load()
         connectivity.start()
+        platform.downloadBackground.attach(backgroundQueue)
         downloadManager.start()
+        // It asks the database at every progress: not where nobody looks (desktop).
+        if (platform.downloadBackground !== NoDownloadBackground) scope.launch { downloadManager.status.collect(platform.downloadBackground::show) }
         // A new session means a server to check now, not at the next retry.
         val loaded = sessionRepository.session.value
         scope.launch { sessionRepository.session.changesFrom(loaded).collect { connectivity.reportFailure() } }

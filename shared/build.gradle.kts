@@ -86,6 +86,9 @@ kotlin {
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }
+        iosTest.dependencies {
+            implementation(libs.ktor.server.cio) // something to download from: URLSession takes no mock
+        }
         jvmMain.dependencies {
             implementation(libs.kotlinx.coroutines.swing)
             implementation(libs.ktor.client.okhttp)

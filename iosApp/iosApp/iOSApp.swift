@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Shared
 
 @main
 struct iOSApp: App {
@@ -12,8 +13,8 @@ struct iOSApp: App {
     }
 }
 
-/// Tells iOS which orientations the app supports: landscape, either way up, while the player is in
-/// fullscreen, and those of Info.plist otherwise. (SwiftUI's own view controller can't be asked to.)
+/// Hears from iOS of ended downloads, and tells it which orientations the app supports: landscape,
+/// either way up, while the player is in fullscreen, and those of Info.plist otherwise. (SwiftUI's own view controller can't be asked to.)
 final class AppDelegate: NSObject, UIApplicationDelegate {
     private static var fullscreen = false
 
@@ -25,6 +26,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         if Self.fullscreen { return .landscape }
         return UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+    }
+
+    /// Hears from iOS when downloads have ended while the app was suspended or gone.
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        MainViewControllerKt.handleDownloadEvents(completion: completionHandler)
     }
 
     /// Turns the app to landscape for fullscreen, also when the device is held in portrait. After fullscreen

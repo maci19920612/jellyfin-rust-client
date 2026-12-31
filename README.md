@@ -6,6 +6,7 @@ Jellyfin API it works with upstream Jellyfin too.
 
 - Browse your libraries, continue watching, and play movies and episodes with a bundled libmpv.
 - Download a movie, an episode, a season or a whole series, and play it with no connection.
+  On Android and iOS downloads go on in the background and with the screen locked.
 - Built to run on low-end machines: images at the size they are shown, paged lists, and
   downloads streamed to disk, never held in memory.
 

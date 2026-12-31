@@ -24,7 +24,7 @@ object NoBackgroundTime : BackgroundTime {
 }
 
 /** A UIKit background task: about half a minute at most, after which iOS takes the time back ([end] by its expiration handler). */
-class UiBackgroundTime : BackgroundTime {
+class UiBackgroundTime(private val what: String = "Playback between two files") : BackgroundTime {
     private val lock = NSLock()
     private var task: UIBackgroundTaskIdentifier = UIBackgroundTaskInvalid
 
@@ -32,7 +32,7 @@ class UiBackgroundTime : BackgroundTime {
         lock.lock()
         try {
             if (task != UIBackgroundTaskInvalid) return
-            task = UIApplication.sharedApplication.beginBackgroundTaskWithName("Playback between two files") { end() }
+            task = UIApplication.sharedApplication.beginBackgroundTaskWithName(what) { end() }
         } finally {
             lock.unlock()
         }
