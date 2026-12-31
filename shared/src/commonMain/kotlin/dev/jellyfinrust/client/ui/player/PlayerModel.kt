@@ -130,6 +130,8 @@ class PlayerModel(
     private val exitApp: () -> Boolean = { false },
     /** Whether the app is on screen: a sleep timer noticed late doesn't quit it then ([fallAsleep]). */
     private val onScreen: () -> Boolean = { true },
+    /** How long such a late timer waits for the app to come on screen; only tests shorten it. */
+    private val openingMs: Long = OPENING_MS,
     /** Start the first item from 0:00 whatever its resume point (the details screens' "Restart"). */
     private val restart: Boolean = false,
     /** The system's media controls (notification, lock screen, headset buttons). */
@@ -971,7 +973,7 @@ class PlayerModel(
 
     /** Whether the app is on screen now or in a moment: a suspended app that is opened may go on before its screen is started. */
     private suspend fun comesOnScreen(): Boolean {
-        repeat((OPENING_MS / OPENING_CHECK_MS).toInt()) {
+        repeat((openingMs / OPENING_CHECK_MS).toInt()) {
             if (onScreen()) return true
             delay(OPENING_CHECK_MS)
         }
@@ -1195,7 +1197,7 @@ class PlayerModel(
         private const val PROGRESS_INTERVAL_MS = 10_000L
 
         /** How long after a late sleep timer the app may come on screen and stay open, and how often that is looked at. */
-        private const val OPENING_MS = 3_000L
+        internal const val OPENING_MS = 3_000L
         private const val OPENING_CHECK_MS = 100L
 
         /** A burst of seeks (a held key) restarts a transcode once, after it ends. */

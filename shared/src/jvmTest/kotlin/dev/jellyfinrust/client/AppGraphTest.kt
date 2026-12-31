@@ -1,5 +1,8 @@
 package dev.jellyfinrust.client
 
+import io.ktor.client.plugins.HttpTimeoutCapability
+import dev.jellyfinrust.client.api.PlaybackReport
+import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.data.db.DownloadEntity
@@ -225,16 +228,54 @@ class AppGraphTest {
             respond("", HttpStatusCode.NoContent)
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(server.engine))
+        // Shorter than the app's, so that the wait below is short; the app's own are checked in the next test.
+        val timeouts = ServerTimeouts(reportMs = 100, logoutMs = 5_000, marginMs = 100)
+        val graph = AppGraph.create(FakePlatformServices(), scope, createHttpClient(server.engine), timeouts)
         graph.start()
         graph.sessionRepository.signIn("http://h", "admin", "admin")
         // A playback report stuck on a slow network: sign-out waits for it only so long.
         graph.playbackReports.enqueue { logoutStarted.await() }
 
         graph.signOut()
-        pendingWorkShutdownHook(graph).run() // the default exit budget, as on Cmd+Q right after signing out
+        pendingWorkShutdownHook(graph).run() // the graph's exit budget, as on Cmd+Q right after signing out
 
         assertTrue(logoutDone.get(), "the server was told before the app closed its connections")
+        scope.cancel()
+    }
+
+    @Test
+    fun theAppsWaitsCoverTheServerCallsTheyWaitFor() {
+        assertEquals(3_000, JellyfinApi.REPORT_TIMEOUT_MS)
+        assertEquals(5_000, JellyfinApi.LOGOUT_TIMEOUT_MS)
+        assertEquals(7_000, AppGraph.REPORTS_WAIT_MS) // a stop report behind one in flight
+        assertEquals(13_000, AppGraph.EXIT_WAIT_MS) // that wait, then the logout
+        assertTrue(AppGraph.REPORTS_WAIT_MS > 2 * JellyfinApi.REPORT_TIMEOUT_MS)
+        assertTrue(AppGraph.EXIT_WAIT_MS > AppGraph.REPORTS_WAIT_MS + JellyfinApi.LOGOUT_TIMEOUT_MS)
+    }
+
+    @Test
+    fun theGraphsTimeoutsAreTheAppsAndReachItsServerCalls() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.on("/Sessions/Playing/Stopped") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/s1/Playing/Stop") { respond("", HttpStatusCode.NoContent) }
+        server.on("/Sessions/Logout") { respond("", HttpStatusCode.NoContent) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        suspend fun limits(timeouts: ServerTimeouts?): List<Long?> {
+            val http = createHttpClient(server.engine)
+            val graph = if (timeouts == null) AppGraph.create(FakePlatformServices(), scope, http)
+            else AppGraph.create(FakePlatformServices(), scope, http, timeouts)
+            assertEquals(timeouts ?: ServerTimeouts(), graph.timeouts)
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            server.requests.clear()
+            graph.api.reportStopped(PlaybackReport("m1"))
+            graph.api.sendPlaystateCommand("s1", "Stop")
+            graph.api.logout()
+            return server.requests.map { it.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis }
+        }
+
+        assertEquals(listOf<Long?>(3_000, 3_000, 5_000), limits(null))
+        assertEquals(listOf<Long?>(100, 100, 200), limits(ServerTimeouts(reportMs = 100, logoutMs = 200)))
         scope.cancel()
     }
 

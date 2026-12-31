@@ -1,5 +1,7 @@
 package dev.jellyfinrust.client.playback
 
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.CoroutineDispatcher
 import dev.jellyfinrust.client.api.ApiJson
 import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
@@ -38,7 +40,9 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackReporterTest {
-    private val server = MockServer().apply {
+    private val server = reportServer()
+
+    private fun reportServer(dispatcher: CoroutineDispatcher? = null) = MockServer(dispatcher).apply {
         for (path in listOf("/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped")) {
             on(path) { respond("", HttpStatusCode.NoContent) }
         }
@@ -53,7 +57,11 @@ class PlaybackReporterTest {
     /** [online] is what the server probe finds: true, false, or null for nothing to check (signed out). */
     private val changes = WatchStateChanges()
 
-    private fun TestScope.reporter(online: Boolean? = true, queue: ReportQueue = ReportQueue(backgroundScope)): PlaybackReporter {
+    private fun TestScope.reporter(
+        online: Boolean? = true,
+        queue: ReportQueue = ReportQueue(backgroundScope),
+        server: MockServer = this@PlaybackReporterTest.server,
+    ): PlaybackReporter {
         val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "d")) {
             check(!credentialsFail) { "unexpected failure" }
             testSession.credentials()
@@ -219,14 +227,19 @@ class PlaybackReporterTest {
 
     @Test
     fun aServerThatNeverAnswersCantHoldUpTheStopReport() = runTest {
+        // The engine on the test's clock: the report's timeout passes in virtual time.
+        val server = reportServer(StandardTestDispatcher(testScheduler))
         server.on("/Sessions/Playing/Progress") { awaitCancellation() }
-        val r = reporter()
+        val r = reporter(server = server)
         r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
         r.progress(10_000, 600_000, paused = false)
-        awaitRequest("/Sessions/Playing/Progress") // in flight, and the server will never answer
+        runCurrent() // in flight, and the server will never answer
+        assertEquals(1, server.requests.count { it.url.encodedPath == "/Sessions/Playing/Progress" })
         r.end(20_000, 600_000, ended = false)
-        // Real time: the report's own timeout must end the stalled request.
-        withContext(Dispatchers.Default) { withTimeout(10_000) { r.flush() } }
+        val before = testScheduler.currentTime
+        // The report's own timeout must end the stalled request.
+        withTimeout(10_000) { r.flush() }
+        assertEquals(JellyfinApi.REPORT_TIMEOUT_MS, testScheduler.currentTime - before)
         assertEquals(1, server.requests.count { it.url.encodedPath == "/Sessions/Playing/Stopped" })
     }
 

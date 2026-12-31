@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.data
 
+import kotlinx.coroutines.test.StandardTestDispatcher
 import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
@@ -15,6 +16,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -34,8 +37,8 @@ class SessionRepositoryTest {
     private val server = MockServer()
     private lateinit var repo: SessionRepository
 
-    private fun repo(): SessionRepository {
-        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "dev1")) {
+    private fun repo(server: MockServer = this.server, decodeContext: CoroutineContext = Dispatchers.Default): SessionRepository {
+        val api = JellyfinApi(createHttpClient(server.engine), ClientInfo("Mac", "dev1"), decodeContext = decodeContext) {
             repo.session.value?.credentials()
         }
         repo = SessionRepository(db.sessionDao(), api)
@@ -235,12 +238,16 @@ class SessionRepositoryTest {
 
     @Test
     fun slowServerStillSignsIn() = runTest {
+        // The engine and the decoding on the test's clock: the answer's 6 s and the request's timeout pass in virtual time.
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val server = MockServer(dispatcher)
         server.on("/System/Info/Public") {
             kotlinx.coroutines.delay(6_000) // DNS, TLS and a redirect on a weak mobile link
             respond("""{"Id":"srv1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         }
         server.auth()
-        assertEquals("srv1", repo().signIn("http://h", "admin", "admin").serverId)
+        assertEquals("srv1", repo(server, dispatcher).signIn("http://h", "admin", "admin").serverId)
+        assertTrue(testScheduler.currentTime >= 6_000, "${testScheduler.currentTime}")
     }
 
     @Test
