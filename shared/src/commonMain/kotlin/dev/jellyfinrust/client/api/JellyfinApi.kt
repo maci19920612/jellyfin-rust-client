@@ -60,6 +60,17 @@ class JellyfinApi(
 ) {
     suspend fun publicInfo(baseUrl: String): PublicSystemInfo = resolveServer(baseUrl).info
 
+    /** Authenticated server metadata, including build commit when the server reports it. */
+    suspend fun systemInfo(): SystemInfo {
+        val c = creds()
+        return call(SystemInfo.serializer(), c) {
+            http.get("${c.baseUrl}/System/Info") {
+                auth(c.token)
+                timeout { requestTimeoutMillis = SYSTEM_INFO_TIMEOUT_MS }
+            }
+        }
+    }
+
     /**
      * Finds the server at [baseUrl], following redirects (for example http to https), and returns
      * the base URL the server actually answered on.
@@ -584,6 +595,7 @@ class JellyfinApi(
         private const val EPISODE_PAGE = 100
         private const val AUTHENTICATE_PATH = "/Users/AuthenticateByName"
         private const val RESOLVE_TIMEOUT_MS = 20_000L
+        private const val SYSTEM_INFO_TIMEOUT_MS = 5_000L
     }
 }
 

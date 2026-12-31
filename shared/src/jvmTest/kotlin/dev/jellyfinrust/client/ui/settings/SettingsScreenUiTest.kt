@@ -8,8 +8,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -33,12 +38,17 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.BuildInfo
+import dev.jellyfinrust.client.api.SystemInfo
+import dev.jellyfinrust.client.platform.loadJvmBuildInfo
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.settings.SettingsStore
 import dev.jellyfinrust.client.testing.FakeKeyValueDao
 import dev.jellyfinrust.client.ui.components.LocalContentInsets
 import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -151,7 +161,7 @@ class SettingsScreenUiTest {
         }
         check(AfterEpisode.entries.map(::tag))
         details = false
-        check(listOf("settings.afterEpisode", "settings.experimental"))
+        check(listOf("settings.afterEpisode", "settings.experimental", "settings.version"))
     }
 
     @Test
@@ -176,4 +186,122 @@ class SettingsScreenUiTest {
         assertEquals("Experimental", settingsTitle(Route.ExperimentalSettings))
         for (other in listOf(Route.Home, Route.Downloads, Route.Movie("m1"), Route.Player("m1"))) assertEquals(null, settingsTitle(other))
     }
+
+    @Test
+    fun theVersionRowShowsCleanDirtyAndUnknownBuilds() = runComposeUiTest {
+        var build by mutableStateOf(BuildInfo("abc1234", dirty = false))
+        setContent {
+            JellyfinTheme {
+                SettingsScreen(settings, buildInfo = build, appVersion = "1.0.0", onOpen = {})
+            }
+        }
+        val row = onNodeWithTag("settings.version")
+        row.assertTextEquals("Version", "1.0.0 (abc1234)")
+        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+
+        build = BuildInfo("abc1234", dirty = true)
+        row.assertTextEquals("Version", "1.0.0 (abc1234-dirty)")
+
+        build = BuildInfo()
+        row.assertTextEquals("Version", "1.0.0 (unknown)")
+    }
+
+    @Test
+    fun clickingTheVersionRowCopiesTheReportAndShowsFeedback() = runComposeUiTest {
+        val clipboard = FakeClipboard()
+        setContent {
+            JellyfinTheme {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    SettingsScreen(
+                        settings,
+                        buildInfo = BuildInfo("abc1234", dirty = true),
+                        appVersion = "1.0.0",
+                        onOpen = {},
+                    )
+                }
+            }
+        }
+        onNodeWithTag("settings.version.copied", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("settings.version").performClick()
+        waitUntil { clipboard.lastText != null }
+        assertEquals("Jellyfin Rust 1.0.0 (abc1234-dirty)", clipboard.lastText)
+        onNodeWithTag("settings.version.copied", useUnmergedTree = true).assertExists()
+        onNodeWithText("1.0.0 (abc1234-dirty)", useUnmergedTree = true).assertExists()
+        mainClock.advanceTimeBy(2_100)
+        waitForIdle()
+        onNodeWithTag("settings.version.copied", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theVersionRowShowsAndCopiesServerCommitOnlyWhenPresent() = runComposeUiTest {
+        val clipboard = FakeClipboard()
+        var server by mutableStateOf<SystemInfo?>(null)
+        setContent {
+            JellyfinTheme {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    SettingsScreen(
+                        settings,
+                        buildInfo = BuildInfo("abc1234", dirty = false),
+                        serverInfo = server,
+                        appVersion = "1.0.0",
+                        onOpen = {},
+                    )
+                }
+            }
+        }
+        val row = onNodeWithTag("settings.version")
+        row.assertTextEquals("Version", "1.0.0 (abc1234)")
+
+        server = SystemInfo(version = "10.11.0") // older server with no BuildCommit
+        row.assertTextEquals("Version", "1.0.0 (abc1234)")
+
+        server = SystemInfo(version = "12.4.0", buildCommit = "def5678", buildDirty = true)
+        row.assertTextEquals("Version", "1.0.0 (abc1234)", "Server 12.4.0 (def5678-dirty)")
+        row.performClick()
+        waitUntil { clipboard.lastText != null }
+        assertEquals("Jellyfin Rust 1.0.0 (abc1234)\nServer 12.4.0 (def5678-dirty)", clipboard.lastText)
+    }
+
+    @Test
+    fun theVersionRowCopiesWithTheKeyboard() = runComposeUiTest {
+        val clipboard = FakeClipboard()
+        setContent {
+            JellyfinTheme {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
+                    SettingsScreen(
+                        settings,
+                        buildInfo = BuildInfo("abc1234", dirty = false),
+                        appVersion = "1.0.0",
+                        onOpen = {},
+                    )
+                }
+            }
+        }
+        onNodeWithTag("settings.version").requestFocus().performKeyInput { pressKey(Key.Enter) }
+        waitUntil { clipboard.lastText != null }
+        assertEquals("Jellyfin Rust 1.0.0 (abc1234)", clipboard.lastText)
+    }
+
+    @Test
+    fun thePackagedBuildInfoResourceLoads() {
+        val info = loadJvmBuildInfo()
+        assertTrue(info.commit.isNotBlank())
+        assertTrue(info.commitLabel().isNotBlank())
+    }
+}
+
+private class FakeClipboard : Clipboard {
+    var lastText: String? = null
+
+    override suspend fun getClipEntry(): ClipEntry? = null
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+        val transferable = clipEntry?.nativeClipEntry as? Transferable
+        lastText = transferable?.getTransferData(DataFlavor.stringFlavor) as? String
+    }
+
+    @Deprecated("Overrides deprecated interface property")
+    override val nativeClipboard: NativeClipboard
+        get() = error("unused")
 }

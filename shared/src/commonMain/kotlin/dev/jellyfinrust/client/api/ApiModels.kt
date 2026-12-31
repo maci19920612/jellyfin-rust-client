@@ -1,5 +1,6 @@
 package dev.jellyfinrust.client.api
 
+import dev.jellyfinrust.client.BuildInfo
 import dev.jellyfinrust.client.playback.DeviceProfile
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -127,6 +128,24 @@ data class PublicSystemInfo(
     @SerialName("ServerName") val serverName: String? = null,
     @SerialName("Version") val version: String? = null,
 )
+
+/** Authenticated `GET /System/Info` fields; build metadata is absent on older servers. */
+@Serializable
+data class SystemInfo(
+    @SerialName("Id") val id: String = "",
+    @SerialName("ServerName") val serverName: String? = null,
+    @SerialName("Version") val version: String? = null,
+    @SerialName("BuildCommit") val buildCommit: String? = null,
+    @SerialName("BuildDirty") val buildDirty: Boolean = false,
+) {
+    /** Formatted version and commit when the server reports [buildCommit]; null otherwise. */
+    fun formattedBuild(): String? {
+        val hash = buildCommit?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val commit = BuildInfo(hash, buildDirty).commitLabel()
+        val ver = version?.trim()?.takeIf { it.isNotEmpty() }
+        return if (ver != null) "$ver ($commit)" else commit
+    }
+}
 
 /** A server found at [baseUrl], after redirects. */
 data class ResolvedServer(val baseUrl: String, val info: PublicSystemInfo)

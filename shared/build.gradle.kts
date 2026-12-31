@@ -1,3 +1,11 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -182,4 +190,108 @@ tasks.withType<Test>().configureEach {
 // while preserving non-headless cursor/clipboard/Swing behavior (ignored on Linux and Windows).
 tasks.withType<Test>().configureEach {
     systemProperty("apple.awt.UIElement", "true")
+}
+
+/** Generates `APP_VERSION` from `app.version` in gradle.properties so the version lives in one place. */
+abstract class GenerateAppVersionTask : DefaultTask() {
+    @get:Input
+    abstract val appVersion: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val escaped = appVersion.get().replace("\\", "\\\\").replace("\"", "\\\"")
+        val content = """
+            |package dev.jellyfinrust.client
+            |
+            |/** Generated from `app.version` in gradle.properties; do not edit. */
+            |internal const val APP_VERSION = "$escaped"
+            |
+        """.trimMargin()
+        val file = outputDir.get().file("dev/jellyfinrust/client/AppVersion.kt").asFile
+        file.parentFile.mkdirs()
+        if (!file.exists() || file.readText() != content) {
+            file.writeText(content)
+        }
+    }
+}
+
+/** Writes the git short commit and dirty flag to a resource file so a new commit doesn't recompile Kotlin. */
+abstract class GenerateBuildInfoTask : DefaultTask() {
+    @get:Input
+    @get:Optional
+    abstract val commitOverride: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val dirtyOverride: Property<String>
+
+    @get:Internal
+    abstract val repoDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    init {
+        // Git HEAD and working-tree status change outside Gradle's file inputs.
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    fun generate() {
+        val dir = repoDir.get().asFile
+        val commit = commitOverride.orNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: runGit(dir, "rev-parse", "--short", "HEAD")?.takeIf { it.isNotEmpty() }
+            ?: "unknown"
+        val dirty = when (dirtyOverride.orNull?.trim()?.lowercase()) {
+            "true", "1" -> true
+            "false", "0" -> false
+            else -> if (commit == "unknown") false else runGit(dir, "status", "--porcelain")?.isNotEmpty() == true
+        }
+        val content = "commit=$commit\ndirty=$dirty\n"
+        val file = outputDir.get().file("build-info.properties").asFile
+        file.parentFile.mkdirs()
+        if (!file.exists() || file.readText() != content) {
+            file.writeText(content)
+        }
+    }
+
+    private fun runGit(dir: File, vararg args: String): String? = try {
+        val process = ProcessBuilder(listOf("git") + args)
+            .directory(dir)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        if (process.waitFor() == 0) output else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+val generateAppVersion = tasks.register<GenerateAppVersionTask>("generateAppVersion") {
+    group = "build"
+    description = "Generates APP_VERSION from app.version in gradle.properties."
+    appVersion.set(providers.gradleProperty("app.version"))
+    outputDir.set(layout.buildDirectory.dir("generated/appVersion/kotlin"))
+}
+
+val generateBuildInfo = tasks.register<GenerateBuildInfoTask>("generateBuildInfo") {
+    group = "build"
+    description = "Writes the git commit and dirty flag to build-info.properties without recompiling Kotlin."
+    commitOverride.set(providers.environmentVariable("APP_BUILD_COMMIT"))
+    dirtyOverride.set(providers.environmentVariable("APP_BUILD_DIRTY"))
+    repoDir.set(rootProject.layout.projectDirectory)
+    outputDir.set(layout.buildDirectory.dir("generated/buildInfo/resources"))
+}
+
+kotlin.sourceSets.commonMain.configure {
+    kotlin.srcDir(generateAppVersion.map { it.outputDir })
+}
+kotlin.sourceSets.named("jvmMain").configure {
+    resources.srcDir(generateBuildInfo.map { it.outputDir })
+}
+kotlin.sourceSets.named("androidMain").configure {
+    resources.srcDir(generateBuildInfo.map { it.outputDir })
 }

@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.room.RoomDatabase
+import dev.jellyfinrust.client.BuildInfo
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.download.DownloadBackground
 import dev.jellyfinrust.client.download.DownloadTransfer
@@ -35,6 +36,9 @@ interface PlatformServices {
      * desktop, where the window stays open: a sleep timer noticed late then only leaves the player.
      */
     val onScreen: Boolean get() = true
+
+    /** Commit hash and dirty flag embedded at build time. */
+    val buildInfo: BuildInfo get() = BuildInfo()
 
     /** The length of a minute for the sleep timer's menu; only debug builds change it, to test the timer in seconds. */
     val sleepMinuteMs: Long get() = 60_000L

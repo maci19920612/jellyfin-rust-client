@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import dev.jellyfinrust.client.BuildInfo
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.download.DownloadBackground
@@ -49,6 +50,8 @@ class IosPlatformServices : PlatformServices {
 
     override val deviceName: String = UIDevice.currentDevice.name
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
+
+    override val buildInfo: BuildInfo by lazy { loadIosBuildInfo() }
 
     override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> {
         dirs.database.parent?.let { SystemFileSystem.createDirectories(it) }

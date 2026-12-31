@@ -99,6 +99,7 @@
 				B92378962B6B1156000C7307 /* Frameworks */,
 				7555FF79242A565900829871 /* Resources */,
 				A1D0C0DE2EF0000000000001 /* Embed libmpv */,
+				A1D0C0DE2EF0000000000002 /* Write Build Info */,
 			);
 			buildRules = (
 			);
@@ -196,6 +197,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/mpv/embed-mpv.sh\"\n";
+		};
+		A1D0C0DE2EF0000000000002 /* Write Build Info */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Write Build Info";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/write-build-info.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
