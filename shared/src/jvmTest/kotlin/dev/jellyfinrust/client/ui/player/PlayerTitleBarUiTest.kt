@@ -161,7 +161,8 @@ class PlayerTitleBarUiTest {
     fun anErrorIsUnderTheLinesAlsoOnALowScreenWithLargeFonts() = runComposeUiTest {
         show(long.copy(error = "Couldn't play this file. The server says that it has no such file any more."), 740, 360, fontScale = 2f)
         onNodeWithTag("player.error").assertAllReadable()
-        assertEquals(2, onNodeWithTag("player.error").layout().lineCount)
+        // How many lines it takes depends on the system's font: it has to wrap, and what follows fits under it either way.
+        assertTrue(onNodeWithTag("player.error").layout().lineCount >= 2, "the error wraps")
         val lines = onNodeWithTag("player.episodeTitle").getUnclippedBoundsInRoot()
         val error = onNodeWithTag("player.error").getUnclippedBoundsInRoot()
         val back = onNodeWithText("Back").getUnclippedBoundsInRoot()
