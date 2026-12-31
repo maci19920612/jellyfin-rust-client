@@ -1,5 +1,9 @@
 package dev.jellyfinrust.client.ui.player
 
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlin.test.assertFalse
+import kotlin.coroutines.CoroutineContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
@@ -61,11 +65,11 @@ class NextEpisodeQuestionUiTest {
     private val player = FakeVideoPlayer()
 
     /** Plays the first of two episodes, and asks at its end. */
-    private fun askingModel(): PlayerModel {
+    private fun askingModel(context: CoroutineContext = Dispatchers.Unconfined): PlayerModel {
         val series = listOf(episode("e1", number = 1, name = "One"), episode("e2", number = 2, name = "Two"))
         return PlayerModel(
             "e1", { id -> ResolvedPlayback(series.first { it.id == id }, PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id") }, { player }, quiet,
-            context = Dispatchers.Unconfined, io = Dispatchers.Unconfined, episodes = { _, _ -> series }, afterEpisode = { AfterEpisode.Ask },
+            context = context, io = Dispatchers.Unconfined, episodes = { _, _ -> series }, afterEpisode = { AfterEpisode.Ask },
         )
     }
 
@@ -170,8 +174,8 @@ class NextEpisodeQuestionUiTest {
     }
 
     /** The first of two episodes on screen, playing, with a brightness and a volume to swipe. */
-    private inner class Playing(test: ComposeUiTest) {
-        val model = askingModel()
+    private inner class Playing(test: ComposeUiTest, context: CoroutineContext = Dispatchers.Unconfined) {
+        val model = askingModel(context)
         val brightness = mutableListOf<Float>()
         var resets = 0
         var closed = 0
@@ -208,7 +212,8 @@ class NextEpisodeQuestionUiTest {
 
     @Test
     fun theQuestionGivesTheBrightnessBackAndEndsASwipeOnItsWay() = runComposeUiTest {
-        val playing = Playing(this)
+        val time = TestCoroutineScheduler() // the model's, so the 3 s until the controls hide pass at once
+        val playing = Playing(this, UnconfinedTestDispatcher(time))
         swipeUp()
         assertTrue(playing.brightness.isNotEmpty())
         assertEquals(0, playing.resets)
@@ -223,7 +228,13 @@ class NextEpisodeQuestionUiTest {
         // The controls are neither kept away nor kept up by the swipe that the question ended.
         onNodeWithTag("player.playPause").assertExists()
         playing.model.onUserActivity()
-        waitUntil(timeoutMillis = 6_000) { !playing.model.ui.value.controlsVisible }
+        time.advanceTimeBy(2_999)
+        time.runCurrent()
+        assertTrue(playing.model.ui.value.controlsVisible)
+        time.advanceTimeBy(1)
+        time.runCurrent()
+        assertFalse(playing.model.ui.value.controlsVisible)
+        waitForIdle()
         playing.brightness.clear()
         swipeUp()
         assertTrue(playing.brightness.isNotEmpty())
