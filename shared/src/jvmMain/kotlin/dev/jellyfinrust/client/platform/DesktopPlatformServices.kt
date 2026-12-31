@@ -56,6 +56,17 @@ class DesktopPlatformServices(
         return true
     }
 
+    private val wakeLockDelegate = lazy { SerialDisplayWakeLock(DisplayWakeLockController(createDisplayWakeLock())) }
+
+    override fun setKeepScreenOn(keepOn: Boolean) {
+        if (!keepOn && !wakeLockDelegate.isInitialized()) return
+        wakeLockDelegate.value.setActive(keepOn)
+    }
+
+    override fun close() {
+        if (wakeLockDelegate.isInitialized()) wakeLockDelegate.value.close()
+    }
+
     /** The bundled libmpv; throws [MpvUnavailableException] with a message for the user when it can't load. */
     override fun createVideoPlayer(): VideoPlayer = MpvPlayer(MpvLibraryLoader.load())
 

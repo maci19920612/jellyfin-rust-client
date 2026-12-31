@@ -268,6 +268,7 @@ fun App(graph: AppGraph) {
                                 // Not when the player left by itself (its end) a moment before the button was pressed.
                                 onClose = { if (navigator.current === entry) navigator.pop() },
                                 swipeLevels = graph.platform.swipeLevels,
+                                onKeepScreenOn = { graph.platform.setKeepScreenOn(it) },
                             )
                         }
                         DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))

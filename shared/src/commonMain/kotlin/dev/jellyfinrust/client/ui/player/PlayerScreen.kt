@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,6 +66,7 @@ fun PlayerScreen(
     surface: @Composable (VideoPlayer, Modifier) -> Unit,
     onClose: () -> Unit,
     swipeLevels: SwipeLevels? = null,
+    onKeepScreenOn: (Boolean) -> Unit = {},
 ) {
     // The position ticks every 250 to 500 ms; everything else in the state changes rarely. Split, so a tick
     // reaches only the seek bar and the time texts (which read it lazily), not the whole screen.
@@ -72,6 +74,10 @@ fun PlayerScreen(
     val position by remember(model) { model.ui.map { it.player.positionMs }.distinctUntilChanged() }.collectAsState(model.ui.value.player.positionMs)
     val player by model.videoPlayer.collectAsState()
     val currentOnClose by rememberUpdatedState(onClose)
+    val currentOnKeepScreenOn by rememberUpdatedState(onKeepScreenOn)
+    val keepScreenOn = shouldKeepScreenOn(ui)
+    LaunchedEffect(keepScreenOn) { currentOnKeepScreenOn(keepScreenOn) }
+    DisposableEffect(Unit) { onDispose { currentOnKeepScreenOn(false) } }
     // The sleep timer ended playback and the app didn't exit: leave the player.
     LaunchedEffect(ui.sleepExpired) { if (ui.sleepExpired) currentOnClose() }
     // In place of the player and its picture, which is what keeps the screen on.
@@ -110,6 +116,14 @@ fun PlayerScreen(
         swipeLevels = swipeLevels,
     )
 }
+
+/** True only while a video plays, buffers, or loads — never when paused, ended, on an error, or asking about the next episode. */
+internal fun shouldKeepScreenOn(ui: PlayerUi): Boolean =
+    ui.error == null &&
+        ui.asksForNext == null &&
+        (ui.player.status == PlayerStatus.Playing ||
+            ui.player.status == PlayerStatus.Buffering ||
+            ui.player.status == PlayerStatus.Loading)
 
 private fun PlayerUi.withoutPosition() = if (player.positionMs == 0L) this else copy(player = player.copy(positionMs = 0))
 

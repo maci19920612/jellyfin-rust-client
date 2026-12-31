@@ -217,8 +217,9 @@ class AppGraph private constructor(
 
     fun pendingWorkDone(): Boolean = pendingWork.children.none { it.isActive }
 
-    /** Closes the database and HTTP connections. */
+    /** Closes the database, HTTP connections, and platform resources. */
     fun close() {
+        platform.close()
         http.close()
         database.close()
     }
