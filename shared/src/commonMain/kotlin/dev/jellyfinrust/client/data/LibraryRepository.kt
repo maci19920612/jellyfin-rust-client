@@ -323,6 +323,9 @@ class LibraryRepository(
     /** [page] for a refresh: always asks the server, and fails when it does instead of giving the saved copy. */
     val pageFromServer = PageSource { libraryId, collectionType, startIndex, limit -> fetch(pageCall(libraryId, collectionType, startIndex, limit)) }
 
+    /** [page] as [fromServer] makes its calls: never gives the saved copy, and skips a server known to be offline when a copy is saved. */
+    val freshPage = PageSource { libraryId, collectionType, startIndex, limit -> fresh(pageCall(libraryId, collectionType, startIndex, limit)) }
+
     override suspend fun savedPage(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult? =
         pageCall(libraryId, collectionType, startIndex, limit).kept()
 

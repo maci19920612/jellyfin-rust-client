@@ -1,15 +1,13 @@
-package dev.jellyfinrust.client.ui.details
+package dev.jellyfinrust.client.data
 
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ItemsResult
-import dev.jellyfinrust.client.data.Paged
-import dev.jellyfinrust.client.data.appendPage
 
 /**
- * The loaded episodes of one season by the page they came in, so a page shown from the saved copy
- * is replaced by the server's where it stands, and the pages after it stay.
+ * The loaded pages of a list by the server offset they came from, so a page shown from the saved
+ * copy is replaced by the server's where it stands, and the pages after it stay.
  */
-internal class EpisodePages(private val limit: Int) {
+internal class LoadedPages(private val limit: Int) {
     private class Page(val result: ItemsResult, val fresh: Boolean)
 
     /** By server offset. */
@@ -41,7 +39,7 @@ internal class EpisodePages(private val limit: Int) {
         return null
     }
 
-    /** Changes the episodes in place. */
+    /** Changes the items in place. */
     fun update(change: (BaseItemDto) -> BaseItemDto) {
         for ((start, page) in pages.toMap()) pages[start] = Page(page.result.copy(items = page.result.items.map(change)), page.fresh)
     }

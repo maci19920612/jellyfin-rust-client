@@ -9,6 +9,7 @@ import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.Connectivity
 import dev.jellyfinrust.client.data.ItemsByIdSource
 import dev.jellyfinrust.client.data.PageSource
+import dev.jellyfinrust.client.data.SavedPageSource
 import dev.jellyfinrust.client.data.credentials
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.ReportQueue
@@ -25,6 +26,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -754,5 +756,293 @@ class LibraryModelTest {
         assertTrue(fresh.none { it in all })
         assertEquals(fresh[0], groups.available.single())
         assertEquals(fresh[1], groups.rest.single { it.id == "m4" })
+    }
+
+    private fun savedOf(items: List<BaseItemDto>) = SavedPageSource { _, _, start, limit ->
+        val slice = items.drop(start).take(limit)
+        if (slice.isEmpty() && start > 0) null else ItemsResult(slice, items.size, start)
+    }
+
+    private fun TestScope.savedModel(
+        source: PageSource,
+        saved: SavedPageSource,
+        available: Flow<List<BaseItemDto>> = emptyFlow(),
+        checkServer: suspend () -> Boolean = { true },
+    ) = LibraryModel(
+        source, "l1", "movies", StandardTestDispatcher(testScheduler),
+        beforeRefresh = { waited += "reports" }, changes = changes, byIds = byIds,
+        fromServer = source, checkServer = checkServer, saved = saved, available = available,
+    )
+
+    @Test
+    fun savedPagesShowAtOnceWhileServerHangs() = runTest {
+        val m = savedModel(
+            source = { _, _, start, _ -> starts += start; awaitCancellation() },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        assertEquals(all.take(50), m.state.value.items)
+        assertEquals(false, m.state.value.loadingMore)
+        assertNull(m.state.value.error)
+        assertEquals(listOf(0), starts)
+
+        // Long library: later saved pages load immediately without waiting for the hanging refresh.
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        assertEquals(all.take(100), m.state.value.items)
+        assertEquals(false, m.state.value.loadingMore)
+        m.loadMoreIfNeeded(lastVisibleIndex = 90)
+        runCurrent()
+        assertEquals(all, m.state.value.items)
+        assertTrue(m.state.value.endReached)
+        assertEquals(listOf(0), starts) // no duplicate hanging refresh
+    }
+
+    @Test
+    fun savedPagesAreReplacedByFreshPagesWithNoLoadingBetween() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val savedItems = (0 until 50).map { movie("m$it", "Saved $it") }
+        val freshItems = (0 until 50).map { movie("m$it", "Fresh $it") }
+        val m = savedModel(
+            source = { _, _, start, limit -> gate.await(); ItemsResult(freshItems.drop(start).take(limit), freshItems.size, start) },
+            saved = savedOf(savedItems),
+        )
+        val states = mutableListOf<LibraryState>()
+        backgroundScope.launch { m.state.collect { states += it } }
+        runCurrent()
+        assertEquals(savedItems.map { it.name }, m.state.value.items.map { it.name })
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(freshItems.map { it.name }, m.state.value.items.map { it.name })
+        assertTrue(states.none { it.loadingMore }, "should never show loading spinner while saved pages exist: $states")
+        assertTrue(states.drop(1).none { it.items.isEmpty() }, "should never blank the list between saved and fresh")
+    }
+
+    @Test
+    fun failedBackgroundRefreshLeavesSavedListInPlaceAndRetriesWhenServerIsBack() = runTest {
+        var up = false
+        val savedItems = (0 until 50).map { movie("m$it", "Saved $it") }
+        val freshItems = (0 until 50).map { movie("m$it", "Fresh $it") }
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                if (!up) throw ApiException.Network(IOException("timeout"))
+                ItemsResult(freshItems.drop(start).take(limit), freshItems.size, start)
+            },
+            saved = savedOf(savedItems),
+        )
+        runCurrent()
+        assertEquals(savedItems, m.state.value.items)
+        assertNull(m.state.value.error)
+        assertEquals(false, m.state.value.loadingMore)
+
+        up = true
+        m.onServerBack()
+        runCurrent()
+        assertEquals(freshItems, m.state.value.items)
+        assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun itemsAddedAtStartAcrossMultipleSavedPagesNeitherDuplicateNorOmit() = runTest {
+        val gate0 = CompletableDeferred<Unit>()
+        val gate50 = CompletableDeferred<Unit>()
+        val gate100 = CompletableDeferred<Unit>()
+        val updated = listOf(movie("new1"), movie("new2")) + all // 122 items
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                starts += start
+                when (start) {
+                    0 -> gate0.await()
+                    50 -> gate50.await()
+                    100 -> gate100.await()
+                }
+                ItemsResult(updated.drop(start).take(limit), updated.size, start)
+            },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 90)
+        runCurrent()
+        assertEquals(all.map { it.id }, m.ids())
+
+        gate0.complete(Unit)
+        runCurrent()
+        assertEquals(m.ids().distinct(), m.ids()) // no duplicates after page 0
+        gate50.complete(Unit)
+        runCurrent()
+        assertEquals(m.ids().distinct(), m.ids()) // no duplicates after page 50
+        gate100.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 50, 100), starts)
+        assertEquals(updated.map { it.id }, m.ids())
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun itemsRemovedAcrossMultipleSavedPagesNeitherDuplicateNorOmit() = runTest {
+        val gate0 = CompletableDeferred<Unit>()
+        val gate50 = CompletableDeferred<Unit>()
+        val gate100 = CompletableDeferred<Unit>()
+        val updated = all.filter { it.id != "m2" && it.id != "m51" } // 118 items
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                starts += start
+                when (start) {
+                    0 -> gate0.await()
+                    50 -> gate50.await()
+                    100 -> gate100.await()
+                }
+                ItemsResult(updated.drop(start).take(limit), updated.size, start)
+            },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 90)
+        runCurrent()
+        gate0.complete(Unit)
+        runCurrent()
+        assertEquals(m.ids().distinct(), m.ids())
+        gate50.complete(Unit)
+        runCurrent()
+        assertEquals(m.ids().distinct(), m.ids())
+        gate100.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 50, 100), starts)
+        assertEquals(updated.map { it.id }, m.ids())
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun libraryShrunkBehindLoadedTailDropsTailPagesWithoutFetchingThem() = runTest {
+        val gate0 = CompletableDeferred<Unit>()
+        val shrunk = all.take(40)
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                starts += start
+                if (start == 0) gate0.await()
+                ItemsResult(shrunk.drop(start).take(limit), shrunk.size, start)
+            },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 90)
+        runCurrent()
+        assertEquals(120, m.state.value.items.size)
+        gate0.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0), starts)
+        assertEquals(shrunk.map { it.id }, m.ids())
+        assertTrue(m.state.value.endReached)
+        assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun libraryEmptiedShowsEmptyAfterBackgroundRefresh() = runTest {
+        val m = savedModel(
+            source = { _, _, _, _ -> ItemsResult(emptyList(), 0, 0) },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        assertEquals(LibraryState(endReached = true), m.state.value)
+    }
+
+    @Test
+    fun aSavedPageThatGrewLoadsTheNextPageWhenEndIsInView() = runTest {
+        val gate0 = CompletableDeferred<Unit>()
+        val savedShort = all.take(40)
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                starts += start
+                if (start == 0) gate0.await()
+                ItemsResult(all.drop(start).take(limit), all.size, start)
+            },
+            saved = savedOf(savedShort),
+        )
+        runCurrent()
+        assertTrue(m.state.value.endReached)
+        m.loadMoreIfNeeded(lastVisibleIndex = 39)
+        gate0.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 50), starts)
+        assertEquals(100, m.state.value.items.size)
+    }
+
+    @Test
+    fun watchedItemDuringSavedFirstRefreshIsNotOverwritten() = runTest {
+        val gate0 = CompletableDeferred<Unit>()
+        val m = savedModel(
+            source = { _, _, start, limit -> gate0.await(); ItemsResult(all.drop(start).take(limit), all.size, start) },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        changes.record(listOf("m3"))
+        positions = mapOf("m3" to 420_000_000L)
+        m.onShown()
+        runCurrent()
+        assertEquals(emptyList(), byIdRequests) // waits for the in-flight page 0
+        gate0.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(listOf("m3")), byIdRequests)
+        assertEquals(420_000_000L, m.state.value.items[3].userData?.playbackPositionTicks)
+    }
+
+    @Test
+    fun failedSwipeWhileInitialLoadHangsStopsTheHangingLoad() = runTest {
+        val m = savedModel(
+            source = { _, _, _, _ -> awaitCancellation() },
+            saved = { _, _, _, _ -> null },
+            checkServer = { false },
+        )
+        runCurrent()
+        assertTrue(m.state.value.loadingMore)
+        m.refresh()
+        runCurrent()
+        assertEquals(false, m.state.value.loadingMore)
+        assertEquals("Can't reach the server", m.state.value.error)
+    }
+
+    @Test
+    fun failedSwipeWhileSavedRefreshHangsKeepsSavedListAndRetriesWhenServerIsBack() = runTest {
+        var hangs = true
+        val savedItems = (0 until 50).map { movie("m$it", "Saved $it") }
+        val freshItems = (0 until 50).map { movie("m$it", "Fresh $it") }
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                if (hangs) awaitCancellation()
+                ItemsResult(freshItems.drop(start).take(limit), freshItems.size, start)
+            },
+            saved = savedOf(savedItems),
+            checkServer = { false },
+        )
+        runCurrent()
+        m.refresh()
+        runCurrent()
+        assertEquals(savedItems, m.state.value.items)
+        assertNull(m.state.value.error)
+        hangs = false
+        m.onServerBack()
+        runCurrent()
+        assertEquals(freshItems, m.state.value.items)
+    }
+
+    @Test
+    fun offlineGroupShowsWithSavedPagesWhileServerHangs() = runTest {
+        val available = MutableStateFlow(listOf(all[110]))
+        val m = savedModel(
+            source = { _, _, _, _ -> awaitCancellation() },
+            saved = savedOf(all),
+            available = available,
+        )
+        runCurrent()
+        val groups = m.state.value.groups()
+        assertEquals(listOf("m110"), groups.available.map { it.id })
+        assertEquals(all.take(50), groups.rest)
+        assertNull(m.state.value.error)
     }
 }

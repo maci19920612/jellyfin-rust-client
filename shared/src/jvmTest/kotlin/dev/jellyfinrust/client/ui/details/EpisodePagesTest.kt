@@ -1,17 +1,18 @@
 package dev.jellyfinrust.client.ui.details
 
 import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.data.LoadedPages
 import dev.jellyfinrust.client.testing.episode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class EpisodePagesTest {
     private fun page(ids: IntRange, total: Int?) = ItemsResult(ids.map { episode("e$it") }, total)
-    private fun EpisodePages.ids() = list().items.map { it.id.drop(1).toInt() }
+    private fun LoadedPages.ids() = list().items.map { it.id.drop(1).toInt() }
 
     @Test
     fun aPageIsReplacedWhereItStands() {
-        val pages = EpisodePages(limit = 2)
+        val pages = LoadedPages(limit = 2)
         assertEquals(0, pages.firstToFetch())
         pages.put(0, page(1..2, 4), fresh = false)
         pages.put(2, page(3..4, 4), fresh = false)
@@ -26,7 +27,7 @@ class EpisodePagesTest {
 
     @Test
     fun aSeasonThatGotShorterDropsThePagesBehindItsEnd() {
-        val pages = EpisodePages(limit = 2)
+        val pages = LoadedPages(limit = 2)
         pages.put(0, page(1..2, 4), fresh = false)
         pages.put(2, page(3..4, 4), fresh = false)
         pages.put(0, page(1..1, 1), fresh = true)
@@ -36,7 +37,7 @@ class EpisodePagesTest {
 
     @Test
     fun aSeasonThatGotLongerHasMore() {
-        val pages = EpisodePages(limit = 2)
+        val pages = LoadedPages(limit = 2)
         pages.put(0, page(1..1, 1), fresh = false)
         assertEquals(true, pages.list().endReached)
         pages.put(0, page(1..2, 5), fresh = true)
@@ -46,7 +47,7 @@ class EpisodePagesTest {
 
     @Test
     fun aServerThatRepeatsItselfIsDoneUntilARefresh() {
-        val pages = EpisodePages(limit = 2)
+        val pages = LoadedPages(limit = 2)
         pages.put(0, page(1..2, null), fresh = true)
         pages.complete()
         assertEquals(true, pages.list().endReached)

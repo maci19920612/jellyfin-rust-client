@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.data
 import dev.jellyfinrust.client.ui.components.Loadable
 import dev.jellyfinrust.client.ui.details.SeriesDetailsModel
 import dev.jellyfinrust.client.ui.home.HomeModel
+import dev.jellyfinrust.client.ui.library.LibraryModel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
@@ -341,5 +342,38 @@ class LibraryCacheTest {
         assertFailsWith<ApiException.Network> { repo.home() }
         assertEquals(ConnectionState.Online, connectivity.state.value) // so a second load asks for all of it
         assertEquals(listOf("m2"), repo.home().latest.single().items.map { it.id })
+    }
+
+    @Test
+    fun savedLibraryPageShowsWhileServerHangs() = runTest {
+        val repo = repo(watchServer = false)
+        server.json("/Users/u1/Items", items(listOf(movie("m1"), movie("m2"))))
+        repo.page("l1", "movies", 0, 50)
+        // The server accepts the connection and never answers.
+        server.on("/Users/u1/Items") { awaitCancellation() }
+        val model = LibraryModel(
+            repo.freshPage, "l1", "movies", StandardTestDispatcher(testScheduler),
+            fromServer = repo.pageFromServer, saved = repo, checkServer = repo::checkServer,
+        )
+        try {
+            waitForReal { model.state.value.items.map { it.id } == listOf("m1", "m2") }
+        } finally {
+            model.dispose()
+        }
+    }
+
+    @Test
+    fun freshPageSkipsServerKnownToBeOfflineWhenSaved() = runTest {
+        val repo = repo(watchServer = false)
+        server.json("/Users/u1/Items", items(listOf(movie("m1"))))
+        repo.page("l1", "movies", 0, 50)
+        up = false
+        connectivity.check()
+        val before = server.requests.size
+        assertFailsWith<ApiException.Network> { repo.freshPage.page("l1", "movies", 0, 50) }
+        assertEquals(before, server.requests.size)
+        server.json("/Users/u1/Items", items(emptyList()))
+        assertEquals(emptyList(), repo.freshPage.page("l2", "movies", 0, 50).items)
+        assertEquals(before + 1, server.requests.size)
     }
 }

@@ -40,6 +40,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.data.PageSource
+import dev.jellyfinrust.client.data.SavedPageSource
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import kotlinx.coroutines.Dispatchers
@@ -463,5 +464,47 @@ class LibraryScreenUiTest {
         waitForIdle()
         onNodeWithTag("library.unavailable").assertDoesNotExist()
         onNodeWithTag("poster.Movie 0").assertIsDisplayed()
+    }
+
+    @Test
+    fun scrollPositionIsPreservedWhenSavedPagesAreReplacedByFreshPages() = runComposeUiTest {
+        val all = (0 until 120).map { movie("m$it", "Movie $it") }
+        val updated = listOf(movie("new1", "New 1"), movie("new2", "New 2")) + all
+        val gate0 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate50 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val model = LibraryModel(
+            source = { _, _, start, limit ->
+                when (start) {
+                    0 -> gate0.await()
+                    50 -> gate50.await()
+                }
+                ItemsResult(updated.drop(start).take(limit), updated.size, start)
+            },
+            libraryId = "l1",
+            collectionType = "movies",
+            saved = SavedPageSource { _, _, start, limit -> ItemsResult(all.drop(start).take(limit), all.size, start) },
+        )
+        setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { LibraryScreen("Movies", model, { null }, {}) } } }
+        waitFor(hasTestTag("poster.Movie 0"))
+        // Scroll to the end of page 0 to trigger loading saved page 50, then pin Movie 60 partially scrolled down.
+        onNodeWithTag("library.grid").performScrollToIndex(49)
+        waitUntil { model.state.value.items.size >= 100 }
+        onNodeWithTag("library.grid").performScrollToIndex(60)
+        runOnIdle { model.gridState.requestScrollToItem(60, 25) }
+        waitForIdle()
+        waitFor(hasTestTag("poster.Movie 60"))
+        val before = top("poster.Movie 60")
+
+        // Page 0 refreshes with 2 new items prepended; Movie 60 stays in place.
+        gate0.complete(Unit)
+        waitUntil { model.state.value.items.firstOrNull()?.id == "new1" }
+        waitForIdle()
+        assertEquals(before, top("poster.Movie 60"))
+
+        // Page 50 refreshes shifting Movie 60 forward by 2 indices; Movie 60 still stays in place.
+        gate50.complete(Unit)
+        waitUntil { model.state.value.items.any { it.id == "m48" } }
+        waitForIdle()
+        assertEquals(before, top("poster.Movie 60"))
     }
 }
