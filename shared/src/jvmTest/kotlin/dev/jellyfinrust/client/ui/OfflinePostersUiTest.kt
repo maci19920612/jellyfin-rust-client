@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -30,7 +31,6 @@ import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +39,6 @@ import kotlinx.coroutines.runBlocking
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -72,14 +71,57 @@ class OfflinePostersUiTest {
     private fun isReddish(c: Color): Boolean = c.red > 0.7f && c.green < 0.3f && c.blue < 0.3f
     private fun isBluish(c: Color): Boolean = c.blue > 0.7f && c.red < 0.3f && c.green < 0.45f
 
+    /** The server's blue on an item that is greyed out while offline. */
+    private fun isDimmedBlue(c: Color): Boolean = c.blue > c.red + 0.15f && c.blue > c.green + 0.15f
+
     private fun sampleColor(pixels: androidx.compose.ui.graphics.PixelMap, x: Int = 10, y: Int = 10): Color =
         pixels[x.coerceIn(0, pixels.width - 1), y.coerceIn(0, pixels.height - 1)]
 
-    private fun writeSavedPoster(itemId: String, rgb: Int, width: Int = 30, height: Int = 45) {
-        val file = File(graph.platform.dirs.imageFile(Owner("srv1", "u1"), itemId).toString())
-        file.parentFile.mkdirs()
-        file.writeBytes(solidJpeg(rgb, width, height))
+    private val savedColor = 0xDC143C // what the server sends while the downloads save their posters: red
+    private val serverColor = 0x1450DC // what it sends afterwards: blue
+    private val jpeg = headersOf(HttpHeaders.ContentType, "image/jpeg")
+
+    private fun serveImages(rgb: Int, vararg ids: String) {
+        for (id in ids) server.on("/Items/$id/Images/Primary") { respond(solidJpeg(rgb), HttpStatusCode.OK, jpeg) }
     }
+
+    private fun failImages(vararg ids: String) {
+        for (id in ids) server.on("/Items/$id/Images/Primary") { throw java.io.IOException("offline") }
+    }
+
+    private fun imageRequests(id: String) = server.requests.count { it.url.encodedPath == "/Items/$id/Images/Primary" }
+
+    /** Signs in, downloads [items] and waits until the downloads themselves have saved the posters of [posters], in red. */
+    private fun ComposeUiTest.download(items: List<String>, posters: List<String>) {
+        serveImages(savedColor, *posters.toTypedArray())
+        runBlocking {
+            graph.start()
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            items.forEach { graph.downloadManager.requestItem(it) }
+        }
+        waitUntil(timeoutMillis = 10_000) { runBlocking { items.all { graph.downloadManager.localMedia(it) != null } } }
+        for (id in posters) {
+            val file = File(graph.platform.dirs.imageFile(Owner("srv1", "u1"), id).toString())
+            waitUntil("the download saved the poster of $id", timeoutMillis = 10_000) { file.exists() }
+            assertTrue(isReddish(Color(ImageIO.read(file).getRGB(10, 10))), "the saved poster of $id")
+        }
+    }
+
+    private fun ComposeUiTest.goOffline() {
+        server.on("/System/Info/Public") { throw java.io.IOException("offline") }
+        graph.connectivity.reportFailure()
+        waitUntil(timeoutMillis = 10_000) { graph.connectivity.state.value == ConnectionState.Offline }
+    }
+
+    private fun ComposeUiTest.goOnline() {
+        server.publicInfo()
+        graph.connectivity.reportFailure() // probes at once instead of at the next retry
+        waitUntil(timeoutMillis = 10_000) { graph.connectivity.state.value == ConnectionState.Online }
+    }
+
+    private fun ComposeUiTest.posterIs(name: String, color: (Color) -> Boolean) =
+        onAllNodes(hasTestTag("poster.$name")).fetchSemanticsNodes().isNotEmpty() &&
+            color(sampleColor(onNodeWithTag("poster.$name").captureToImage().toPixelMap()))
 
     private fun serveCatalogWithMedia() {
         val bytes = ByteArray(1_000)
@@ -91,6 +133,7 @@ class OfflinePostersUiTest {
             mediaSources = listOf(MediaSourceInfo("m1", "mkv", bytes.size.toLong())),
         )
         val otherMovie = BaseItemDto(id = "m2", name = "Beta Movie", type = "Movie", imageTags = mapOf("Primary" to "tag-m2"))
+        val thirdMovie = BaseItemDto(id = "m3", name = "Delta Movie", type = "Movie", imageTags = mapOf("Primary" to "tag-m3"))
         val series = BaseItemDto(id = "s1", name = "Gamma Show", type = "Series", imageTags = mapOf("Primary" to "tag-s1"))
         val season = BaseItemDto(id = "se1", name = "Season 1", type = "Season", seriesId = "s1", indexNumber = 1, imageTags = mapOf("Primary" to "tag-se1"))
         val episode = BaseItemDto(
@@ -117,7 +160,7 @@ class OfflinePostersUiTest {
         }
         server.on("/Users/u1/Items") {
             val parent = it.url.parameters["ParentId"]
-            val result = if (parent == "lib-m") ItemsResult(listOf(movie, otherMovie), 2, 0) else ItemsResult(listOf(series), 1, 0)
+            val result = if (parent == "lib-m") ItemsResult(listOf(movie, otherMovie, thirdMovie), 3, 0) else ItemsResult(listOf(series), 1, 0)
             respond(ApiJson.encodeToString(ItemsResult.serializer(), result), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         }
         server.json("/Users/u1/Items/m1", ApiJson.encodeToString(BaseItemDto.serializer(), movie))
@@ -133,18 +176,8 @@ class OfflinePostersUiTest {
     @Test
     fun offlineDownloadedMovieAndSeriesShowSavedPostersOnHomeLibraryAndSeriesDetails() = runComposeUiTest {
         serveCatalogWithMedia()
-        val red = 0xDC143C // saved download poster color
-        // For the downloads' own posters; no screen loads an image before the server is gone.
-        server.on("/Items/m1/Images/Primary") { respond(solidJpeg(red), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
-        server.on("/Items/s1/Images/Primary") { respond(solidJpeg(red), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
-        server.on("/Items/se1/Images/Primary") { respond(solidJpeg(red), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
-        server.on("/Items/e1/Images/Primary") { respond(solidJpeg(red, width = 48, height = 27), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
-
+        download(items = listOf("m1", "e1"), posters = listOf("m1", "s1", "se1", "e1"))
         runBlocking {
-            graph.start()
-            graph.sessionRepository.signIn("http://h", "admin", "admin")
-            graph.downloadManager.requestItem("m1")
-            graph.downloadManager.requestItem("e1")
             // Warm the metadata cache (as background sync does), WITHOUT loading images in Coil.
             graph.libraryRepository.home()
             graph.libraryRepository.page("lib-m", "movies", 0, 50)
@@ -153,24 +186,10 @@ class OfflinePostersUiTest {
             graph.libraryRepository.seasons("s1")
             graph.libraryRepository.episodePage("s1", "se1", 0, 100)
         }
-        waitUntil(timeoutMillis = 10_000) {
-            runBlocking { graph.downloadManager.localMedia("m1") != null && graph.downloadManager.localMedia("e1") != null }
-        }
-        // Ensure saved posters exist on disk.
-        writeSavedPoster("m1", red)
-        writeSavedPoster("s1", red)
-        writeSavedPoster("se1", red)
-        writeSavedPoster("e1", red, width = 48, height = 27)
 
-        // Go offline before any image is ever loaded by Coil.
-        server.on("/System/Info/Public") { throw java.io.IOException("offline") }
-        server.on("/Items/m1/Images/Primary") { throw java.io.IOException("offline") }
-        server.on("/Items/m2/Images/Primary") { throw java.io.IOException("offline") }
-        server.on("/Items/s1/Images/Primary") { throw java.io.IOException("offline") }
-        server.on("/Items/se1/Images/Primary") { throw java.io.IOException("offline") }
-        server.on("/Items/e1/Images/Primary") { throw java.io.IOException("offline") }
-        graph.connectivity.reportFailure()
-        waitUntil(timeoutMillis = 10_000) { graph.connectivity.state.value == ConnectionState.Offline }
+        // Gone before any screen asked for an image.
+        failImages("m1", "m2", "s1", "se1", "e1")
+        goOffline()
 
         setContent { Box(Modifier.size(1000.dp, 900.dp)) { App(graph) } }
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("home.list")).fetchSemanticsNodes().isNotEmpty() }
@@ -212,29 +231,64 @@ class OfflinePostersUiTest {
     @Test
     fun onlineDownloadedMovieStillLoadsSizedNetworkImage() = runComposeUiTest {
         serveCatalogWithMedia()
-        val red = 0xDC143C // saved download poster color
-        val blue = 0x1450DC // online server image color
-        val requested = CopyOnWriteArrayList<Parameters>()
-        server.on("/Items/m1/Images/Primary") {
-            requested += it.url.parameters
-            respond(solidJpeg(blue), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
-        }
-
-        runBlocking {
-            graph.start()
-            graph.sessionRepository.signIn("http://h", "admin", "admin")
-            graph.downloadManager.requestItem("m1")
-            graph.libraryRepository.page("lib-m", "movies", 0, 50)
-        }
-        waitUntil(timeoutMillis = 10_000) { runBlocking { graph.downloadManager.localMedia("m1") != null } }
-        writeSavedPoster("m1", red)
+        download(items = listOf("m1"), posters = listOf("m1"))
+        serveImages(serverColor, "m1")
         assertEquals(ConnectionState.Online, graph.connectivity.state.value)
+        val saved = imageRequests("m1")
 
         setContent { Box(Modifier.size(1000.dp, 900.dp)) { App(graph) } }
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
         runOnIdle { graph.navigator.resetTo(Route.Library("lib-m", "Movies", "movies")) }
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasTestTag("poster.Alpha Movie")).fetchSemanticsNodes().isNotEmpty() }
-        waitUntil(timeoutMillis = 10_000) { isBluish(sampleColor(onNodeWithTag("poster.Alpha Movie").captureToImage().toPixelMap())) }
-        assertTrue(requested.any { it["fillWidth"] != null && it["fillHeight"] != null }, "expected sized image request: $requested")
+        waitUntil(timeoutMillis = 10_000) { posterIs("Alpha Movie", ::isBluish) }
+        val asked = server.requests.filter { it.url.encodedPath == "/Items/m1/Images/Primary" }.drop(saved).map { it.url.parameters }
+        assertTrue(asked.isNotEmpty() && asked.all { it["fillWidth"] != null && it["fillHeight"] != null }, "expected sized image requests: $asked")
+    }
+
+    @Test
+    fun backOnlineWhatFellBackOrFailedIsAskedForAgainAndWhatLoadedIsNot() = runComposeUiTest {
+        serveCatalogWithMedia()
+        download(items = listOf("m1"), posters = listOf("m1"))
+        // The server answers, but of the images only the third movie's arrives.
+        failImages("m1", "m2")
+        serveImages(serverColor, "m3")
+        setContent { Box(Modifier.size(1000.dp, 900.dp)) { App(graph) } }
+        runOnIdle { graph.navigator.resetTo(Route.Library("lib-m", "Movies", "movies")) }
+        waitUntil(timeoutMillis = 10_000) { posterIs("Alpha Movie", ::isReddish) && posterIs("Delta Movie", ::isBluish) }
+
+        goOffline()
+        waitForIdle()
+        assertTrue(posterIs("Alpha Movie", ::isReddish))
+        val loaded = imageRequests("m3")
+        serveImages(serverColor, "m1", "m2")
+        goOnline()
+
+        waitUntil("the downloaded movie gets the server's image", timeoutMillis = 10_000) { posterIs("Alpha Movie", ::isBluish) }
+        waitUntil("the other movie gets its image", timeoutMillis = 10_000) { posterIs("Beta Movie", ::isBluish) }
+        assertTrue(posterIs("Delta Movie", ::isBluish))
+        assertEquals(loaded, imageRequests("m3"), "an image already loaded was asked for again")
+    }
+
+    @Test
+    fun aServerThatIsBackBeforeTheAppKnowsIsNotRefused() = runComposeUiTest {
+        serveCatalogWithMedia()
+        download(items = listOf("m1"), posters = listOf("m1"))
+        runBlocking {
+            graph.libraryRepository.libraries()
+            graph.libraryRepository.page("lib-m", "movies", 0, 50)
+        }
+        goOffline()
+        // The images can be had again, but nothing has told the app so: every other call still fails.
+        for (path in listOf("/UserViews", "/Users/u1/Items", "/Users/u1/Items/Latest", "/Users/u1/Items/Resume", "/Shows/NextUp")) {
+            server.on(path) { throw java.io.IOException("offline") }
+        }
+        serveImages(serverColor, "m1", "m2", "m3")
+
+        setContent { Box(Modifier.size(1000.dp, 900.dp)) { App(graph) } }
+        runOnIdle { graph.navigator.resetTo(Route.Library("lib-m", "Movies", "movies")) }
+        waitUntil("the saved poster shows", timeoutMillis = 10_000) { posterIs("Alpha Movie", ::isReddish) }
+        waitUntil("a movie without a download gets its image", timeoutMillis = 10_000) { posterIs("Beta Movie", ::isDimmedBlue) }
+        assertEquals(ConnectionState.Offline, graph.connectivity.state.value)
+
+        goOnline()
+        waitUntil("the saved poster gives way to the server's", timeoutMillis = 10_000) { posterIs("Alpha Movie", ::isBluish) }
     }
 }

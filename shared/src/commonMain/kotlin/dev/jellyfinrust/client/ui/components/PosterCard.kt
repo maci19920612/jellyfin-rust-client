@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -36,7 +35,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.ui.images.ServerImage
 import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.data.Session
@@ -147,7 +146,7 @@ fun Poster(model: Any?, title: String, modifier: Modifier = Modifier, aspect: Fl
         // The initial shows until the image arrives, and stays if there is none or it fails.
         Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (model != null) {
-            AsyncImage(model = model, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            ServerImage(model, contentDescription = title, modifier = Modifier.fillMaxSize())
         }
     }
 }

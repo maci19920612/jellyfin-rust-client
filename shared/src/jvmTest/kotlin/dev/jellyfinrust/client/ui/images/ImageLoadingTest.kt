@@ -515,6 +515,47 @@ class ImageLoadingTest {
     }
 
     @Test
+    fun offlineAnImageWithoutASavedPosterIsStillAskedFor() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val marked = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                if (it.headers["X-Cache-Only"] != null) marked.incrementAndGet()
+                respond(solidJpeg(0x1450DC, width = 60, height = 90), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            },
+        )
+        // Offline may be out of date: the server answers here.
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, localImage = { null }, isOffline = { true })
+        for (model in listOf("http://h/1", FallbackImage("http://h/2", fallbackItemId = null), FallbackImage("http://h/3", "m1"))) {
+            val result = loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(model).build())
+            assertIs<SuccessResult>(result, "$model")
+            assertEquals(60, result.image.width)
+        }
+        assertEquals(0, marked.get(), "the mark for a cache-only request must not leave the app")
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun anotherAttemptAtALoadedImageComesFromTheMemoryCache() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                asked.incrementAndGet()
+                respond(solidJpeg(0x1450DC), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            },
+        )
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs)
+        suspend fun load(attempt: Int) = assertIs<SuccessResult>(
+            loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage("http://h/1", null, attempt)).build()),
+        )
+        load(0)
+        assertEquals(coil3.decode.DataSource.MEMORY_CACHE, load(1).dataSource)
+        assertEquals(1, asked.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
     fun fallbackImageReturnsErrorWhenNoSavedPosterExists() = runTest {
         val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
         val http = createHttpClient(MockEngine { error("offline") })

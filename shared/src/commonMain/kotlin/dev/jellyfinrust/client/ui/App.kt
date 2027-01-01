@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import dev.jellyfinrust.client.ui.components.posterWidthPx
 import dev.jellyfinrust.client.ui.home.HomeModel
 import dev.jellyfinrust.client.ui.home.HomeScreen
 import dev.jellyfinrust.client.ui.images.FallbackImage
+import dev.jellyfinrust.client.ui.images.LocalReconnects
 import dev.jellyfinrust.client.ui.images.buildImageLoader
 import dev.jellyfinrust.client.ui.library.LibraryModel
 import dev.jellyfinrust.client.ui.library.LibraryScreen
@@ -109,6 +111,15 @@ fun App(graph: AppGraph) {
     // Screens that failed while the server was away load by themselves once it answers.
     LaunchedEffect(graph) {
         graph.connectivity.state.collect { if (it == ConnectionState.Online) navigator.onServerBack() }
+    }
+    // And so do the images on screen that failed or show a saved poster instead (ServerImage).
+    val reconnects = remember { mutableIntStateOf(0) }
+    LaunchedEffect(graph) {
+        var away = false
+        graph.connectivity.state.collect {
+            if (it == ConnectionState.Online && away) reconnects.intValue++
+            if (it != ConnectionState.Unknown) away = it == ConnectionState.Offline
+        }
     }
 
     setSingletonImageLoaderFactory { context ->
@@ -188,7 +199,10 @@ fun App(graph: AppGraph) {
                     // In place on every screen in the shell, so coming back to Home from one of them changes its live region and is announced.
                     OfflineIndicator(offlineOnHome, insets = if (topBar) insets.withoutTop() else insets)
                     // The bar or the strip above the screen has taken the top inset; otherwise the screen keeps clear of it itself.
-                    CompositionLocalProvider(LocalContentInsets provides if (topBar || offlineOnHome) insets.withoutTop() else insets) {
+                    CompositionLocalProvider(
+                        LocalContentInsets provides if (topBar || offlineOnHome) insets.withoutTop() else insets,
+                        LocalReconnects provides reconnects,
+                    ) {
                     Box(Modifier.weight(1f).fillMaxSize().dropDoubleClicksIntoSettings(navigator)) {
                         when (route) {
                             Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })

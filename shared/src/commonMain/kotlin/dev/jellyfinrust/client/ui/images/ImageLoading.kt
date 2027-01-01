@@ -10,7 +10,9 @@ import coil3.network.CacheStrategy
 import coil3.network.HttpException
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.NetworkRequest
+import coil3.network.NetworkHeaders
 import coil3.network.NetworkResponse
+import coil3.network.httpHeaders
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.Options
@@ -27,6 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
+import okio.Path
 import okio.Path.Companion.toPath
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
@@ -78,7 +81,7 @@ fun imageHttpClient(base: HttpClient, authFor: (url: String) -> String?): HttpCl
 internal class SuccessOnlyCacheStrategy(private val isOffline: () -> Boolean = { false }) : CacheStrategy {
     override suspend fun read(cacheResponse: NetworkResponse, networkRequest: NetworkRequest, options: Options): CacheStrategy.ReadResult =
         if (cacheResponse.code in 200..299) {
-            // Known offline, serve the kept copy as-is instead of sending a conditional request to a dead server.
+            // While offline, the kept copy as it is, rather than a conditional request to a server that is gone.
             if (isOffline()) CacheStrategy.ReadResult(cacheResponse)
             else CacheStrategy.DEFAULT.read(cacheResponse, networkRequest, options)
         } else {
@@ -126,40 +129,60 @@ internal class NotFoundMemory(private val nowMs: () -> Long, private val ttlMs: 
 }
 
 /**
- * A remote image URL paired with the item id of a saved download image to fall back to when
- * the remote image can't be loaded (for instance, offline and never cached at this size).
+ * An image of the server at [url], and the item whose saved download poster stands in when the server
+ * can't send it; null when there is none. A higher [attempt] makes it a new request to a screen that
+ * shows the last one's outcome (see [ServerImage]); the caches only know [url].
  */
-data class FallbackImage(val url: String, val fallbackItemId: String)
+data class FallbackImage(val url: String, val fallbackItemId: String?, val attempt: Int = 0)
 
 /**
- * Loads [FallbackImage.url] normally (so online images stay at the size requested and offline
- * cached images still serve from Coil's cache). On failure, looks up the saved download image for
- * [FallbackImage.fallbackItemId] on [ioContext] and loads it under its own path key, leaving the
- * URL's cache untouched.
+ * Loads a [FallbackImage]: the server's image first, from the caches or the network, and the saved
+ * poster if that fails. While [isOffline] the saved poster doesn't wait for the network to fail: it
+ * shows when the caches don't have the image. An item without a saved poster is asked for all the same, as the
+ * server may be back before the app knows. The saved poster loads under its own key, so it never
+ * takes the place of the server's image in the caches. It is looked up on [ioContext].
  */
 internal class LocalFallbackInterceptor(
     private val localImage: (String) -> String?,
+    private val isOffline: () -> Boolean,
     private val ioContext: CoroutineContext = Dispatchers.IO,
 ) : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val target = chain.request.data as? FallbackImage ?: return chain.proceed()
-        val primary = chain.withRequest(chain.request.newBuilder().data(target.url).build()).proceed()
-        if (primary is SuccessResult) return primary
-        val savedPath = withContext(ioContext) { localImage(target.fallbackItemId) } ?: return primary
-        val fallback = chain.withRequest(chain.request.newBuilder().data(savedPath.toPath()).build()).proceed()
-        return if (fallback is SuccessResult) fallback else primary
+        val request = chain.request.newBuilder().data(target.url).build()
+        if (target.fallbackItemId == null) return chain.withRequest(request).proceed()
+        if (isOffline()) {
+            val cached = chain.withRequest(request.newBuilder().httpHeaders(CACHE_ONLY).build()).proceed()
+            if (cached is SuccessResult) return cached
+            savedPoster(chain, target.fallbackItemId)?.let { return it }
+            return chain.withRequest(request).proceed()
+        }
+        val answer = chain.withRequest(request).proceed()
+        if (answer is SuccessResult) return answer
+        return savedPoster(chain, target.fallbackItemId) ?: answer
+    }
+
+    private suspend fun savedPoster(chain: Interceptor.Chain, itemId: String): SuccessResult? {
+        val path = withContext(ioContext) { localImage(itemId) } ?: return null
+        return chain.withRequest(chain.request.newBuilder().data(path.toPath()).build()).proceed() as? SuccessResult
     }
 }
 
+/** Whether [result] is a saved poster that stands in for the server's image ([LocalFallbackInterceptor]). */
+internal fun isSavedPoster(result: SuccessResult): Boolean = result.request.data is Path
+
+private const val CACHE_ONLY_HEADER = "X-Cache-Only"
+private val CACHE_ONLY = NetworkHeaders.Builder().set(CACHE_ONLY_HEADER, "1").build()
+
 /**
- * Fails image requests at once when [isOffline] is true, instead of waiting for a network timeout
- * (Coil 3.7 still calls the network client on a disk cache miss even with networkCachePolicy disabled).
+ * Refuses a request marked [CACHE_ONLY] when Coil has no kept copy and turns to the network. Coil's own
+ * way, a disabled `networkCachePolicy`, only adds a header that Ktor ignores.
  */
-private fun offlineGuardedClient(base: HttpClient, isOffline: () -> Boolean): HttpClient = base.config {
+private fun cacheOnlyClient(base: HttpClient): HttpClient = base.config {
     install(
-        createClientPlugin("OfflineGuard") {
-            onRequest { _, _ ->
-                if (isOffline()) throw IOException("Known to be offline")
+        createClientPlugin("CacheOnly") {
+            onRequest { request, _ ->
+                if (request.headers[CACHE_ONLY_HEADER] != null) throw IOException("Not in the image cache")
             }
         },
     )
@@ -176,14 +199,14 @@ fun buildImageLoader(
     platformMemoryBytes: (PlatformContext) -> Long = ::coilMemoryShare,
     /** The saved download image path for an item id for the current user, or null. Called on [ioContext]. */
     localImage: (String) -> String? = { null },
-    /** True when the server is known to be unreachable, so cache misses fall back without waiting for the network. */
+    /** True while the server counts as unreachable: a saved poster then shows without waiting for the network. */
     isOffline: () -> Boolean = { false },
     ioContext: CoroutineContext = Dispatchers.IO,
 ): ImageLoader {
-    val networkHttp = offlineGuardedClient(http, isOffline)
+    val networkHttp = cacheOnlyClient(http)
     return ImageLoader.Builder(context)
         .components {
-            add(LocalFallbackInterceptor(localImage, ioContext))
+            add(LocalFallbackInterceptor(localImage, isOffline, ioContext))
             add(NotFoundMemory(nowMs))
             add(
                 KtorNetworkFetcherFactory(

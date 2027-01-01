@@ -35,12 +35,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.ui.images.ServerImage
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.DownloadState
 import dev.jellyfinrust.client.ui.components.DownloadButton
@@ -171,7 +170,7 @@ private fun episodeLabel(row: DownloadEntity, withSeason: Boolean = true): Strin
 private fun Thumb(model: Any?, title: String, wide: Boolean) {
     if (wide) {
         Box(Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            if (model != null) AsyncImage(model, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (model != null) ServerImage(model, contentDescription = null, modifier = Modifier.fillMaxSize())
         }
     } else {
         Poster(model, title, Modifier.width(48.dp))
