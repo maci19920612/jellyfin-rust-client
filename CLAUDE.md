@@ -39,6 +39,7 @@ Android and iOS are tested on a connected device or a simulator (see below).
 ```bash
 ./gradlew :shared:jvmTest                     # unit and Compose UI tests (desktop JVM)
 ./gradlew :shared:jvmTest --tests '*Login*'   # tests filtered by class name
+./gradlew :shared:testAndroidHostTest         # Android code on the JVM with Robolectric: the player with a real file
 ./gradlew :desktopApp:run                     # run the desktop app
 ./gradlew :androidApp:assembleDebug           # Android debug APK
 xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
@@ -95,9 +96,12 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   On Android the video goes on in a picture in picture window instead: by itself (the setting `autoPictureInPicture`; Android 12 opens it, before that `onUserLeaveHint`)
   or by its button. Otherwise `PlayerModel.onAppLeft` pauses and reports the position at once, and what is still loading then opens paused (`heldWhileAway`).
   What the user plays from the system's media controls plays on in the background as with sound only. `PlaybackHost` is the
-  platform's part: the activity in the window is still started, so `AppVisibility` says "visible" there, and `MainActivity` tells a closed window
-  from one opened again by the activity being stopped. Wherever the player is left, the window goes too (`leavePlayer`). Its one button answers the question at the end
-  of an episode with "play". Sound only and the picture in picture window aren't on desktop, and iOS has no picture in picture: it takes that window's picture from its own player or a sample buffer layer,
+  platform's part: the activity in the window is still started, so `AppVisibility` says "visible" there, and `PipWindow` tells a closed window
+  from one opened again by the activity still being stopped a second later (opened from the lock screen, it is started a moment after the window goes). Android says nothing when the activity
+  finishes in the window, so the activity's end clears it. Wherever the player is left, the window goes too (`leavePlayer`). Its one button answers the question at the end
+  of an episode with "play". With the video off, ExoPlayer's buffer keeps what was
+  played back to the last key frame (`HeapCappedLoadControl`), or the picture could come back only by loading the stream again, with a gap in the sound (`SoundOnlySwitchTest`).
+  Sound only and the picture in picture window aren't on desktop, and iOS has no picture in picture: it takes that window's picture from its own player or a sample buffer layer,
   and mpv draws with OpenGL ES, which iOS ends an app for in the background.
 - Playback that goes on in the background needs no screen: `PlayerModel` needs none for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
   end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made
