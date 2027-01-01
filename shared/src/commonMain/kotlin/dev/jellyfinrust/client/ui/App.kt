@@ -138,6 +138,8 @@ fun App(graph: AppGraph) {
     val open: (BaseItemDto) -> Unit = { item -> routeFor(item)?.let(navigator::push) }
 
     val overscrollEffects by graph.settings.overscrollEffects.value.collectAsState()
+    val systemBatterySaver by graph.platform.systemBatterySaver.collectAsState()
+    val batterySaverActive by graph.batterySaverActive.collectAsState()
     val platformHasOverscroll = LocalOverscrollFactory.current != null // read outside the theme, which turns it off
     JellyfinTheme(overscrollEffects) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -210,8 +212,8 @@ fun App(graph: AppGraph) {
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )
-                            Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll, onOpen = { if (navigator.current === entry) navigator.push(it) })
-                            is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings)
+                            Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll, systemBatterySaver, onOpen = { if (navigator.current === entry) navigator.push(it) })
+                            is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings, systemBatterySaver)
                             is Route.Library -> LibraryScreen(
                                 route.name,
                                 // Coming back after playback, the played items are refreshed once its stop report is in.
@@ -269,6 +271,7 @@ fun App(graph: AppGraph) {
                                 onClose = { if (navigator.current === entry) navigator.pop() },
                                 swipeLevels = graph.platform.swipeLevels,
                                 onKeepScreenOn = { graph.platform.setKeepScreenOn(it) },
+                                batterySaver = batterySaverActive,
                             )
                         }
                         DownloadErrors(downloadActions, Modifier.align(Alignment.BottomCenter))

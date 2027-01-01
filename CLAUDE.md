@@ -80,6 +80,11 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   can't be seen (`PlatformServices.appVisible`), and at once when it is seen again. Meanwhile a download that plays in the background keeps its position
   only locally (`Connectivity.sparing`); its start and stop are still tried. On Android a stream holds a Wi-Fi lock only up to Android 13
   (`streamKeepsWifiAwake`): later versions ignore it with the screen off. It isn't known which older devices need it.
+  The battery saver (`SettingsStore.batterySaverMode`: as the device, on, off; `AppGraph.batterySaverActive` is what it comes to) reports the position
+  every minute instead of every 10 s (a pause, a seek and the end at once, as always), saves the library for offline use every 3 days at most instead of every 6 hours
+  (the first time as usual), and loads seek previews only when they are looked at. `PlatformServices.systemBatterySaver` is the device's own: told by Android and iOS,
+  asked for every 30 s on desktop (`DesktopBatterySaver.kt`; on Linux only where the kernel has a platform profile). Check on Android with
+  `adb shell cmd battery unplug`, `adb shell settings put global low_power 1` and, after it, `adb shell cmd battery reset`.
 - The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
   in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the
   player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's
@@ -90,7 +95,7 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   tells the server that no player is behind it, and the server answers with a `Sessions` message (what `GET /Sessions` lists) at once and after every change. Commands that arrive there are ignored. When nothing comes for 3 s (an older server, a lost connection)
   `HomeModel` asks `GET /Sessions` every 10 s until it does, and the connection is tried again after 2 to 30 s. The card changes only with what it shows; the position comes from `HomeModel.latest`. And "Continue here" sends that
   session `Pause`, starts from the position and tracks it reports then, and sends it `Stop`. The user waits for that answer on the loading screen, so
-  a session without a connection (`SupportsRemoteControl` and `SupportsMediaControl` in the session list) isn't asked: its last report counts at once, as it stands (at most a report's interval back), and it
+  a session without a connection (`SupportsRemoteControl` and `SupportsMediaControl` in the session list) isn't asked: its last report counts at once, as it stands (at most a report's interval back: 10 s, or a minute with the battery saver), and it
   gets only the `Stop`, which the server keeps for it. A connected device that doesn't answer in 2 s is gone: its last report counts too. The player that gives a playback away hears of it on the server's WebSocket (`playback/ServerCommands.kt`),
   open only while it plays and for up to 15 minutes of a pause. A stop also ends the sleep timer, and works while the player is locked or asks for the next episode. The taker's `Stop`
   has `takenOver=true`, and the server's message then names the taker (`TakenOverBy`): `AppGraph.takenOver` keeps that, outside the player, which is left, and `TakenOverDialog` shows it over the screen behind until it is read, something else is played or the user signs out. A server without these calls offers nothing, or only the last report.

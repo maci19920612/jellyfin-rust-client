@@ -15,6 +15,10 @@ import dev.jellyfinrust.client.player.mpv.MpvVideoSurface
 import dev.jellyfinrust.client.storage.AppDirs
 import dev.jellyfinrust.client.storage.desktopDataRoot
 import io.ktor.client.engine.HttpClientEngineFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
@@ -56,6 +60,11 @@ class DesktopPlatformServices(
         return true
     }
 
+    private val background = CoroutineScope(SupervisorJob())
+
+    /** Asked for only once somebody wants to know. */
+    override val systemBatterySaver: StateFlow<Boolean> by lazy { batterySaverState(background) }
+
     private val wakeLockDelegate = lazy { SerialDisplayWakeLock(DisplayWakeLockController(createDisplayWakeLock())) }
 
     override fun setKeepScreenOn(keepOn: Boolean) {
@@ -64,6 +73,7 @@ class DesktopPlatformServices(
     }
 
     override fun close() {
+        background.cancel()
         if (wakeLockDelegate.isInitialized()) wakeLockDelegate.value.close()
     }
 

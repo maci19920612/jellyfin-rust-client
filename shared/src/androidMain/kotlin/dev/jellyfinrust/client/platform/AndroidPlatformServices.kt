@@ -1,10 +1,14 @@
 package dev.jellyfinrust.client.platform
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import java.io.File
 import android.os.Build
+import android.os.PowerManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -67,6 +71,8 @@ class AndroidPlatformServices(
     override val onScreen: Boolean get() = visibility.visible
     override val appVisible: StateFlow<Boolean> = visibility.state
 
+    override val systemBatterySaver: StateFlow<Boolean> = batterySaver(context.applicationContext)
+
     /**
      * In a debuggable build, a file `debug-sleep-minute-ms` in the app's private files sets the length of a
      * sleep-timer "minute" in ms, to test the timer in seconds. Release builds always use 60 s.
@@ -122,4 +128,19 @@ class AndroidPlatformServices(
             modifier = modifier,
         )
     }
+}
+
+/** The device's battery saver, followed for as long as the app lives. */
+private fun batterySaver(context: Context): StateFlow<Boolean> {
+    val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val state = MutableStateFlow(false)
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            state.value = power.isPowerSaveMode
+        }
+    }
+    // Only the system can send it, so the receiver needs no protection from other apps.
+    context.registerReceiver(receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+    state.value = power.isPowerSaveMode // after it began to listen, so that no change is missed
+    return state
 }

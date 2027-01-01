@@ -42,6 +42,9 @@ interface PlatformServices {
     /** Whether the app can be seen: false while it is in the background or the screen is off. Always true on desktop. */
     val appVisible: StateFlow<Boolean> get() = AlwaysVisible
 
+    /** Whether the device's own battery saver (low power mode) is on; false where the system doesn't tell. */
+    val systemBatterySaver: StateFlow<Boolean> get() = NoBatterySaver
+
     /** The length of a minute for the sleep timer's menu; only debug builds change it, to test the timer in seconds. */
     val sleepMinuteMs: Long get() = 60_000L
 
@@ -78,3 +81,4 @@ interface PlatformServices {
 }
 
 private val AlwaysVisible: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+private val NoBatterySaver: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()

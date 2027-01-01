@@ -6,6 +6,7 @@ import dev.jellyfinrust.client.data.db.KeyValueEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -52,7 +53,7 @@ class LibrarySync(
 
     /**
      * Saves the library each time the server is reachable for a signed-in [owner] (server and user),
-     * at most once per [INTERVAL_MS] each. A run cut short (the server went away) is tried again the
+     * at most once per [INTERVAL_MS] each, or per [BATTERY_SAVER_INTERVAL_MS] while [batterySaver] is on. A run cut short (the server went away) is tried again the
      * next time it comes back.
      */
     fun start(
@@ -63,12 +64,14 @@ class LibrarySync(
         clock: () -> Long,
         /** How long the first run after start or sign-in waits once the server is reachable: the start-up and the first screen come first. */
         startDelayMs: Long = START_DELAY_MS,
+        /** Puts off the next run, but not for good (the user may leave it on), and not the first: without it nothing is there offline. */
+        batterySaver: StateFlow<Boolean> = MutableStateFlow(false),
     ) {
         scope.launch {
             var waitedFor: Pair<String, String>? = null // the owner whose first run has had its wait
-            combine(owner, connection) { who, state -> who to (state == ConnectionState.Online) }
+            combine(owner, connection, batterySaver) { who, state, saving -> Triple(who, state == ConnectionState.Online, saving) }
                 .distinctUntilChanged()
-                .collectLatest { (who, online) ->
+                .collectLatest { (who, online, saving) ->
                     if (who == null) {
                         waitedFor = null // signing back in is a new start; going offline is not
                         return@collectLatest
@@ -76,7 +79,7 @@ class LibrarySync(
                     if (!online) return@collectLatest
                     val key = "librarySync:${who.first}:${who.second}"
                     val last = lastRuns.get(key)?.toLongOrNull()
-                    if (last != null && clock() - last < INTERVAL_MS) return@collectLatest
+                    if (last != null && clock() - last < if (saving) BATTERY_SAVER_INTERVAL_MS else INTERVAL_MS) return@collectLatest
                     try {
                         if (waitedFor != who) {
                             delay(startDelayMs)
@@ -95,6 +98,7 @@ class LibrarySync(
 
     companion object {
         const val INTERVAL_MS = 6 * 60 * 60 * 1000L
+        const val BATTERY_SAVER_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000L
         const val START_DELAY_MS = 20_000L
         const val PAUSE_MS = 50L
     }

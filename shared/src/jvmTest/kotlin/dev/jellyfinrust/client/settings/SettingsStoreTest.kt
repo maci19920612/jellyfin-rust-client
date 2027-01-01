@@ -88,4 +88,36 @@ class SettingsStoreTest {
         runCurrent()
         assertEquals(AfterEpisode.Ask, store.afterEpisode.value.value)
     }
+
+    @Test
+    fun batterySaverModeDefaultsToFollowSystemAndPersistsChoices() = runTest {
+        val initial = SettingsStore(dao, this)
+        initial.load()
+        assertEquals(BatterySaverMode.FollowSystem, initial.batterySaverMode.value.value)
+
+        for (mode in BatterySaverMode.entries) {
+            val store = SettingsStore(dao, this)
+            store.batterySaverMode.set(mode)
+            assertEquals(mode, store.batterySaverMode.value.value)
+            runCurrent()
+            val restarted = SettingsStore(dao, this)
+            restarted.load()
+            assertEquals(mode, restarted.batterySaverMode.value.value)
+        }
+
+        dao.values["setting:batterySaverMode"] = "UltraTurbo"
+        val fallback = SettingsStore(dao, this)
+        fallback.load()
+        assertEquals(BatterySaverMode.FollowSystem, fallback.batterySaverMode.value.value)
+    }
+
+    @Test
+    fun effectiveBatterySaverCombinesSettingWithSystemState() {
+        assertEquals(false, isBatterySaverActive(BatterySaverMode.FollowSystem, systemActive = false))
+        assertEquals(true, isBatterySaverActive(BatterySaverMode.FollowSystem, systemActive = true))
+        assertEquals(true, isBatterySaverActive(BatterySaverMode.On, systemActive = false))
+        assertEquals(true, isBatterySaverActive(BatterySaverMode.On, systemActive = true))
+        assertEquals(false, isBatterySaverActive(BatterySaverMode.Off, systemActive = false))
+        assertEquals(false, isBatterySaverActive(BatterySaverMode.Off, systemActive = true))
+    }
 }

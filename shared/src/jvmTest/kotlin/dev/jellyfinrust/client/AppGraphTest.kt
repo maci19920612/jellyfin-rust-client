@@ -12,6 +12,7 @@ import dev.jellyfinrust.client.download.DownloadBackground
 import dev.jellyfinrust.client.download.DownloadEnded
 import dev.jellyfinrust.client.download.DownloadStatus
 import dev.jellyfinrust.client.settings.AfterEpisode
+import dev.jellyfinrust.client.settings.BatterySaverMode
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.MockServer
 import dev.jellyfinrust.client.testing.downloadRow
@@ -290,6 +291,30 @@ class AppGraphTest {
         withTimeout(5_000) { while (platform.capabilityThreads.isEmpty()) delay(10) }
         // Warmed before the first play asks for them, so playing never waits for the list.
         assertTrue(platform.capabilityThreads.none { it == caller }, platform.capabilityThreads.toString())
+        scope.cancel()
+    }
+
+    @Test
+    fun batterySaverActiveReactsLiveToSystemAndSettingChanges() = runBlocking {
+        val systemBatterySaver = MutableStateFlow(false)
+        val platform = FakePlatformServices(systemBatterySaver = systemBatterySaver)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(platform, scope, createHttpClient(MockServer().engine))
+        assertFalse(graph.batterySaverActive.value)
+
+        systemBatterySaver.value = true
+        withTimeout(2_000) { while (!graph.batterySaverActive.value) delay(10) }
+        assertTrue(graph.batterySaverActive.value)
+
+        graph.settings.batterySaverMode.set(BatterySaverMode.Off)
+        withTimeout(2_000) { while (graph.batterySaverActive.value) delay(10) }
+        assertFalse(graph.batterySaverActive.value)
+
+        graph.settings.batterySaverMode.set(BatterySaverMode.On)
+        systemBatterySaver.value = false
+        withTimeout(2_000) { while (!graph.batterySaverActive.value) delay(10) }
+        assertTrue(graph.batterySaverActive.value)
+
         scope.cancel()
     }
 }
