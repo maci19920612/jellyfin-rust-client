@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.library
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.isServersWord
 import dev.jellyfinrust.client.data.ItemsByIdSource
 import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.LoadedPages
@@ -126,15 +127,19 @@ class LibraryModel(
     /**
      * Swiped down: checks the server first, also when it is known to be offline, then puts its first
      * page in place of the grid's items; the rest is paged in again from there. What is shown stays
-     * until then, and if the refresh fails. Paging goes on meanwhile: a page still on its way is
-     * dropped when the list is replaced, and arrives as ever when the refresh fails.
+     * until then, and if the refresh fails (but see [hidesServersWord]). What is on its way meanwhile is
+     * dropped when the list is replaced, and arrives as ever when the refresh fails, with one exception:
+     * when the server doesn't answer the check, the first page and the pages shown from the saved copy
+     * are not waited for any longer, and are asked for again once the server is back.
      */
     fun refresh() {
         if (pulled.value) return
         pulled.value = true
         scope.launch {
+            var reachable = false
             try {
-                if (!checkServer()) throw unreachable()
+                reachable = checkServer()
+                if (!reachable) throw unreachable()
                 val upTo = changes.mark()
                 beforeRefresh()
                 val page = fromServer.page(libraryId, collectionType, 0, LibraryRepository.PAGE_SIZE)
@@ -142,20 +147,32 @@ class LibraryModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (fetchJob?.isActive == true) {
+                if (hidesServersWord(e)) {
+                    fetchJob?.cancel()
+                    showError(e)
+                    return@launch
+                }
+                if (!reachable && fetchJob?.isActive == true) { // it may hang on a dead connection
                     fetchJob?.cancel()
                     pagesLoad.value = LoadStatus.Failed
                 }
-                // An error only where nothing is on screen, and no first page on its way to it.
-                current.update {
-                    when {
-                        it.items.isEmpty() && !it.endReached && !it.loadingMore -> it.copy(error = e.message ?: COULD_NOT_LOAD)
-                        pages.isEmpty && it.loadingMore -> it.copy(loadingMore = false, error = e.message ?: COULD_NOT_LOAD)
-                        else -> it
-                    }
-                }
+                // An error only where nothing is on screen, and the first page is not on its way.
+                if (pages.isEmpty && fetchJob?.isActive != true) showError(e)
             }
         }.invokeOnCompletion { pulled.value = false }
+    }
+
+    /** Whether only saved pages are shown although the server says the library is gone or moved ([isServersWord]). */
+    private suspend fun hidesServersWord(e: Exception) =
+        pages.onlySaved && e.isServersWord() && checkServer() && pages.onlySaved // a page may have arrived during the check
+
+    /** Shows [e] in place of the pages. */
+    private fun showError(e: Exception) {
+        pageJob?.cancel()
+        watched?.cancel()
+        pages = LoadedPages(LibraryRepository.PAGE_SIZE)
+        current.update { LibraryState(error = e.message ?: COULD_NOT_LOAD, available = it.available) }
+        pagesLoad.value = LoadStatus.Failed
     }
 
     /** Starts the grid over with [first], which has every watch state changed [upTo] there. */
@@ -163,7 +180,7 @@ class LibraryModel(
         fetchJob?.cancel()
         pageJob?.cancel()
         watched?.cancel()
-        pages = LoadedPages(LibraryRepository.PAGE_SIZE).apply { put(0, first, fresh = true) }
+        pages = pages.startOver(first)
         val list = pages.list()
         pagesLoad.value = LoadStatus.Loaded
         // What is available offline is not from the pages: it goes on its own when the app is online.
@@ -222,8 +239,9 @@ class LibraryModel(
                 throw e
             } catch (e: Exception) {
                 ensureActive()
-                if (target.isEmpty) current.update { it.copy(loadingMore = false, error = e.message ?: COULD_NOT_LOAD) }
-                pagesLoad.value = LoadStatus.Failed
+                val hidden = hidesServersWord(e)
+                ensureActive() // the list may have been replaced during the check
+                if (target.isEmpty || hidden) showError(e) else pagesLoad.value = LoadStatus.Failed
             }
         }
     }

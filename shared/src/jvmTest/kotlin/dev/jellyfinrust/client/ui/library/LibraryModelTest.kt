@@ -980,6 +980,113 @@ class LibraryModelTest {
     }
 
     @Test
+    fun whatTheServerSaysOfTheLibraryIsNotHiddenByItsSavedPages() = runTest {
+        for (word in listOf(ApiException.NotFound(), ApiException.ServerMoved("http://new"))) {
+            val m = savedModel(source = { _, _, _, _ -> throw word }, saved = savedOf(all), available = MutableStateFlow(listOf(all[3])))
+            runCurrent()
+            assertEquals(emptyList(), m.state.value.items)
+            assertEquals(word.message, m.state.value.error)
+            assertEquals(listOf(all[3]), m.state.value.available)
+            m.dispose()
+        }
+    }
+
+    @Test
+    fun aProxyThatAnswersForAServerThatIsDownLeavesTheSavedPages() = runTest {
+        val m = savedModel(source = { _, _, _, _ -> throw ApiException.NotFound() }, saved = savedOf(all), checkServer = { false })
+        runCurrent()
+        assertEquals(all.take(50), m.state.value.items)
+        assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun pagesTheServerGaveStayWhenALaterOneIsNotFound() = runTest {
+        val m = savedModel(
+            source = { _, _, start, limit -> if (start > 0) throw ApiException.NotFound(); ItemsResult(all.take(limit), all.size, 0) },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        assertEquals(all.take(100), m.state.value.items)
+        assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun aSwipeThatLearnsTheLibraryIsGoneShowsIt() = runTest {
+        val m = LibraryModel(
+            { _, _, _, _ -> awaitCancellation() }, "l1", "movies", StandardTestDispatcher(testScheduler),
+            fromServer = { _, _, _, _ -> throw ApiException.NotFound() }, saved = savedOf(all),
+        )
+        runCurrent()
+        m.refresh()
+        runCurrent()
+        assertEquals(emptyList(), m.state.value.items)
+        assertEquals("Not found on the server", m.state.value.error)
+    }
+
+    @Test
+    fun aPageThatArrivesWhileASwipeChecksAnErrorStays() = runTest {
+        val page = CompletableDeferred<Unit>()
+        val secondCheck = CompletableDeferred<Boolean>()
+        var checks = 0
+        val m = LibraryModel(
+            { _, _, start, limit -> page.await(); ItemsResult(all.drop(start).take(limit), all.size, start) },
+            "l1", "movies", StandardTestDispatcher(testScheduler),
+            fromServer = { _, _, _, _ -> throw ApiException.NotFound() }, saved = savedOf(all),
+            checkServer = { if (++checks == 1) true else secondCheck.await() },
+        )
+        runCurrent()
+        m.refresh()
+        runCurrent()
+        page.complete(Unit)
+        runCurrent()
+        secondCheck.complete(true)
+        runCurrent()
+        assertEquals(2, checks)
+        assertEquals(all.take(50), m.state.value.items)
+        assertNull(m.state.value.error)
+    }
+
+    @Test
+    fun aSwipeKeepsWhatNewItemsPushToAPageThatDoesNotAnswer() = runTest {
+        val updated = listOf(movie("new1"), movie("new2")) + all
+        var hangs = true
+        val m = LibraryModel(
+            { _, _, start, limit -> if (hangs) awaitCancellation(); ItemsResult(updated.drop(start).take(limit), updated.size, start) },
+            "l1", "movies", StandardTestDispatcher(testScheduler),
+            fromServer = { _, _, start, limit -> ItemsResult(updated.drop(start).take(limit), updated.size, start) },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.refresh()
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        assertEquals(updated.take(102).map { it.id }, m.ids())
+    }
+
+    @Test
+    fun aSwipeThatFailsByItselfLeavesTheRefreshOfTheSavedPagesRunning() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val fresh = all.map { it.copy(name = "Fresh ${it.id}") }
+        val m = LibraryModel(
+            { _, _, start, limit -> gate.await(); ItemsResult(fresh.drop(start).take(limit), fresh.size, start) },
+            "l1", "movies", StandardTestDispatcher(testScheduler),
+            fromServer = { _, _, _, _ -> throw ApiException.Http(500) }, saved = savedOf(all),
+        )
+        runCurrent()
+        m.refresh()
+        runCurrent()
+        assertEquals(all.take(50), m.state.value.items)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(fresh.take(50), m.state.value.items)
+    }
+
+    @Test
     fun libraryShrunkBehindLoadedTailDropsTailPagesWithoutFetchingThem() = runTest {
         val gate0 = CompletableDeferred<Unit>()
         val shrunk = all.take(40)
