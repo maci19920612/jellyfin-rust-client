@@ -33,6 +33,8 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dev.jellyfinrust.client.playback.SegmentAction
+import dev.jellyfinrust.client.playback.SegmentKind
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.settings.SettingsStore
 import dev.jellyfinrust.client.testing.FakeKeyValueDao
@@ -151,7 +153,7 @@ class SettingsScreenUiTest {
         }
         check(AfterEpisode.entries.map(::tag))
         details = false
-        check(listOf("settings.afterEpisode", "settings.experimental"))
+        check(listOf("settings.afterEpisode", "settings.skip", "settings.experimental"))
     }
 
     @Test
@@ -173,7 +175,40 @@ class SettingsScreenUiTest {
     fun onlyTheSettingsScreensHaveANameForTheBar() {
         assertEquals("Settings", settingsTitle(Route.Settings))
         assertEquals("When an episode ends", settingsTitle(Route.AfterEpisodeSetting))
+        assertEquals("Skip intros and credits", settingsTitle(Route.SkipSettings))
+        assertEquals(listOf("Intros", "Credits", "Recaps", "Previews", "Commercials"), SegmentKind.entries.map { settingsTitle(Route.SkipSetting(it)) })
         assertEquals("Experimental", settingsTitle(Route.ExperimentalSettings))
         for (other in listOf(Route.Home, Route.Downloads, Route.Movie("m1"), Route.Player("m1"))) assertEquals(null, settingsTitle(other))
+    }
+
+    @Test
+    fun theSkipRowOpensARowForEachKindThatSaysWhatItIsSetTo() = runComposeUiTest {
+        val opened = mutableListOf<Route>()
+        var details by mutableStateOf(false)
+        setContent { JellyfinTheme { if (details) SettingDetailsScreen(Route.SkipSettings, settings, onOpen = { opened += it }) else SettingsScreen(settings, onOpen = { opened += it }) } }
+        onNodeWithTag("settings.skip").performClick()
+        details = true
+        waitForIdle()
+        val at = mapOf(SegmentKind.Intro to "Show a button", SegmentKind.Credits to "Show a button", SegmentKind.Recap to "Do nothing", SegmentKind.Preview to "Do nothing", SegmentKind.Commercial to "Do nothing")
+        val names = listOf("Intros", "Credits", "Recaps", "Previews", "Commercials")
+        SegmentKind.entries.forEachIndexed { i, kind -> onNodeWithTag("settings.skip.$kind").assertTextEquals(names[i], at.getValue(kind)) }
+        runOnIdle { settings.segmentAction(SegmentKind.Recap).set(SegmentAction.Skip) }
+        onNodeWithTag("settings.skip.Recap").assertTextEquals("Recaps", "Skip automatically")
+        onNodeWithTag("settings.skip.Recap").performClick()
+        assertEquals(listOf<Route>(Route.SkipSettings, Route.SkipSetting(SegmentKind.Recap)), opened)
+    }
+
+    @Test
+    fun aKindHasThreeChoicesOfItsOwn() = runComposeUiTest {
+        setContent { JellyfinTheme { SettingDetailsScreen(Route.SkipSetting(SegmentKind.Intro), settings) } }
+        onNodeWithTag("settings.skip.Intro.Button").assertIsSelected()
+        for (action in listOf(SegmentAction.Skip, SegmentAction.Nothing, SegmentAction.Button)) {
+            val row = onNodeWithTag("settings.skip.Intro.$action")
+            row.requestFocus()
+            row.performKeyInput { pressKey(Key.Enter) }
+            row.assertIsSelected()
+            assertEquals(action, settings.segmentAction(SegmentKind.Intro).value.value)
+            assertEquals(SegmentAction.Button, settings.segmentAction(SegmentKind.Credits).value.value)
+        }
     }
 }

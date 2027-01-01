@@ -2,6 +2,9 @@ package dev.jellyfinrust.client.settings
 
 import dev.jellyfinrust.client.data.db.KeyValueDao
 import dev.jellyfinrust.client.data.db.KeyValueEntity
+import dev.jellyfinrust.client.playback.SegmentAction
+import dev.jellyfinrust.client.playback.SegmentKind
+import dev.jellyfinrust.client.playback.defaultAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +30,13 @@ class SettingsStore(
 
     val afterEpisode: Setting<AfterEpisode> =
         setting("afterEpisode", AfterEpisode.PlayNext, read = { name -> AfterEpisode.entries.firstOrNull { it.name == name } }, write = { it.name })
+
+    private val segmentActions: Map<SegmentKind, Setting<SegmentAction>> = SegmentKind.entries.associateWith { kind ->
+        setting("segment$kind", defaultAction(kind), read = { name -> SegmentAction.entries.firstOrNull { it.name == name } }, write = { it.name })
+    }
+
+    /** What the player does with the intros, the credits and so on: one setting for each kind. */
+    fun segmentAction(kind: SegmentKind): Setting<SegmentAction> = segmentActions.getValue(kind)
 
     /** Whether lists and scrolling screens stretch, glow or bounce at their end, as the platform does it. */
     val overscrollEffects: Setting<Boolean> = setting("overscrollEffects", false, read = String::toBooleanStrictOrNull, write = Boolean::toString)

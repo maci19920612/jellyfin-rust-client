@@ -217,4 +217,43 @@ class SkipButtonUiTest {
         onNodeWithTag("player.skip").assertDoesNotExist()
         assertEquals(0f, lifts.last())
     }
+
+    @Test
+    fun anAutomaticSkipIsToldAndCanBeUndone() = runComposeUiTest {
+        ui = ui.copy(skip = null)
+        show()
+        ui = ui.copy(skip = intro.copy(done = true))
+        waitForIdle()
+        onNodeWithTag("player.skip").assertTextEquals("Intro skipped").assertHasNoClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        onNodeWithTag("player.skip.undo").assertTextEquals("Undo").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        onNodeWithTag("player.skip.undo").performTouchInput { click() }
+        waitForIdle()
+        assertEquals(listOf<PlayerAction>(PlayerAction.UndoSkip), actions)
+        assertFalse(ui.controlsVisible)
+        onNodeWithTag("player.skip.undo").requestFocus()
+        onNodeWithTag("player.skip.undo").performKeyInput { pressKey(Key.Enter) }
+        assertEquals(2, actions.size)
+        // The button takes its place, and the player's keys still work.
+        ui = ui.copy(skip = intro)
+        waitForIdle()
+        onNodeWithTag("player.skip.undo").assertDoesNotExist()
+        onNodeWithTag("player.skip").assertTextEquals("Skip intro")
+        onNodeWithTag("screen.player").assertIsFocused()
+        ui = ui.copy(skip = intro.copy(done = true), locked = true)
+        waitForIdle()
+        onNodeWithTag("player.skip.undo").assertDoesNotExist()
+    }
+
+    @Test
+    fun theUndoButtonHasRoomOnASmallPhoneWithLargeFonts() = runComposeUiTest {
+        window = DpSize(320.dp, 568.dp)
+        fontScale = 2f
+        ui = ui.copy(skip = SkipPrompt(SegmentKind.Commercial, done = true))
+        show()
+        val undo = bounds("player.skip.undo")
+        val label = bounds("player.skip")
+        val screen = bounds("screen.player")
+        assertTrue(undo.right <= screen.right && undo.right - undo.left >= 48.dp && label.right <= undo.left && label.left >= screen.left, "$label $undo in $screen")
+    }
 }

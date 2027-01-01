@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.ui.navigation
 
 import androidx.compose.runtime.mutableStateListOf
 import dev.jellyfinrust.client.playback.RemotePlayback
+import dev.jellyfinrust.client.playback.SegmentKind
 
 /** Where the app can go. */
 sealed interface Route {
@@ -16,6 +17,9 @@ sealed interface Route {
     /** The screen of one setting, or of a group of them, opened from [Settings]. */
     sealed interface SettingDetails : Route
     data object AfterEpisodeSetting : SettingDetails
+    /** What to skip: a row for each kind of segment, which opens its [SkipSetting]. */
+    data object SkipSettings : SettingDetails
+    data class SkipSetting(val kind: SegmentKind) : SettingDetails
     /** The settings that are still being tried out, a switch each. */
     data object ExperimentalSettings : SettingDetails
     /** [restart] starts from 0:00 instead of the resume point; [from] continues the playback of another device, which stops. */

@@ -43,6 +43,8 @@ import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.PulledPastTheEnd
+import dev.jellyfinrust.client.playback.SegmentAction
+import dev.jellyfinrust.client.playback.SegmentKind
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
 import io.ktor.client.engine.mock.respond
@@ -668,6 +670,21 @@ class AppUiTest {
         assertEquals(AfterEpisode.Ask, graph.settings.afterEpisode.value.value)
         onNodeWithTag("settings.afterEpisode.Exit").requestFocus().performKeyInput { pressKey(Key.Enter) }
         assertEquals(AfterEpisode.Exit, graph.settings.afterEpisode.value.value)
+    }
+
+    @Test
+    fun aKindOfSegmentIsSetTwoScreensBehindTheSettings() = runComposeUiTest {
+        openSettings { 1000.dp }
+        for ((tag, title) in listOf("settings.skip" to "Skip intros and credits", "settings.skip.Intro" to "Intros")) {
+            onNodeWithTag(tag).performClick()
+            waitForIdle()
+            onNodeWithTag("screen.title").assertTextEquals(title)
+            mainClock.advanceTimeBy(500) // later than a double click
+        }
+        onNodeWithTag("settings.skip.Intro.Skip").performClick()
+        assertEquals(SegmentAction.Skip, graph.settings.segmentAction(SegmentKind.Intro).value.value)
+        onNodeWithTag("nav.back").performClick()
+        onNodeWithTag("settings.skip.Intro").assertTextEquals("Intros", "Skip automatically")
     }
 
     @Test

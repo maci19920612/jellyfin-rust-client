@@ -14,6 +14,8 @@ import kotlinx.serialization.json.jsonObject
 import dev.jellyfinrust.client.playback.ARTWORK_MAX_BYTES
 import dev.jellyfinrust.client.playback.NowPlayingStatus
 import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.SegmentAction
+import dev.jellyfinrust.client.playback.SegmentKind
 import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
@@ -138,6 +140,10 @@ class PlayerWiringTest {
         withTimeout(5_000) { model.ui.first { it.title == "Test Movie" } }
         player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 20_000, durationMs = 60_000)
         withTimeout(5_000) { model.ui.first { it.skip?.label == "Skip intro" } }
+        graph.settings.segmentAction(SegmentKind.Intro).set(SegmentAction.Skip)
+        player.state.value = player.state.value.copy(positionMs = 20_250)
+        withTimeout(5_000) { model.ui.first { it.skip?.label == "Intro skipped" } }
+        assertTrue("seekTo=40000" in player.calls)
         withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
         scope.cancel()
     }

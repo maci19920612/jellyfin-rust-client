@@ -2,6 +2,9 @@ package dev.jellyfinrust.client.settings
 
 import dev.jellyfinrust.client.data.db.KeyValueDao
 import dev.jellyfinrust.client.data.db.KeyValueEntity
+import dev.jellyfinrust.client.playback.SegmentAction
+import dev.jellyfinrust.client.playback.SegmentKind
+import dev.jellyfinrust.client.playback.defaultAction
 import dev.jellyfinrust.client.testing.FakeKeyValueDao
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -87,5 +90,22 @@ class SettingsStoreTest {
         store.afterEpisode.set(AfterEpisode.Ask)
         runCurrent()
         assertEquals(AfterEpisode.Ask, store.afterEpisode.value.value)
+    }
+
+    @Test
+    fun eachKindOfSegmentHasItsOwnSettingWhichIsThereAfterARestart() = runTest {
+        val first = SettingsStore(dao, this).apply { load() }
+        for (kind in SegmentKind.entries) assertEquals(defaultAction(kind), first.segmentAction(kind).value.value)
+        val chosen = SegmentKind.entries.associateWith { SegmentAction.entries[(it.ordinal + 1) % 3] }
+        chosen.forEach { (kind, action) ->
+            first.segmentAction(kind).set(action)
+            assertEquals(action, first.segmentAction(kind).value.value)
+        }
+        runCurrent()
+        val restarted = SettingsStore(dao, this).apply { load() }
+        assertEquals(chosen, SegmentKind.entries.associateWith { restarted.segmentAction(it).value.value })
+        dao.values.keys.toList().forEach { dao.values[it] = "SkipTwice" }
+        val odd = SettingsStore(dao, this).apply { load() }
+        for (kind in SegmentKind.entries) assertEquals(defaultAction(kind), odd.segmentAction(kind).value.value)
     }
 }

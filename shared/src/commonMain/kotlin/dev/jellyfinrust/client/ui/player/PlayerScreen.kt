@@ -183,7 +183,7 @@ fun PlayerContent(
     // the user focused stays focused, and an open audio or subtitle menu holds the focus itself.
     var focusInside by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.previous == null, ui.next == null, ui.skip == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
+    LaunchedEffect(ui.previous == null, ui.next == null, ui.skip == null, ui.skip?.done) { if (!focusInside && !menuOpen) focus.requestFocus() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableStateOf(0) }
     var skipHeight by remember { mutableStateOf(0) }
@@ -278,7 +278,7 @@ fun PlayerContent(
         if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
         // Before the controls: the seek bar's preview is drawn over it.
         SkipButton(
-            ui.skip, skipTouches, onSkip = { onAction(PlayerAction.SkipSegment) },
+            ui.skip, skipTouches, onSkip = { onAction(PlayerAction.SkipSegment) }, onUndo = { onAction(PlayerAction.UndoSkip) },
             Modifier.align(Alignment.BottomEnd).padding(bottom = if (showControls) with(LocalDensity.current) { controlsHeight.toDp() } else 0.dp)
                 .onSizeChanged { skipHeight = it.height }.onFocusChanged { skipFocused = it.hasFocus },
         )

@@ -12,7 +12,7 @@ enum class SegmentKind(val wire: String) {
 }
 
 /** What the player does with a kind of segment. */
-enum class SegmentAction { Button, Nothing }
+enum class SegmentAction { Button, Skip, Nothing }
 
 /** As in the web player. */
 fun defaultAction(kind: SegmentKind): SegmentAction = when (kind) {

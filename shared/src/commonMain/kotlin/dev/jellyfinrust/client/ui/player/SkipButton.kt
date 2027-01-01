@@ -49,37 +49,55 @@ internal class SkipTouches {
 }
 
 /**
- * The button that skips what plays ([SkipPrompt.label]), and nothing without a [prompt]. Its place is always there and is a live region:
- * screen readers announce what appears in one, not one that appears.
+ * The button that skips what plays ([SkipPrompt.label]), or for a moment that it was skipped with a button to undo it; nothing without a [prompt].
+ * The place of the label is always there and is a live region: screen readers announce what appears in one, not one that appears.
  */
 @Composable
-internal fun SkipButton(prompt: SkipPrompt?, touches: SkipTouches, onSkip: () -> Unit, modifier: Modifier = Modifier) {
-    var focused by remember(prompt == null) { mutableStateOf(false) }
-    val button = if (prompt == null) Modifier else Modifier
-        .padding(horizontal = 24.dp, vertical = 12.dp)
-        .skipTouches(touches)
+internal fun SkipButton(prompt: SkipPrompt?, touches: SkipTouches, onSkip: () -> Unit, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        if (prompt == null) modifier else modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val look = when {
+            prompt == null -> Modifier
+            prompt.done -> Modifier.clip(SHAPE).background(BACKGROUND)
+            else -> Modifier.pressable(touches, onSkip)
+        }
+        Box(
+            // Merged only while there is a label: empty, it must be no stop for a screen reader.
+            Modifier.weight(1f, fill = false).then(look)
+                .semantics(mergeDescendants = prompt != null) { liveRegion = LiveRegionMode.Polite }.testTag("player.skip"),
+        ) {
+            if (prompt != null) Label(prompt.label, icon = !prompt.done)
+        }
+        if (prompt?.done == true) Box(Modifier.pressable(touches, onUndo).testTag("player.skip.undo")) { Label("Undo", icon = false) }
+    }
+}
+
+@Composable
+private fun Label(text: String, icon: Boolean) {
+    Row(
+        Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text, color = Color.White, style = MaterialTheme.typography.titleSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("player.skip.label"),
+        )
+        if (icon) Icon(AppIcons.SkipNext, contentDescription = null, tint = Color.White)
+    }
+}
+
+/** The look and the press of a button over the picture; the border says where the focus is. */
+@Composable
+private fun Modifier.pressable(touches: SkipTouches, onClick: () -> Unit): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return skipTouches(touches)
         .onFocusChanged { focused = it.isFocused }
         .clip(SHAPE)
         .background(BACKGROUND)
         .border(if (focused) 3.dp else 1.dp, Color.White.copy(alpha = if (focused) 1f else 0.6f), SHAPE)
-        .clickable(role = Role.Button, onClick = onSkip)
-    Box(
-        // Merged only while there is a label: empty, it must be no stop for a screen reader.
-        modifier.then(button).semantics(mergeDescendants = prompt != null) { liveRegion = LiveRegionMode.Polite }.testTag("player.skip"),
-    ) {
-        if (prompt != null) {
-            Row(
-                Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    prompt.label, color = Color.White, style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("player.skip.label"),
-                )
-                Icon(AppIcons.SkipNext, contentDescription = null, tint = Color.White)
-            }
-        }
-    }
+        .clickable(role = Role.Button, onClick = onClick)
 }
 
 /** Notes the touches and clicks that begin here, and keeps those that move from being a press: a swipe that starts here doesn't skip. */

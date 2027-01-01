@@ -75,6 +75,35 @@ class SkipSegmentsTest {
             listOf("Skip intro", "Skip credits", "Skip recap", "Skip preview", "Skip commercial"),
             listOf(SegmentKind.Intro, SegmentKind.Credits, SegmentKind.Recap, SegmentKind.Preview, SegmentKind.Commercial).map { SkipPrompt(it).label },
         )
+        assertEquals("Intro skipped", SkipPrompt(SegmentKind.Intro, done = true).label)
         assertEquals("Next episode", SkipPrompt(SegmentKind.Credits, toNextEpisode = true).label)
+    }
+
+    @Test
+    fun whatIsSkippedAutomaticallyGoesOnceAndHasTheButtonAfterThat() {
+        fun auto(done: List<MediaSegment>) = skippableAt(listOf(intro), 20_000, length, { SegmentAction.Skip }, done)
+        assertEquals(Skippable(intro, toMs = 40_000, endsPlayback = false, automatic = true), auto(emptyList()))
+        assertEquals(false, auto(listOf(intro))?.automatic)
+        // The server has looked again since, and found it a moment later.
+        assertEquals(false, auto(listOf(intro.copy(startMs = 10_400, endMs = 40_200)))?.automatic)
+        assertEquals(true, auto(listOf(intro.copy(kind = SegmentKind.Recap)))?.automatic)
+    }
+
+    @Test
+    fun aSegmentOfOneSecondIsSkippedAutomaticallyAndAShorterOneIsNot() {
+        fun auto(endMs: Long) = skippableAt(listOf(MediaSegment(SegmentKind.Commercial, 0, endMs)), 500, length, { SegmentAction.Skip })
+        assertEquals(1_000, auto(1_000)?.toMs)
+        assertNull(auto(999))
+    }
+
+    @Test
+    fun whatIsSkippedAutomaticallyComesBeforeAButton() {
+        val commercial = MediaSegment(SegmentKind.Commercial, 15_000, 30_000)
+        val action = { kind: SegmentKind -> if (kind == SegmentKind.Commercial) SegmentAction.Skip else SegmentAction.Button }
+        fun at(positionMs: Long, done: List<MediaSegment> = emptyList()) = skippableAt(listOf(intro, commercial), positionMs, length, action, done)?.segment
+        assertEquals(intro, at(14_000))
+        assertEquals(commercial, at(15_000))
+        assertEquals(intro, at(15_000, done = listOf(commercial)))
+        assertEquals(intro, at(30_000))
     }
 }
