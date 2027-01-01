@@ -118,4 +118,36 @@ class LoadedPagesTest {
         }
         assertEquals(listOf(1, 2, 3, 4), pages.ids())
     }
+
+    @Test
+    fun pushedItemsStayWhenThePagesAreAskedForAgain() {
+        val pages = LoadedPages(limit = 4)
+        pages.put(0, page(1..4, 8), fresh = false)
+        pages.put(4, page(5..8, 8), fresh = false)
+        pages.putIds(0, listOf(90, 1, 2, 3), total = 9, fresh = true)
+        pages.expire()
+        assertEquals(listOf(90, 1, 2, 3, 4, 5, 6, 7, 8), pages.ids())
+    }
+
+    @Test
+    fun pushedItemsStayWhenAnotherTotalStartsThePagesOver() {
+        val pages = LoadedPages(limit = 2)
+        for (start in 0..4 step 2) pages.put(start, page(start + 1..start + 2, 6), fresh = false)
+        pages.putIds(0, listOf(90, 1), total = 7, fresh = true)
+        pages.putIds(2, listOf(2, 3), total = 7, fresh = true) // 4 is pushed to the third page
+        pages.putIds(0, listOf(91, 90), total = 8, fresh = true) // one more: the second page is to be asked for again
+        assertEquals(listOf(91, 90, 1, 2, 3, 4, 5, 6), pages.ids())
+    }
+
+    @Test
+    fun aPushedItemThatTheNextPageDoesNotHoldIsGoneForGood() {
+        val pages = LoadedPages(limit = 2)
+        pages.put(0, page(1..2, 4), fresh = false)
+        pages.put(2, page(3..4, 4), fresh = false)
+        pages.putIds(0, listOf(90, 1), total = 5, fresh = true)
+        pages.putIds(2, listOf(3, 4), total = 5, fresh = true) // 2 was removed
+        assertEquals(listOf(90, 1, 3, 4), pages.ids())
+        pages.expire()
+        assertEquals(listOf(90, 1, 3, 4), pages.ids())
+    }
 }

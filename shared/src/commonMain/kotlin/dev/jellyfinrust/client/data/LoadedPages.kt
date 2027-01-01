@@ -18,6 +18,9 @@ internal class LoadedPages(private val limit: Int) {
 
     val isEmpty: Boolean get() = pages.isEmpty()
 
+    /** There are pages, and none is the server's answer. */
+    val onlySaved: Boolean get() = pages.isNotEmpty() && pages.values.none { it.fresh }
+
     /**
      * A page the server just answered ([fresh]), or its saved copy. An answer with another total than the
      * ones before it means the list changed on the server between them, so an item may have moved over the
@@ -27,13 +30,17 @@ internal class LoadedPages(private val limit: Int) {
     fun put(start: Int, result: ItemsResult, fresh: Boolean) {
         val before = pages[start]
         pages[start] = Page(result, fresh, if (fresh && before != null) pushedOut(before, result) else emptyList())
-        if (!fresh || result.totalRecordCount == null) return
+        if (!fresh) return
+        // This answer says what became of the items pushed to this page.
+        pages.entries.firstOrNull { (at, page) -> at + page.result.items.size == start && at != start }
+            ?.let { it.setValue(Page(it.value.result, it.value.fresh)) }
+        if (result.totalRecordCount == null) return
         val older = pages.filterValues { it.fresh && it.result.totalRecordCount != result.totalRecordCount }
         if (older.isEmpty()) {
             if (firstToFetch() == null) restarts = 0
         } else if (restarts < MAX_RESTARTS) {
             restarts++
-            for ((at, page) in older) pages[at] = Page(page.result, fresh = false)
+            for ((at, page) in older) pages[at] = Page(page.result, fresh = false, page.pushedOut)
         }
     }
 
@@ -58,7 +65,15 @@ internal class LoadedPages(private val limit: Int) {
     /** Every page is to be asked for again; they stay until then. */
     fun expire() {
         complete = false
-        for ((start, page) in pages.toMap()) pages[start] = Page(page.result, fresh = false)
+        for ((start, page) in pages.toMap()) pages[start] = Page(page.result, fresh = false, page.pushedOut)
+    }
+
+    /** A list that starts over with the server's [first] page; what that pushed out of the first page here stays listed. */
+    fun startOver(first: ItemsResult): LoadedPages {
+        val next = LoadedPages(limit)
+        pages[0]?.let { next.pages[0] = Page(it.result, fresh = false, it.pushedOut) }
+        next.put(0, first, fresh = true)
+        return next
     }
 
     /** The offset of the first page in the list that the server is still to be asked for. */
