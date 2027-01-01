@@ -90,8 +90,16 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   gets only the `Stop`, which the server keeps for it. A connected device that doesn't answer in 2 s is gone: its last report counts too. The player that gives a playback away hears of it on the server's WebSocket (`playback/ServerCommands.kt`),
   open only while it plays and for up to 15 minutes of a pause. A stop also ends the sleep timer, and works while the player is locked or asks for the next episode. The taker's `Stop`
   has `takenOver=true`, and the server's message then names the taker (`TakenOverBy`): `AppGraph.takenOver` keeps that, outside the player, which is left, and `TakenOverDialog` shows it over the screen behind until it is read, something else is played or the user signs out. A server without these calls offers nothing, or only the last report.
-- Playback goes on in the background on Android and iOS (the sound; always on, there is no setting). `PlayerModel` needs no
-  screen for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
+- When the app is left on Android and iOS (the screen going off counts as that), the sound plays on only with "Sound only" on (`PlayerUi.soundOnly`, a button in the
+  title bar; no video is decoded then, and the poster or the title takes the picture's place; it stays on for the next episode and is off in a new player).
+  On Android the video goes on in a picture in picture window instead: by itself (the setting `autoPictureInPicture`; Android 12 opens it, before that `onUserLeaveHint`)
+  or by its button. Otherwise `PlayerModel.onAppLeft` pauses and reports the position at once, and what is still loading then opens paused (`heldWhileAway`).
+  What the user plays from the system's media controls plays on in the background as with sound only. `PlaybackHost` is the
+  platform's part: the activity in the window is still started, so `AppVisibility` says "visible" there, and `MainActivity` tells a closed window
+  from one opened again by the activity being stopped. Wherever the player is left, the window goes too (`leavePlayer`). Its one button answers the question at the end
+  of an episode with "play". Sound only and the picture in picture window aren't on desktop, and iOS has no picture in picture: it takes that window's picture from its own player or a sample buffer layer,
+  and mpv draws with OpenGL ES, which iOS ends an app for in the background.
+- Playback that goes on in the background needs no screen: `PlayerModel` needs none for its reports, the sleep timer, the next episode and leaving the player when nothing follows. What happens at the
   end of a playback is one pure function, `afterEnd` (`ui/player/AfterEnd.kt`): play the next episode, ask whether it plays, wait for its lookup (made
   once more if it failed), or leave. mpv (desktop, iOS) reports a lost connection as an end: a stream that ended well
   before its length stays open, unless the next episode is known already and plays by itself. Leaving ends the sleep timer too, as closing the player does. The model leaves the player itself (`leave`), so it is closed also when the end came in
