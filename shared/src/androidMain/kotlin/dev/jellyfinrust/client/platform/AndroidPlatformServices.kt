@@ -27,6 +27,7 @@ import dev.jellyfinrust.client.player.exo.followCaptionStyle
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
@@ -64,6 +65,7 @@ class AndroidPlatformServices(
     }
 
     override val onScreen: Boolean get() = visibility.visible
+    override val appVisible: StateFlow<Boolean> = visibility.state
 
     /**
      * In a debuggable build, a file `debug-sleep-minute-ms` in the app's private files sets the length of a

@@ -7,40 +7,69 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ConnectionState { Unknown, Online, Offline }
 
 /**
- * Whether the server can be reached. Probes at start, after any failed request, and every
- * [retryIntervalMs] while offline. Nothing polls while online, or while [probe] returns null
- * (nothing to check, such as no session): the state is then Unknown.
+ * Whether the server can be reached. Probes at start, after any failed request, and while offline
+ * every [retryIntervalMs], or only every [backgroundRetryIntervalMs] while the app can't be seen
+ * (to save power; it probes at once when it is seen again). Nothing polls while online, or while
+ * [probe] returns null (nothing to check, such as no session): the state is then Unknown.
  */
 class Connectivity(
     private val scope: CoroutineScope,
     private val probe: suspend () -> Boolean?,
     private val retryIntervalMs: Long = 30_000,
     private val checkTimeoutMs: Long = 10_000,
+    private val appVisible: StateFlow<Boolean> = MutableStateFlow(true),
+    private val backgroundRetryIntervalMs: Long = BACKGROUND_RETRY_INTERVAL_MS,
 ) {
     private val current = MutableStateFlow(ConnectionState.Unknown)
     val state: StateFlow<ConnectionState> = current.asStateFlow()
     private val probeRequests = Channel<Unit>(Channel.CONFLATED)
+    /** The app came on screen (true) or left it while offline. */
+    private val visibilityChanges = Channel<Boolean>(Channel.CONFLATED)
     /** How many calls and probes the server has answered with success. */
     private val answers = MutableStateFlow(0)
 
     fun start() {
         scope.launch {
+            appVisible.drop(1).collect { visible ->
+                if (current.value == ConnectionState.Offline) visibilityChanges.trySend(visible)
+            }
+        }
+        scope.launch {
             while (isActive) {
                 val reachable = ask { probe() }
                 if (reachable == false) {
-                    withTimeoutOrNull(retryIntervalMs) { probeRequests.receive() }
+                    waitWhileOffline()
                 } else {
                     probeRequests.receive()
                 }
             }
+        }
+    }
+
+    /**
+     * Waits until it is time to probe again while offline. Leaving the screen starts the longer wait;
+     * coming back to it, or a [reportFailure], ends the wait.
+     */
+    private suspend fun waitWhileOffline() {
+        visibilityChanges.tryReceive() // one from during the probe: what is true now is read below
+        while (true) {
+            val probeNow = withTimeoutOrNull(if (appVisible.value) retryIntervalMs else backgroundRetryIntervalMs) {
+                select<Boolean> {
+                    probeRequests.onReceive { true }
+                    visibilityChanges.onReceive { visible -> visible }
+                }
+            }
+            if (probeNow != false) return
         }
     }
 
@@ -108,5 +137,10 @@ class Connectivity(
     } catch (e: ApiException.Http) {
         if (e.status >= 500) reportFailure()
         throw e
+    }
+
+    companion object {
+        /** Nobody looks, and whatever the app does need from the server meanwhile tells by itself whether it is back. */
+        const val BACKGROUND_RETRY_INTERVAL_MS = 5 * 60_000L
     }
 }
