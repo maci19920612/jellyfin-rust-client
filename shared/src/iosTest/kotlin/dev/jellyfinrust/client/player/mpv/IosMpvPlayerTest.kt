@@ -245,6 +245,60 @@ class IosMpvPlayerTest {
         p.awaitState { it.status == PlayerStatus.Ended } // and it plays on to its end with its picture
     }
 
+    /** The user's setting skips the credits with the phone locked, and the next episode may still be looked up. */
+    @Test
+    fun anEndThatWasSkippedToInTheBackgroundAsksForTimeUntilTheNextFileIsThere() = runBlocking<Unit> {
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            assertTrue("begin" !in backgroundTime.calls)
+            p.pauseAtEnd()
+            withTimeout(1_000) { while (backgroundTime.calls.lastOrNull() != "begin") delay(10) }
+            p.awaitState { it.status == PlayerStatus.Paused }
+            assertEquals("begin", backgroundTime.calls.last(), "until something follows")
+            val ends = backgroundTime.ends
+            p.stop()
+            p.setPaused(false)
+            assertEquals(ends, backgroundTime.ends, "not between the two files")
+            p.open(PlaybackSource.Local(clip), emptyList(), 0)
+            p.awaitState { it.status == PlayerStatus.Playing && it.positionMs > 0 }
+            assertTrue(backgroundTime.ends > ends)
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+    }
+
+    @Test
+    fun goingBackFromASkippedEndGivesTheTimeBack() = runBlocking<Unit> {
+        val p = playing()
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            for (back in listOf<() -> Unit>({ p.setPaused(false) }, { p.seekTo(0) })) {
+                p.pauseAtEnd()
+                withTimeout(1_000) { while (backgroundTime.calls.lastOrNull() != "begin") delay(10) }
+                back()
+                withTimeout(1_000) { while (backgroundTime.calls.last() != "end") delay(10) }
+            }
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+    }
+
+    @Test
+    fun anAppThatIsLeftAtASkippedEndAsksForTime() = runBlocking<Unit> {
+        val p = playing()
+        p.pauseAtEnd()
+        p.awaitState { it.status == PlayerStatus.Paused }
+        assertTrue("begin" !in backgroundTime.calls, "no time is asked for on screen")
+        post(UIApplicationDidEnterBackgroundNotification)
+        try {
+            assertEquals("begin", backgroundTime.calls.last(), "before the notification returned")
+        } finally {
+            post(UIApplicationWillEnterForegroundNotification)
+        }
+        assertEquals("end", backgroundTime.calls.last())
+    }
+
     @Test
     fun aFilePlayedAgainInTheBackgroundGivesTheTimeBack() = runBlocking<Unit> {
         val p = playing()

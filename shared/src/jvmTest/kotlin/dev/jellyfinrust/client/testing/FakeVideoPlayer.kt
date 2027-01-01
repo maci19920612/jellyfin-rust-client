@@ -23,6 +23,7 @@ class FakeVideoPlayer(private val releaseDelayMs: Long = 0, override val losesSi
     }
 
     override fun setPaused(paused: Boolean) { calls += "pause=$paused" }
+    override fun pauseAtEnd() { calls += "pauseAtEnd" }
     override fun seekTo(ms: Long) { calls += "seekTo=$ms" }
     override fun seekBy(deltaMs: Long) { calls += "seekBy=$deltaMs" }
     override fun setVolume(percent: Int) { calls += "volume=$percent" }

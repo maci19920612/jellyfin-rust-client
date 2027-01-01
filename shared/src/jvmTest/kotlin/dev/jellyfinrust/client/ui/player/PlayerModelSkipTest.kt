@@ -342,7 +342,7 @@ class PlayerModelSkipTest {
         assertEquals("Skip credits", m.label)
         skip(m)
         assertTrue(m.ui.value.waitsForNext)
-        assertEquals("pause=true", fake.calls.last()) // the credits don't play on meanwhile
+        assertEquals("pauseAtEnd", fake.calls.last()) // the credits don't play on meanwhile, and iOS lets the app wait
         at(560_200, PlayerStatus.Paused)
         assertTrue(m.ui.value.waitsForNext)
         assertEquals(PlayerStatus.Ended, m.ui.value.player.status)
@@ -375,7 +375,7 @@ class PlayerModelSkipTest {
         skip(m)
         m.seekBy(-100_000)
         assertFalse(m.ui.value.waitsForNext)
-        assertEquals(listOf("pause=true", "pause=false", "seekTo=500000"), fake.calls.takeLast(3))
+        assertEquals(listOf("pauseAtEnd", "pause=false", "seekTo=500000"), fake.calls.takeLast(3))
         at(500_000)
         found.complete(series)
         runCurrent()

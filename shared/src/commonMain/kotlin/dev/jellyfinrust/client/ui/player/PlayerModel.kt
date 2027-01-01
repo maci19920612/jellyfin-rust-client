@@ -989,7 +989,7 @@ class PlayerModel(
      * server counts it as watched. The player doesn't seek there: a transcode would be started for its last second.
      */
     private fun skipToEnd(lengthMs: Long) {
-        created.value?.setPaused(true)
+        created.value?.pauseAtEnd()
         skippedToEnd = true
         forgetSeek()
         val ended = latestPlayerState().copy(status = PlayerStatus.Ended, positionMs = lengthMs, durationMs = lengthMs)

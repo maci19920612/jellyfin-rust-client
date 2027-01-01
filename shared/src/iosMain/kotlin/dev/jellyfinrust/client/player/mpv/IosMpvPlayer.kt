@@ -143,6 +143,7 @@ class IosMpvPlayer(
 
     override fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long) {
         if (released.load()) return
+        atSkippedEnd = false
         update { reducer.onOpen(it, startPositionMs) }
         submit {
             skips.forget()
@@ -162,7 +163,27 @@ class IosMpvPlayer(
         }
     }
 
-    override fun setPaused(paused: Boolean) = submit { setProperty("pause", flag(paused || !mayPlay())) }
+    override fun setPaused(paused: Boolean) {
+        if (!paused && atSkippedEnd) leaveSkippedEnd()
+        submit { setProperty("pause", flag(paused || !mayPlay())) }
+    }
+
+    /** What is left was skipped: it is paused, and that is the end ([pauseAtEnd]). Set before [inBackground] is read, so an app that is left at this moment finds it ([setInBackground]), or is seen as left here. */
+    @Volatile
+    private var atSkippedEnd = false
+
+    override fun pauseAtEnd() {
+        if (released.load()) return
+        atSkippedEnd = true
+        if (inBackground) backgroundTime.begin()
+        setPaused(true)
+    }
+
+    /** It plays on from before the skipped end: the time is given back. Not for another file, which goes on needing it until it sounds. */
+    private fun leaveSkippedEnd() {
+        atSkippedEnd = false
+        backgroundTime.end()
+    }
 
     /**
      * Takes the sound, which a call or another app may have taken meanwhile. False during a call:
@@ -192,7 +213,7 @@ class IosMpvPlayer(
         inBackground = background
         if (background) {
             // Left at the end of an episode, while the next one is still looked up: nothing sounds that would keep the app running.
-            if (current.value.status == PlayerStatus.Ended) backgroundTime.begin()
+            if (current.value.status == PlayerStatus.Ended || atSkippedEnd) backgroundTime.begin()
             submit { setProperty("vid", videoTrack()) }
             renderer.setInBackground(true)
         } else {
@@ -223,16 +244,22 @@ class IosMpvPlayer(
     /** mpv's place for the subtitles, 100 unless they are raised; for tests. */
     internal val subtitlePosition: String? get() = handle.property("sub-pos")
 
-    override fun seekTo(ms: Long) = submit {
-        skips.onSeek(ms, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
-        leaveEnd()
-        command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute")
+    override fun seekTo(ms: Long) {
+        if (atSkippedEnd) leaveSkippedEnd()
+        submit {
+            skips.onSeek(ms, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
+            leaveEnd()
+            command("seek", mpvSeconds(ms.coerceAtLeast(0)), "absolute")
+        }
     }
 
-    override fun seekBy(deltaMs: Long) = submit {
-        val target = skips.onSkip(milliseconds("time-pos"), deltaMs, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
-        leaveEnd()
-        if (target != null) command("seek", mpvSeconds(target), "absolute") else command("seek", mpvSeconds(deltaMs), "relative")
+    override fun seekBy(deltaMs: Long) {
+        if (atSkippedEnd) leaveSkippedEnd()
+        submit {
+            val target = skips.onSkip(milliseconds("time-pos"), deltaMs, milliseconds("duration"), started.elapsedNow().inWholeMilliseconds)
+            leaveEnd()
+            if (target != null) command("seek", mpvSeconds(target), "absolute") else command("seek", mpvSeconds(deltaMs), "relative")
+        }
     }
 
     /** A property that mpv gives in seconds. */
@@ -248,10 +275,13 @@ class IosMpvPlayer(
 
     override fun setSubtitleLift(lift: Float) = submit { setProperty("sub-pos", mpvSubtitlePosition(lift)) }
 
-    override fun stop() = submit {
-        // Nothing sounds until the next file plays (the next episode is asked for meanwhile): the app must not be suspended in between.
-        if (inBackground) backgroundTime.begin()
-        command("stop")
+    override fun stop() {
+        atSkippedEnd = false
+        submit {
+            // Nothing sounds until the next file plays (the next episode is asked for meanwhile): the app must not be suspended in between.
+            if (inBackground) backgroundTime.begin()
+            command("stop")
+        }
     }
 
     /**

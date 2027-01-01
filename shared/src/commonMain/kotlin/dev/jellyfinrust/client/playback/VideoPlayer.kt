@@ -78,6 +78,12 @@ interface VideoPlayer {
 
     fun open(source: PlaybackSource, subtitles: List<ExternalSubtitle>, startPositionMs: Long)
     fun setPaused(paused: Boolean)
+
+    /**
+     * Pauses for good: the user skipped what is left, which counts as the end, and what follows may still be looked up. In the
+     * background the app must go on until then, as at a real end (iOS would suspend it). A seek, a play or another file ends it.
+     */
+    fun pauseAtEnd() = setPaused(true)
     fun seekTo(ms: Long)
     fun seekBy(deltaMs: Long)
 
