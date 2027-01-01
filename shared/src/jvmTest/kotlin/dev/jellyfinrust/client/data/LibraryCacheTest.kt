@@ -270,6 +270,18 @@ class LibraryCacheTest {
     }
 
     @Test
+    fun aWatchedMovieFetchedOnItsOwnIsWatchedInTheSavedLibraryPageToo() = runTest {
+        val repo = repo()
+        server.json("/Users/u1/Items", items(listOf(movie("m1"), movie("m2"))))
+        repo.page("l1", "movies", 0, 50)
+        now++ // watched later
+        server.json("/Users/u1/Items", items(listOf(movie("m1", positionTicks = 7))))
+        repo.itemsByIds(listOf("m1"))
+        val saved = repo.savedPage("l1", "movies", 0, 50)!!.items
+        assertEquals(listOf(7L, 0L), saved.map { it.userData?.playbackPositionTicks ?: 0L })
+    }
+
+    @Test
     fun aRefreshDoesNotWaitForALibrariesCallThatHungBeforeTheCheck() = runTest {
         val repo = repo()
         var hangs = true

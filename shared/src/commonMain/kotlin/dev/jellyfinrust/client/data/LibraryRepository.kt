@@ -168,11 +168,12 @@ class LibraryRepository(
     private fun seasonsCall(seriesId: String) = list("seasons:$seriesId") { api.seasons(seriesId) }
     private fun episodesCall(seriesId: String, seasonId: String?, startIndex: Int, limit: Int) =
         "episodes:$seriesId:$seasonId:$startIndex:$limit".let { key ->
-            Call(key, ItemsResult.serializer(), { it.items }, kept = {
-                // An episode watched since is fetched again on its own (itemsByIds), not with its page.
-                cache?.read(key, ItemsResult.serializer())?.let { it.copy(items = cache.withLaterWatchState(key, it.items)) }
-            }) { api.episodePage(seriesId, seasonId, startIndex, limit) }
+            Call(key, ItemsResult.serializer(), { it.items }, kept = { keptPage(key) }) { api.episodePage(seriesId, seasonId, startIndex, limit) }
         }
+
+    /** A page as last seen, with later watch states: what was watched since is fetched again on its own (itemsByIds), not with its page. */
+    private suspend fun keptPage(key: String): ItemsResult? =
+        cache?.read(key, ItemsResult.serializer())?.let { it.copy(items = cache.withLaterWatchState(key, it.items)) }
 
     /**
      * An item as last opened, with the watch state of the last answer that held it (never older, as
@@ -312,9 +313,11 @@ class LibraryRepository(
         }
 
     private fun pageCall(libraryId: String, collectionType: String?, startIndex: Int, limit: Int) =
-        Call(pageKey(libraryId, collectionType, startIndex, limit), ItemsResult.serializer(), { it.items }) {
-            val type = if (collectionType == "tvshows") "Series" else "Movie"
-            api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
+        pageKey(libraryId, collectionType, startIndex, limit).let { key ->
+            Call(key, ItemsResult.serializer(), { it.items }, kept = { keptPage(key) }) {
+                val type = if (collectionType == "tvshows") "Series" else "Movie"
+                api.items(libraryId, listOf(type), startIndex, limit, Fields.GRID)
+            }
         }
 
     override suspend fun page(libraryId: String, collectionType: String?, startIndex: Int, limit: Int): ItemsResult =
