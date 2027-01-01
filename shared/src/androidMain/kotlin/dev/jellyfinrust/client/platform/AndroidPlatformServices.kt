@@ -31,6 +31,7 @@ class AndroidPlatformServices(
     private val context: Context,
     /** Tells the player when the app is on screen; made by the application before its first activity. */
     private val visibility: AppVisibility,
+    override val localNetworkAccess: LocalNetworkAccess = NoLocalNetworkAccess,
 ) : PlatformServices {
     override val dirs = AppDirs(Path(context.filesDir.absolutePath))
     override val deviceName: String = Build.MODEL

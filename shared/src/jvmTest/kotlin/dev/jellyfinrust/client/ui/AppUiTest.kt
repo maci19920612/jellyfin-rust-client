@@ -23,6 +23,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextContains
@@ -40,7 +41,12 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
+import dev.jellyfinrust.client.platform.LocalNetworkAccess
+import dev.jellyfinrust.client.platform.LocalNetworkAnswer
+import dev.jellyfinrust.client.platform.LocalNetworkPermission
+import dev.jellyfinrust.client.platform.LocalNetworkWay
 import dev.jellyfinrust.client.testing.FakePlatformServices
+import kotlinx.coroutines.flow.MutableStateFlow
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.PulledPastTheEnd
 import dev.jellyfinrust.client.settings.AfterEpisode
@@ -1157,5 +1163,102 @@ class AppUiTest {
         waitForTag("login.submit")
         waitUntil { graph.takenOver.current.value == null }
         onNodeWithTag("takenOver").assertDoesNotExist()
+    }
+
+    @Test
+    fun aMissingLocalNetworkPermissionIsExplainedAndCanBeGivenFromHome() = runComposeUiTest {
+        val status = MutableStateFlow(LocalNetworkPermission.Granted)
+        var needed = true
+        var prompts = 0
+        var settings = 0
+        val networkChange = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val access = object : LocalNetworkAccess {
+            override val isRequired = true
+            override val statusFlow = status
+            override val networkChanges = networkChange
+            override suspend fun wayTo(serverUrl: String) = if (needed) LocalNetworkWay.Only else LocalNetworkWay.None
+            override suspend fun ensureAllowed(): LocalNetworkAnswer {
+                if (status.value == LocalNetworkPermission.Granted) return LocalNetworkAnswer(status.value, asked = false)
+                // The question is dismissed, then refused for good, and then Android no longer asks.
+                if (++prompts >= 2) status.value = LocalNetworkPermission.PermanentlyDenied
+                return LocalNetworkAnswer(status.value, asked = prompts < 3)
+            }
+            override fun openSettings(): Boolean {
+                settings++
+                return true
+            }
+        }
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val localGraph = runBlocking {
+            AppGraph.create(FakePlatformServices(localNetworkAccess = access), localScope, createHttpClient(server.engine))
+                .also { it.start() }
+        }
+        try {
+            server.publicInfo()
+            server.auth()
+            server.json("/UserViews", """{"Items":[],"TotalRecordCount":0}""")
+            server.json("/Users/u1/Items/Resume", """{"Items":[],"TotalRecordCount":0}""")
+            runBlocking { localGraph.sessionRepository.signIn("http://192.168.1.10:8096", "admin", "admin") }
+            setContent { App(localGraph) }
+            val asks = hasText("Your server is on the local network. Android needs your permission to reach it.")
+            val blocked = hasText("Android blocks access to your server on the local network. Allow Nearby devices in the app's permissions.")
+            val offline = hasText("Offline mode: only downloaded items can be played")
+            fun shown(matcher: androidx.compose.ui.test.SemanticsMatcher) = onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+            waitUntil(timeoutMillis = 10_000) {
+                shown(hasTestTag("screen.home")) && localGraph.connectivity.state.value == ConnectionState.Online
+            }
+
+            // While the server answers, nothing is said.
+            status.value = LocalNetworkPermission.Denied
+            waitForIdle()
+            assertFalse(shown(asks))
+
+            // Android blocks it.
+            server.on("/System/Info/Public") { throw java.io.IOException("blocked") }
+            localGraph.connectivity.reportFailure()
+            waitUntil(timeoutMillis = 10_000) { shown(asks) }
+
+            // Dismissed: it can be asked again, and the settings stay closed.
+            onNodeWithTag("offline.localNetworkAction").assert(hasText("Allow")).performClick()
+            waitUntil(timeoutMillis = 10_000) { prompts == 1 }
+            waitForIdle()
+            assertTrue(shown(asks))
+
+            // Refused for good: that answer doesn't open the settings, the next press does.
+            onNodeWithTag("offline.localNetworkAction").performClick()
+            waitUntil(timeoutMillis = 10_000) { shown(blocked) }
+            assertEquals(2, prompts)
+            assertEquals(0, settings)
+            onNodeWithTag("offline.localNetworkAction").assert(hasText("Open Settings")).performClick()
+            waitUntil(timeoutMillis = 10_000) { settings == 1 }
+
+            // Allowed there: the server is asked at once, and the strip goes.
+            server.publicInfo()
+            status.value = LocalNetworkPermission.Granted
+            waitUntil(timeoutMillis = 10_000) {
+                !shown(blocked) && !shown(offline) && localGraph.connectivity.state.value == ConnectionState.Online
+            }
+
+            // A server elsewhere that is down is plainly offline.
+            needed = false
+            status.value = LocalNetworkPermission.Denied
+            server.on("/System/Info/Public") { throw java.io.IOException("down") }
+            localGraph.connectivity.reportFailure()
+            waitUntil(timeoutMillis = 10_000) { shown(offline) }
+            assertFalse(shown(asks))
+
+            // Still offline, but now the way leads over the local network (the Wi-Fi is back, or a VPN went).
+            needed = true
+            mainClock.advanceTimeBy(20_000)
+            waitUntil(timeoutMillis = 10_000) { shown(asks) }
+
+            // The device tells of a change: no need to wait for the next look.
+            needed = false
+            networkChange.tryEmit(Unit)
+            waitUntil(timeoutMillis = 10_000) { shown(offline) }
+        } finally {
+            localScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            localGraph.close()
+        }
     }
 }

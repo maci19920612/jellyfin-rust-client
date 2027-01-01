@@ -428,4 +428,40 @@ class LoginScreenUiTest {
         onNodeWithTag("login.server").assertIsNotFocused()
         onNodeWithTag("login.error").assertExists()
     }
+
+    @Test
+    fun localNetworkDeniedShowsOpenSettingsButton() = runComposeUiTest {
+        var openedSettings = 0
+        val error = SignInError.LocalNetworkDenied(permanentlyDenied = true).message!!
+        setContent {
+            JellyfinTheme {
+                LoginContent(
+                    form("http://192.168.1.10:8096"),
+                    LoginState(error = error, errorField = LoginField.Server, attempt = 1, localNetworkDenied = true),
+                    onSubmit = {},
+                    onOpenSettings = { openedSettings++ },
+                )
+            }
+        }
+        onNodeWithTag("login.error").assertTextEquals(error)
+        onNodeWithTag("login.errorRegion").assert(!hasAnyDescendant(hasText("Open Settings")))
+        onNodeWithTag("login.openSettings").assertIsDisplayed().performClick()
+        assertEquals(1, openedSettings)
+    }
+
+    @Test
+    fun openSettingsButtonHiddenForNormalErrorsOrWithoutHandler() = runComposeUiTest {
+        var state by mutableStateOf(LoginState(error = "Wrong username or password.", localNetworkDenied = false))
+        var handler: (() -> Unit)? by mutableStateOf({})
+        setContent {
+            JellyfinTheme {
+                LoginContent(form(), state, onSubmit = {}, onOpenSettings = handler)
+            }
+        }
+        onNodeWithTag("login.openSettings").assertDoesNotExist()
+        state = LoginState(error = "Local network access is blocked.", localNetworkDenied = true)
+        handler = null
+        waitForIdle()
+        onNodeWithTag("login.openSettings").assertDoesNotExist()
+    }
 }

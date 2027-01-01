@@ -148,4 +148,24 @@ class LoginModelTest {
         m.focusMoved(1)
         assertEquals(2, m.state.value.focusedAttempt)
     }
+
+    @Test
+    fun localNetworkDeniedMarksStateAndClearsOnNextAttempt() = runTest {
+        var failWithDenied = true
+        val m = model { _, _, _ ->
+            if (failWithDenied) throw SignInError.LocalNetworkDenied(permanentlyDenied = true)
+            session
+        }
+        m.submit()
+        runCurrent()
+        assertTrue(m.state.value.localNetworkDenied)
+        assertEquals(LoginField.Server, m.state.value.errorField)
+        assertTrue(m.state.value.error!!.contains("local network"))
+
+        failWithDenied = false
+        m.submit()
+        runCurrent()
+        assertFalse(m.state.value.localNetworkDenied)
+        assertNull(m.state.value.error)
+    }
 }

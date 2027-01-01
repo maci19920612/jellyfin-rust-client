@@ -55,6 +55,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - Android on a device: `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`, then
   `adb reverse tcp:8150 tcp:8150` so the device reaches the dev server at `http://127.0.0.1:8150`.
   Check screens with `adb exec-out screencap -p` and drive them with `adb shell input`.
+- Android 17 protects the local network with a runtime permission (`ACCESS_LOCAL_NETWORK`, "Nearby devices" in Android's settings). The app asks for it at sign-in
+  and from the strip on the home screen, only when the way to the server leads over it (`platform/LocalNetworkAccess.kt`: the addresses its name leads to, not
+  through a VPN or the mobile network). `adb reverse` is loopback and needs none: check with the server on the LAN address of the Mac.
 - iOS simulator: `xcrun simctl boot <udid>` (iOS 18.5 or newer), then `xcrun simctl install booted "iosApp/build/Debug-iphonesimulator/Jellyfin Rust.app"`
   and `xcrun simctl launch booted dev.jellyfinrust.client`. It reaches the dev server on `127.0.0.1` directly.
   Compose test tags are accessibility identifiers, so an XCUITest can drive the app.

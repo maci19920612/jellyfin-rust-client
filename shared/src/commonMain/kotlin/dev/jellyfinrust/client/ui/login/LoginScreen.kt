@@ -51,6 +51,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -86,9 +87,9 @@ import dev.jellyfinrust.client.AppInfo
 import dev.jellyfinrust.client.data.sendsPasswordInClear
 
 @Composable
-fun LoginScreen(model: LoginModel) {
+fun LoginScreen(model: LoginModel, onOpenSettings: (() -> Unit)? = null) {
     val state by model.state.collectAsState()
-    LoginContent(model.form, state, model::submit, model::focusMoved)
+    LoginContent(model.form, state, model::submit, model::focusMoved, onOpenSettings)
 }
 
 @Composable
@@ -97,6 +98,7 @@ fun LoginContent(
     state: LoginState,
     onSubmit: () -> Unit,
     onFocusMoved: (attempt: Int) -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     // Enter works like the keyboard's own action: next field, and sign in from the password.
     val focus = LocalFocusManager.current
@@ -217,8 +219,20 @@ fun LoginContent(
                                     .focusable(),
                             )
                         }
-                        Spacer(Modifier.height(14.dp))
                     }
+                }
+                if (state.error != null) {
+                    if (state.localNetworkDenied && onOpenSettings != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).testTag("login.openSettings"),
+                        ) {
+                            Text("Open Settings", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
                 }
                 val server = remember { MutableInteractionSource() }
                 BasicTextField(

@@ -118,7 +118,7 @@ class AppGraph private constructor(
         ) {
             sessions.session.value?.credentials()
         }
-        sessions = SessionRepository(database.sessionDao(), api)
+        sessions = SessionRepository(database.sessionDao(), api, platform.localNetworkAccess)
         sessionRepository = sessions
         val probe: suspend () -> Boolean? = probe@{
             val session = sessions.session.value ?: return@probe null // signed out: nothing to check
