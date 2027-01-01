@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +22,12 @@ import dev.jellyfinrust.client.ui.App
 import dev.jellyfinrust.client.ui.StartupErrorScreen
 
 class MainActivity : ComponentActivity() {
+    private val localNetworkLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        (application as JellyfinApplication).localNetworkAccess.onPermissionResult(this, granted)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The app is always dark: light icons on both bars whatever the system theme. The semi-transparent
         // scrim behind them is drawn by the app (SystemBarScrims), so the same on every version; the
@@ -31,7 +38,9 @@ class MainActivity : ComponentActivity() {
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
-        val deferred = (application as JellyfinApplication).startup
+        val app = application as JellyfinApplication
+        app.localNetworkAccess.attach(this, localNetworkLauncher)
+        val deferred = app.startup
         setContent {
             var startup by remember { mutableStateOf<Startup?>(null) }
             LaunchedEffect(Unit) { startup = deferred.await() }
@@ -50,5 +59,15 @@ class MainActivity : ComponentActivity() {
                 null -> Unit
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as JellyfinApplication).localNetworkAccess.refresh()
+    }
+
+    override fun onDestroy() {
+        (application as JellyfinApplication).localNetworkAccess.detach(this)
+        super.onDestroy()
     }
 }

@@ -16,7 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,9 @@ import dev.jellyfinrust.client.ui.downloads.SeriesDownloadSlot
 import dev.jellyfinrust.client.ui.downloads.downloadedIds
 import dev.jellyfinrust.client.ui.downloads.canOpen
 import dev.jellyfinrust.client.data.ConnectionState
+import dev.jellyfinrust.client.platform.LocalNetworkPermission
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.ui.components.BackButton
@@ -107,6 +112,23 @@ fun App(graph: AppGraph) {
         graph.connectivity.state.collect { if (it == ConnectionState.Online) navigator.onServerBack() }
     }
 
+    val localNetworkAccess = graph.platform.localNetworkAccess
+    val localNetworkStatus by localNetworkAccess.statusFlow.collectAsState()
+    val connection = graph.connectivity.state.collectAsState()
+    val serverUrl = session?.serverUrl
+    // Asked again when the connection changes: a VPN may have come or gone.
+    val localNetworkNeeded by produceState(false, serverUrl, localNetworkStatus, connection.value) {
+        value = serverUrl != null && localNetworkStatus != LocalNetworkPermission.Granted && localNetworkAccess.isNeededFor(serverUrl)
+    }
+    // A server that answers isn't blocked, whatever the permission says.
+    val localNetworkBlocked = localNetworkNeeded && localNetworkStatus != LocalNetworkPermission.Granted &&
+        connection.value != ConnectionState.Online
+    val appUiScope = rememberCoroutineScope()
+    LaunchedEffect(localNetworkAccess) {
+        // Allowed or refused since: see at once whether the server can be reached now.
+        localNetworkAccess.statusFlow.drop(1).collect { graph.connectivity.reportFailure() }
+    }
+
     setSingletonImageLoaderFactory { context -> buildImageLoader(context, graph.imageHttp, graph.platform.dirs) }
     val libraries by graph.sidebarLibraries.libraries.collectAsState()
     val downloadActions = remember(graph) { DownloadActions(graph.downloadManager, graph.scope, onAsked = graph.platform.downloadBackground::askToNotify) }
@@ -119,7 +141,6 @@ fun App(graph: AppGraph) {
     }
     val isDownloaded: (BaseItemDto) -> Boolean = { it.id in downloadedIds.value }
     // Offline, what isn't downloaded is greyed and can't be opened; the saved library still shows it.
-    val connection = graph.connectivity.state.collectAsState()
     val available: (BaseItemDto) -> Boolean = { canOpen(it, connection.value == ConnectionState.Offline, downloadedIds.value) }
     val posterWidth = posterWidthPx()
     val downloadsPosterWidth = posterWidthPx(48.dp)
@@ -169,14 +190,38 @@ fun App(graph: AppGraph) {
                         }
                     }
                     // Home says why its items are greyed; not while the state is still Unknown, which would flash at startup.
-                    val offlineOnHome = route == Route.Home && connection.value == ConnectionState.Offline
+                    // A missing local-network permission shows right away: a blocked connection fails only after its timeout.
+                    val offlineOnHome = route == Route.Home && (connection.value == ConnectionState.Offline || localNetworkBlocked)
                     // In place on every screen in the shell, so coming back to Home from one of them changes its live region and is announced.
-                    OfflineIndicator(offlineOnHome, insets = if (topBar) insets.withoutTop() else insets)
+                    OfflineIndicator(
+                        offlineOnHome,
+                        insets = if (topBar) insets.withoutTop() else insets,
+                        localNetworkDenied = localNetworkBlocked,
+                        localNetworkPermanentlyDenied = localNetworkStatus == LocalNetworkPermission.PermanentlyDenied,
+                        onLocalNetworkAction = if (localNetworkBlocked) {
+                            {
+                                if (localNetworkStatus == LocalNetworkPermission.PermanentlyDenied) {
+                                    localNetworkAccess.openSettings()
+                                } else {
+                                    appUiScope.launch { localNetworkAccess.ensureAllowed() }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
                     // The bar or the strip above the screen has taken the top inset; otherwise the screen keeps clear of it itself.
                     CompositionLocalProvider(LocalContentInsets provides if (topBar || offlineOnHome) insets.withoutTop() else insets) {
                     Box(Modifier.weight(1f).fillMaxSize().dropDoubleClicksIntoSettings(navigator)) {
                         when (route) {
-                            Route.Login -> LoginScreen(navigator.model(entry) { LoginModel(graph.sessionRepository) })
+                            Route.Login -> LoginScreen(
+                                navigator.model(entry) { LoginModel(graph.sessionRepository) },
+                                onOpenSettings = if (localNetworkAccess.isRequired) {
+                                    { localNetworkAccess.openSettings() }
+                                } else {
+                                    null
+                                },
+                            )
                             Route.Home -> HomeScreen(
                                 // Coming back from the player, the refresh waits for its stop report.
                                 navigator.model(entry) {

@@ -60,6 +60,9 @@ interface PlatformServices {
     /** Releases platform resources when the app closes (for example a display wake lock). */
     fun close() = Unit
 
+    /** Permission gate for local-network servers (Android 17+); a no-op everywhere else. */
+    val localNetworkAccess: LocalNetworkAccess get() = NoLocalNetworkAccess
+
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?
 

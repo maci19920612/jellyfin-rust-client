@@ -6,6 +6,9 @@ import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.ResolvedServer
 import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.SessionEntity
+import dev.jellyfinrust.client.platform.LocalNetworkAccess
+import dev.jellyfinrust.client.platform.LocalNetworkPermission
+import dev.jellyfinrust.client.platform.NoLocalNetworkAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +31,17 @@ fun Session.credentials() = Credentials(serverUrl, userId, token)
 sealed class SignInError(message: String) : Exception(message) {
     class InvalidCredentials : SignInError("Wrong username or password.")
     class ServerUnreachable : SignInError("Can't reach the server. Check the address.")
+    /**
+     * The OS blocked access to the local network (Android 17+ `ACCESS_LOCAL_NETWORK`). Android's
+     * settings show that permission under its group's name, "Nearby devices".
+     */
+    class LocalNetworkDenied(val permanentlyDenied: Boolean) : SignInError(
+        if (permanentlyDenied) {
+            "Android blocks this app's access to the local network, so this server can't be reached. Allow Nearby devices in Settings > Apps > Jellyfin Rust > Permissions, then sign in again."
+        } else {
+            "This server is on the local network, which Android lets the app reach only with your permission. Sign in again and allow it, or allow Nearby devices in Settings > Apps > Jellyfin Rust > Permissions."
+        },
+    )
     class NotAServer : SignInError("That address isn't a Jellyfin server.")
     class Other(message: String) : SignInError(message)
     /** The address is right but the server turned the sign-in down (a disabled account, a 5xx). */
@@ -49,6 +63,7 @@ fun interface SignIn {
 class SessionRepository(
     private val dao: SessionDao,
     private val api: JellyfinApi,
+    private val localNetworkAccess: LocalNetworkAccess = NoLocalNetworkAccess,
 ) : SignIn {
     private val current = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = current.asStateFlow()
@@ -63,11 +78,15 @@ class SessionRepository(
         } catch (e: IllegalArgumentException) {
             throw SignInError.Other(e.message ?: "Enter a server address")
         }
+        val isLocal = localNetworkAccess.isNeededFor(base)
+        if (isLocal) {
+            requireLocalNetworkAllowed(localNetworkAccess.ensureAllowed())
+        }
         val resolved = try {
             resolveTyped(base)
         } catch (e: ApiException) {
             throw when {
-                e is ApiException.Network -> SignInError.ServerUnreachable()
+                e is ApiException.Network -> unreachableOrDenied(isLocal)
                 // The HTTP client refuses to follow https to http, which leaves the redirect itself here.
                 e is ApiException.Http && e.status in 300..399 && base.startsWith("https://") -> insecureRedirect()
                 else -> SignInError.NotAServer()
@@ -85,7 +104,7 @@ class SessionRepository(
         } catch (e: ApiException) {
             throw when (e) {
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
-                is ApiException.Network -> SignInError.ServerUnreachable()
+                is ApiException.Network -> unreachableOrDenied(isLocal)
                 is ApiException.RedirectedElsewhere -> SignInError.Other("The server sent sign-in to another address. Sign-in stopped.")
                 // Turned down at a working address: a disabled account (403), too many tries, a 5xx.
                 is ApiException.Http -> if (e.status == 403 || e.status == 429 || e.status >= 500) {
@@ -176,6 +195,24 @@ class SessionRepository(
         io.ktor.http.Url(a).host.equals(io.ktor.http.Url(b).host, ignoreCase = true)
     } catch (e: Exception) {
         false
+    }
+
+    private fun requireLocalNetworkAllowed(permission: LocalNetworkPermission) {
+        when (permission) {
+            LocalNetworkPermission.Granted -> Unit
+            LocalNetworkPermission.Denied -> throw SignInError.LocalNetworkDenied(permanentlyDenied = false)
+            LocalNetworkPermission.PermanentlyDenied -> throw SignInError.LocalNetworkDenied(permanentlyDenied = true)
+        }
+    }
+
+    private fun unreachableOrDenied(isLocal: Boolean): SignInError {
+        if (isLocal) {
+            val permission = localNetworkAccess.status()
+            if (permission != LocalNetworkPermission.Granted) {
+                return SignInError.LocalNetworkDenied(permission == LocalNetworkPermission.PermanentlyDenied)
+            }
+        }
+        return SignInError.ServerUnreachable()
     }
 
     private fun insecureRedirect() = SignInError.Other("The server redirected to an insecure http:// address. Sign-in stopped.")

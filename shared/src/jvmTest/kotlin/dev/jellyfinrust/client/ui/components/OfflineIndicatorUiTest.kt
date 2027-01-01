@@ -15,9 +15,11 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
@@ -79,5 +81,36 @@ class OfflineIndicatorUiTest {
         val text = onNodeWithText(message, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(text.right <= 240.dp - 24.dp, "the text ends at ${text.right}")
         assertTrue(text.bottom - text.top > 24.dp, "the text is on one line, ${text.bottom - text.top} high")
+    }
+
+    @Test
+    fun localNetworkDeniedShowsAllowActionAndThenOpenSettings() = runComposeUiTest {
+        var permanent by mutableStateOf(false)
+        var clicks = 0
+        setContent {
+            JellyfinTheme {
+                OfflineIndicator(
+                    offline = true,
+                    localNetworkDenied = true,
+                    localNetworkPermanentlyDenied = permanent,
+                    onLocalNetworkAction = { clicks++ },
+                )
+            }
+        }
+        val region = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        val isMerging = SemanticsMatcher("merges its descendants") { it.config.isMergingSemanticsOfDescendants }
+        onNodeWithTag("offline.region")
+            .assert(region)
+            .assert(isMerging.not())
+            .assert(hasAnyDescendant(hasText("Your server is on the local network. Android needs your permission to reach it.")))
+        onNodeWithTag("offline.localNetworkAction").assertIsDisplayed().assert(hasText("Allow")).performClick()
+        assertEquals(1, clicks)
+
+        permanent = true
+        waitForIdle()
+        onNodeWithTag("offline.region")
+            .assert(hasAnyDescendant(hasText("Android blocks access to your server on the local network. Allow Nearby devices in the app's permissions.")))
+        onNodeWithTag("offline.localNetworkAction").assertIsDisplayed().assert(hasText("Open Settings")).performClick()
+        assertEquals(2, clicks)
     }
 }

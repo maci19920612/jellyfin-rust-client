@@ -141,4 +141,71 @@ class ServerUrlTest {
         assertFalse(isUnderServer("https://host/jellyfin/..;/other-app/x.jpg", "https://host/jellyfin"))
         assertFalse(isUnderServer("https://host/jellyfin/..%3Bx/other-app/x.jpg", "https://host/jellyfin"))
     }
+
+    @Test
+    fun localNetworkHostMatchesPrivateLinkLocalMdnsAndSingleLabel() {
+        for (local in listOf(
+            // RFC1918 IPv4 boundaries
+            "10.0.0.0", "10.0.0.1", "http://10.255.255.255:8096/web/",
+            "172.16.0.1", "http://172.20.10.2:8096", "https://172.31.255.255:8920/jf",
+            "192.168.0.1", "http://192.168.1.50:8096/", "192.168.255.254",
+            // Carrier-grade NAT, which Android counts as local when it isn't a VPN's
+            "http://100.64.0.1:8096", "http://100.127.255.255",
+            // Link-local IPv4
+            "169.254.0.1", "http://169.254.169.254:8096",
+            // IPv6 ULA & link-local (with brackets, ports, uppercase, zone IDs, bare)
+            "http://[fc00::1]:8096", "http://[fd12:3456:789a::1]/jf", "http://[FDFF::1]:8096",
+            "http://[fe80::1]:8096", "http://[FEBF::1%eth0]:8096", "http://[fe80::1%25wlan0]:8096",
+            "fe80::1", "fd00::5",
+            // IPv4-mapped IPv6 (dotted, expanded, and hex forms)
+            "http://[::ffff:192.168.1.2]:8096", "http://[::ffff:10.0.0.5]",
+            "http://[::ffff:c0a8:0102]:8096", "http://[0:0:0:0:0:ffff:192.168.1.2]:8096",
+            "http://[0:0:0:0:0:ffff:c0a8:0102]",
+            // mDNS .local names (case, trailing dot, port, query, credentials)
+            "http://nas.local:8096", "HTTPS://Media-Server.LOCAL.:8920/web/index.html?redirect=http://example.com",
+            "http://user:pass@jellyfin.local:8096",
+            // Single-label LAN hostnames
+            "nas", "http://media-server:8096/jellyfin", "http://NAS.", "http://server1:8096",
+            // Dotless numeric IPv4 in RFC1918
+            "http://3232235777:8096", "http://0xc0a80101",
+        )) {
+            assertTrue(isLocalNetworkHost(local), "expected local network: $local")
+        }
+    }
+
+    @Test
+    fun localNetworkHostExcludesLoopbackPublicAndInvalid() {
+        for (nonLocal in listOf(
+            // Loopback
+            "localhost", "http://localhost:8096", "http://LOCALHOST.", "http://sub.localhost:8096",
+            "127.0.0.1", "http://127.0.0.1:8150", "http://127.1.2.3:8096",
+            "http://[::1]:8096", "::1", "http://[0:0:0:0:0:0:0:1]:8096",
+            "http://[::ffff:127.0.0.1]:8096", "http://2130706433",
+            // Public IPv4 and boundaries just outside private/link-local
+            "8.8.8.8", "http://1.1.1.1:8096", "http://9.255.255.255", "http://11.0.0.0",
+            "http://172.15.255.255", "http://172.32.0.1",
+            "http://192.167.1.1", "http://192.169.1.1",
+            "http://169.253.1.1", "http://169.255.1.1",
+            // Just outside 100.64/10
+            "http://100.63.255.255", "http://100.128.0.1",
+            // Public IPv6 and boundaries
+            "http://[2001:db8::1]:8096", "http://[fbff::1]", "http://[fe00::1]", "http://[fec0::1]",
+            "http://[::ffff:8.8.8.8]:8096", "http://[::]",
+            "http://[::ffff:7f00:0001]", "http://[::ffff:0808:0808]", "http://[0:0:0:0:0:ffff:8.8.8.8]",
+            // Public FQDNs
+            "https://media.example.com", "http://media.example.com:8096", "example.com.",
+            "http://example.local.com", "https://jf.home.example.org/web/",
+            // Dotless numeric public / invalid / octal or hex ambiguous
+            "http://134744072:8096", "http://0x08080808", "http://010.0.0.1", "http://0167772161",
+            "http://0xzzzz", "http://0x",
+            "http://99999999999", "http://192.168.1.999", "http://192.168.1",
+            // Blank and malformed
+            "", "   ", "http:///jf", "http://:8096", "http://[unclosed", "http://[fc00:zzzz::1]",
+            "http://[fc00::1::2]", "http://[1:2:3:4:5:6:7:8:9]", "http://192.168.1.1:abc",
+            "http://a b.com", "://192.168.1.1", "http://-badlabel", "http://badlabel-", "http://.",
+            "http://192.168.1.5..", "http://nas..local",
+        )) {
+            assertFalse(isLocalNetworkHost(nonLocal), "expected non-local: $nonLocal")
+        }
+    }
 }
