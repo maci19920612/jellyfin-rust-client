@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import dev.jellyfinrust.client.Startup
 import dev.jellyfinrust.client.platform.AndroidPlatformServices
 import dev.jellyfinrust.client.platform.BindOrientation
@@ -27,6 +29,7 @@ import dev.jellyfinrust.client.platform.BindSystemBars
 import dev.jellyfinrust.client.platform.MutablePlaybackHost
 import dev.jellyfinrust.client.platform.PIP_PLAY_PAUSE
 import dev.jellyfinrust.client.platform.PipPlayerState
+import dev.jellyfinrust.client.platform.PipWindow
 import dev.jellyfinrust.client.platform.pipParams
 import dev.jellyfinrust.client.ui.App
 import dev.jellyfinrust.client.ui.StartupErrorScreen
@@ -34,6 +37,8 @@ import dev.jellyfinrust.client.ui.StartupErrorScreen
 class MainActivity : ComponentActivity() {
     /** Once the app has started. */
     private var playbackHost: MutablePlaybackHost? = null
+
+    private var pipWindow: PipWindow? = null
 
     private val pipButton = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -65,13 +70,17 @@ class MainActivity : ComponentActivity() {
                     DisposableEffect(s) {
                         android?.activity = this@MainActivity
                         playbackHost = host
-                        host?.enterPip = ::enterPip
+                        val window = host?.let { PipWindow(it, lifecycleScope) }
+                        pipWindow = window
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) window?.onStarted(isInPictureInPictureMode)
+                        host?.enterPip = { if (!enterPip()) Toast.makeText(this@MainActivity, "Picture in picture is turned off for this app in the system's settings", Toast.LENGTH_LONG).show() }
                         host?.exitPip = { moveTaskToBack(false) } // the window goes, the app stays as it is
                         onDispose {
                             if (android?.activity === this@MainActivity) {
                                 android.activity = null
                                 host?.enterPip = null
                                 host?.exitPip = null
+                                window?.onDisposed(remade = isChangingConfigurations)
                             }
                         }
                     }
@@ -86,6 +95,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        pipWindow?.onStarted(isInPictureInPictureMode)
+    }
+
     override fun onDestroy() {
         unregisterReceiver(pipButton)
         super.onDestroy()
@@ -97,14 +111,14 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && playbackHost?.pipState?.value?.autoEnterEnabled == true) enterPip()
     }
 
-    /** Where the window doesn't open (the user may forbid it in the system's settings), the app is simply left. */
-    private fun enterPip() {
-        val host = playbackHost ?: return
-        if (isInPictureInPictureMode) return
-        try {
+    /** Whether the window opens: the user may forbid it in the system's settings, and then the app is simply left. */
+    private fun enterPip(): Boolean {
+        val host = playbackHost ?: return true
+        if (isInPictureInPictureMode) return true
+        return try {
             enterPictureInPictureMode(pipParams(host.pipState.value))
         } catch (_: IllegalStateException) {
-            // The activity is on its way out, or the device doesn't allow it now.
+            false // the activity is on its way out, or the device doesn't allow it now
         }
     }
 
@@ -112,9 +126,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        val host = playbackHost ?: return
-        host.onPipModeChanged(isInPictureInPictureMode)
-        // Opened again, the activity is started; closed, Android has stopped it before it says so.
-        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) host.onPipClosed()
+        pipWindow?.onModeChanged(isInPictureInPictureMode, started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
 }

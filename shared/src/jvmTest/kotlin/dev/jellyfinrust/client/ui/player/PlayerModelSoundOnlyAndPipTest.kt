@@ -3,6 +3,7 @@ package dev.jellyfinrust.client.ui.player
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.platform.MutablePlaybackHost
+import dev.jellyfinrust.client.platform.PipWindow
 import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlaybackResolver
@@ -141,6 +142,17 @@ class PlayerModelSoundOnlyAndPipTest {
         runCurrent()
         assertFalse(again.ui.value.soundOnly)
         again.dispose()
+    }
+
+    @Test
+    fun soundOnlyPressedBeforeThePlayerExistsReachesIt() = runTest {
+        val m = model(resolveMs = 1_000)
+        m.onAction(PlayerAction.ToggleSoundOnly)
+        assertTrue(fake.calls.isEmpty())
+        advanceTimeBy(1_001)
+        assertTrue(m.ui.value.soundOnly)
+        assertTrue(fake.calls.indexOf("soundOnly=true") in 0 until fake.calls.indexOf("open"), "${fake.calls}")
+        m.dispose()
     }
 
     @Test
@@ -410,7 +422,8 @@ class PlayerModelSoundOnlyAndPipTest {
         val m = model(exitApp = { exited++; true })
         runCurrent()
         play(PlayerStatus.Playing, positionMs = 20_000)
-        host.onPipModeChanged(true)
+        val window = PipWindow(host, backgroundScope)
+        window.onModeChanged(inPip = true, started = true)
         runCurrent()
         m.setSleepTimer(5)
         advanceTimeBy(6_000)
@@ -418,6 +431,19 @@ class PlayerModelSoundOnlyAndPipTest {
         assertEquals("end 20000 ended=false", reports.last())
         assertEquals(1, exited)
         m.dispose()
+        window.onDisposed(remade = false) // the activity finishes, and Android says nothing of the window
+
+        // The app is opened again in the same process.
+        var movedBack = 0
+        host.exitPip = { movedBack++ }
+        PipWindow(host, backgroundScope).onStarted(inPip = false)
+        val next = model()
+        runCurrent()
+        assertFalse(next.ui.value.inPip, "the next player has its controls")
+        play(PlayerStatus.Playing)
+        play(PlayerStatus.Ended, positionMs = 60_000)
+        assertEquals(0, movedBack, "the app stays on screen")
+        next.dispose()
     }
 
     @Test

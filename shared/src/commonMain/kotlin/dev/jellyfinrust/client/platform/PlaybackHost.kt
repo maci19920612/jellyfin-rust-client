@@ -75,6 +75,9 @@ class MutablePlaybackHost(
     private val currentPipState = MutableStateFlow(PipPlayerState())
     val pipState: StateFlow<PipPlayerState> = currentPipState.asStateFlow()
 
+    /** How many reports are on their way: the app may be left again before the first is sent. Only on the main thread. */
+    private var pendingReports = 0
+
     @Volatile
     private var listener: PlaybackHostListener? = null
 
@@ -107,7 +110,11 @@ class MutablePlaybackHost(
         if (pipMode.value) exitPip?.invoke()
     }
 
-    override fun setReportPending(pending: Boolean) = onReportPending(pending)
+    /** Each report's own beginning is passed on (the time for an earlier one may have run out), and only the last one's end. */
+    override fun setReportPending(pending: Boolean) {
+        pendingReports += if (pending) 1 else -1
+        if (pending || pendingReports == 0) onReportPending(pending)
+    }
 
     fun onAppVisible(visible: Boolean) {
         listener?.onAppVisible(visible)

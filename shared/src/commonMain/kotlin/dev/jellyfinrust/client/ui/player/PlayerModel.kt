@@ -318,6 +318,7 @@ class PlayerModel(
             return fail(UNSUPPORTED)
         }
         created.value = player
+        if (current.value.soundOnly) player.setSoundOnly(true) // pressed before there was a player
         scope.launch { player.state.collect(::onPlayerState) }
         val resolved = try {
             resolving.await()
@@ -1135,8 +1136,9 @@ class PlayerModel(
     }
 
     /**
-     * The app can't be seen any more: it was left and no picture in picture window opened, or the screen is off (the window goes
-     * with it). Only with sound only on does playback go on; else it pauses, and the server is told at once where.
+     * The app can't be seen any more: it was left and no picture in picture window opened, the window was closed, or the screen
+     * is off (also with the window open, which is there again when the screen is on). With sound only on playback goes on.
+     * Else it pauses, and the position is reported at once; what the user plays from the media controls after that goes on.
      */
     private fun onAppLeft() {
         if (controlsClosed || current.value.soundOnly) return
