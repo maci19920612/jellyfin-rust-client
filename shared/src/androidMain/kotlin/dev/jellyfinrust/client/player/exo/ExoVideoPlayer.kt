@@ -39,6 +39,7 @@ import dev.jellyfinrust.client.playback.isDecodeFailureCode
 import dev.jellyfinrust.client.playback.externalTrackIndex
 import dev.jellyfinrust.client.playback.isExternalTrack
 import dev.jellyfinrust.client.playback.liftCues
+import dev.jellyfinrust.client.playback.stackCues
 import dev.jellyfinrust.client.playback.subtitleMimeType
 import dev.jellyfinrust.client.playback.videoBufferBytes
 import dev.jellyfinrust.client.playback.videoWithoutDecoder
@@ -289,7 +290,10 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
         view.player = null
     }
 
-    /** Moves the cues at the bottom and no others. The view's own padding would move the positioned ones too, and shrink the text. */
+    /**
+     * Moves the cues at the bottom above the controls, and ASS lines off each other, and no others. The view's own padding would
+     * move the positioned ones too, and shrink the text.
+     */
     @OptIn(UnstableApi::class)
     private fun showCues() {
         val view = subtitleView ?: return
@@ -297,31 +301,45 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
         val captions = view.context.getSystemService(CaptioningManager::class.java)
         val fontScale = if (captions?.isEnabled == true) captions.fontScale else 1f // as the view sizes its text
         val textSize = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * fontScale
-        val charsPerWidth = view.width / (view.height * textSize * CHAR_WIDTH).coerceAtLeast(1f)
-        val bottoms = liftCues(cues.map { cuePlace(it, charsPerWidth) }, lift, textSize * LINE_SPACING)
+        val lineHeight = textSize * LINE_SPACING
+        val places = cues.map { cuePlace(it, textSize, if (view.height > 0) view.width.toFloat() / view.height else 0f) }
+        val bottoms = liftCues(places, lift, lineHeight)
+        val moves = stackCues(places, lineHeight)
         view.setCues(
             cues.mapIndexed { i, cue ->
-                bottoms[i]?.let { cue.buildUpon().setLine(it, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END).build() } ?: cue
+                val bottom = bottoms[i]
+                when {
+                    bottom != null -> cue.buildUpon().setLine(bottom + moves[i], Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END).build()
+                    moves[i] != 0f -> cue.buildUpon().setLine(cue.line + moves[i], Cue.LINE_TYPE_FRACTION).build()
+                    else -> cue
+                }
             },
         )
     }
 
+    /** [aspect] is the view's width in heights. */
     @OptIn(UnstableApi::class)
-    private fun cuePlace(cue: Cue, charsPerWidth: Float) = CuePlace(
-        line = cue.line.takeIf { it != Cue.DIMEN_UNSET },
-        lineIsNumber = cue.lineType == Cue.LINE_TYPE_NUMBER,
-        lineAnchor = when (cue.lineAnchor) {
-            Cue.ANCHOR_TYPE_START -> CueAnchor.Start
-            Cue.ANCHOR_TYPE_MIDDLE -> CueAnchor.Middle
-            Cue.ANCHOR_TYPE_END -> CueAnchor.End
-            else -> null
-        },
-        position = cue.position.takeIf { it != Cue.DIMEN_UNSET },
-        sized = cue.size != Cue.DIMEN_UNSET,
-        vertical = cue.verticalType != Cue.TYPE_UNSET,
-        imageHeight = if (cue.bitmap == null) null else cue.bitmapHeight.takeIf { it != Cue.DIMEN_UNSET } ?: 1f,
-        textLines = wrappedLines(cue.text?.toString().orEmpty(), (charsPerWidth * if (cue.size != Cue.DIMEN_UNSET) cue.size else 1f).toInt()),
-    )
+    private fun cuePlace(cue: Cue, textSize: Float, aspect: Float): CuePlace {
+        val ownSize = cue.textSize.takeIf { it != Cue.DIMEN_UNSET && cue.textSizeType != Cue.TEXT_SIZE_TYPE_ABSOLUTE }
+        val charsPerWidth = aspect / ((ownSize ?: textSize) * CHAR_WIDTH)
+        return CuePlace(
+            line = cue.line.takeIf { it != Cue.DIMEN_UNSET },
+            lineIsNumber = cue.lineType == Cue.LINE_TYPE_NUMBER,
+            lineAnchor = when (cue.lineAnchor) {
+                Cue.ANCHOR_TYPE_START -> CueAnchor.Start
+                Cue.ANCHOR_TYPE_MIDDLE -> CueAnchor.Middle
+                Cue.ANCHOR_TYPE_END -> CueAnchor.End
+                else -> null
+            },
+            position = cue.position.takeIf { it != Cue.DIMEN_UNSET },
+            sized = cue.size != Cue.DIMEN_UNSET,
+            vertical = cue.verticalType != Cue.TYPE_UNSET,
+            imageHeight = if (cue.bitmap == null) null else cue.bitmapHeight.takeIf { it != Cue.DIMEN_UNSET } ?: 1f,
+            textLines = wrappedLines(cue.text?.toString().orEmpty(), (charsPerWidth * if (cue.size != Cue.DIMEN_UNSET) cue.size else 1f).toInt()),
+            ownLineHeight = ownSize?.let { it * LINE_SPACING },
+            layer = cue.zIndex,
+        )
+    }
 
     override fun stop() = onMain {
         stop()

@@ -131,4 +131,31 @@ class SubtitleLiftTest {
         assertNear(0.2f, lifted(image(0.75f, 0.2f), lift = 0.95f).single())
         assertTrue(lifted(plain, lift = 1f).single()!! <= 0f) // text: Media3 keeps it inside
     }
+
+    private fun assertMoves(expected: List<Float>, vararg cues: CuePlace) =
+        stackCues(cues.toList(), lineHeight).forEachIndexed { i, move -> assertEquals(expected[i], move, 0.001f, "cue $i") }
+
+    @Test
+    fun assLinesAtTheSameSpotStackFromTheEdge() {
+        val bottom = ass(0.95f, CueAnchor.End)
+        val top = ass(0.05f, CueAnchor.Start)
+        assertMoves(listOf(0f, 0f, -2 * lineHeight, lineHeight), bottom.copy(textLines = 2), top, bottom, top)
+        // By their own text size, where they have one.
+        assertMoves(listOf(0f, -0.1f), bottom.copy(ownLineHeight = 0.1f), bottom)
+    }
+
+    @Test
+    fun cuesAtDifferentSpotsOrLayersAndOtherFormatsDoNotStack() {
+        val apart = listOf(
+            ass(0.95f, CueAnchor.End),
+            ass(0.95f, CueAnchor.End).copy(layer = 1), // the same text again, for its outline
+            ass(0.95f, CueAnchor.End, position = 0.05f),
+            ass(0.3f, CueAnchor.End), ass(0.3f, CueAnchor.End), // \pos
+            plain, plain, // SRT
+            ass(0.92f, CueAnchor.End), ass(0.92f, CueAnchor.End), // {\an2} in an SRT file
+            CuePlace(0.95f, lineAnchor = CueAnchor.End, position = 0.5f, sized = true), CuePlace(-1f, lineIsNumber = true, position = 0.5f), // WebVTT
+            image(0.05f, 0.1f), image(0.05f, 0.1f),
+        )
+        assertMoves(apart.map { 0f }, *apart.toTypedArray())
+    }
 }
