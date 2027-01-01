@@ -816,4 +816,25 @@ class PlayerModelSkipTest {
         assertEquals("pauseAtEnd", fake.calls.last()) // on iOS it asks for time in the background
         m.dispose()
     }
+
+    @Test
+    fun aDownloadSkipsWithItsSavedSegmentsWhateverTheServerSays() = runTest {
+        val answer = CompletableDeferred<List<MediaSegment>>()
+        val local = PlaybackResolver { direct(it).copy(source = PlaybackSource.Local("/d/$it.mkv"), mediaSourceId = null, savedSegments = listOf(intro)) }
+        val m = model(resolver = local, segments = { answer.await() })
+        at(20_000)
+        assertEquals("Skip intro", m.label) // before the server has answered
+        answer.completeExceptionally(IllegalStateException("offline"))
+        runCurrent()
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+        runCurrent()
+
+        val other = model(resolver = local, segments = { listOf(credits) }) // what the server says now counts
+        at(20_000)
+        assertNull(other.label)
+        at(560_000)
+        assertEquals("Next episode", other.label)
+        other.dispose()
+    }
 }
