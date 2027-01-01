@@ -322,4 +322,59 @@ class ConnectivityTest {
         runCurrent()
         assertEquals(1, calls)
     }
+
+    @Test
+    fun failedRequestsInTheBackgroundDontBringTheProbeForwardWhileOffline() = runTest {
+        var calls = 0
+        val visible = MutableStateFlow(false)
+        val c = Connectivity(backgroundScope, probe = { calls++; false }, appVisible = visible)
+        c.start()
+        runCurrent()
+        assertEquals(1, calls)
+        repeat(29) { // what fails doesn't put the probe off either
+            advanceTimeBy(10_000)
+            c.reportFailure()
+        }
+        runCurrent()
+        assertEquals(1, calls)
+        advanceTimeBy(10_001)
+        assertEquals(2, calls)
+
+        visible.value = true
+        runCurrent()
+        assertEquals(3, calls)
+        c.reportFailure()
+        runCurrent()
+        assertEquals(4, calls, "on screen a failed request is a reason to look")
+    }
+
+    @Test
+    fun aFailureAfterTheServerAnsweredInTheBackgroundIsLookedInto() = runTest {
+        val c = Connectivity(backgroundScope, probe = { false }, appVisible = MutableStateFlow(false))
+        c.start()
+        runCurrent()
+        c.guard { }
+        assertEquals(ConnectionState.Online, c.state.value)
+        c.reportFailure()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun comingBackDuringAProbeThatFailsProbesAgainAtOnce() = runTest {
+        var calls = 0
+        var up = false
+        val visible = MutableStateFlow(false)
+        val c = Connectivity(backgroundScope, probe = { calls++; val answer = up; delay(1_000); answer }, appVisible = visible)
+        c.start()
+        advanceTimeBy(1_001)
+        advanceTimeBy(Connectivity.BACKGROUND_RETRY_INTERVAL_MS) // the second probe is on its way
+        assertEquals(2, calls)
+        up = true
+        visible.value = true
+        advanceTimeBy(1_001)
+        assertEquals(3, calls)
+        advanceTimeBy(1_001)
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
 }

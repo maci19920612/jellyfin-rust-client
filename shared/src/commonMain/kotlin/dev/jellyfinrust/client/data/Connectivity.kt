@@ -19,7 +19,7 @@ enum class ConnectionState { Unknown, Online, Offline }
 /**
  * Whether the server can be reached. Probes at start, after any failed request, and while offline
  * every [retryIntervalMs], or only every [backgroundRetryIntervalMs] while the app can't be seen
- * (to save power; it probes at once when it is seen again). Nothing polls while online, or while
+ * (to save power; it probes at once when it is seen again, and failed requests don't bring that probe forward). Nothing polls while online, or while
  * [probe] returns null (nothing to check, such as no session): the state is then Unknown.
  */
 class Connectivity(
@@ -32,6 +32,9 @@ class Connectivity(
 ) {
     private val current = MutableStateFlow(ConnectionState.Unknown)
     val state: StateFlow<ConnectionState> = current.asStateFlow()
+
+    /** The server is known to be away and nobody looks: a request that can wait would only use power. */
+    val sparing: Boolean get() = current.value == ConnectionState.Offline && !appVisible.value
     private val probeRequests = Channel<Unit>(Channel.CONFLATED)
     /** The app came on screen (true) or left it while offline. */
     private val visibilityChanges = Channel<Boolean>(Channel.CONFLATED)
@@ -46,8 +49,10 @@ class Connectivity(
         }
         scope.launch {
             while (isActive) {
+                val seen = appVisible.value
                 val reachable = ask { probe() }
                 if (reachable == false) {
+                    if (!seen && appVisible.value) continue // the app came on screen meanwhile: look at once
                     waitWhileOffline()
                 } else {
                     probeRequests.receive()
@@ -58,16 +63,21 @@ class Connectivity(
 
     /**
      * Waits until it is time to probe again while offline. Leaving the screen starts the longer wait;
-     * coming back to it, or a [reportFailure], ends the wait.
+     * coming back to it ends the wait. So does a [reportFailure] on screen; in the background something that plays
+     * may fail every few seconds, which says nothing new.
      */
     private suspend fun waitWhileOffline() {
         visibilityChanges.tryReceive() // one from during the probe: what is true now is read below
         while (true) {
             val probeNow = withTimeoutOrNull(if (appVisible.value) retryIntervalMs else backgroundRetryIntervalMs) {
-                select<Boolean> {
-                    probeRequests.onReceive { true }
-                    visibilityChanges.onReceive { visible -> visible }
+                var now: Boolean? = null
+                while (now == null) {
+                    now = select {
+                        probeRequests.onReceive { if (sparing) null else true }
+                        visibilityChanges.onReceive { visible -> visible }
+                    }
                 }
+                now
             }
             if (probeNow != false) return
         }

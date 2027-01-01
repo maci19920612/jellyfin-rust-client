@@ -77,7 +77,8 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   unlocks. The button is always there for screen readers: check with `adb shell uiautomator dump`. An error screen is not
   locked, nor is the question at the end of an episode (the lock goes on with the next one). The system's media controls and the volume buttons still work.
 - To save power, nothing polls while the server can be reached. Offline, `Connectivity` looks for it every 30 s, or every 5 minutes while the app
-  can't be seen (`PlatformServices.appVisible`), and at once when it is seen again. On Android a stream holds a Wi-Fi lock only up to Android 13
+  can't be seen (`PlatformServices.appVisible`), and at once when it is seen again. Meanwhile a download that plays in the background keeps its position
+  only locally (`Connectivity.sparing`); its start and stop are still tried. On Android a stream holds a Wi-Fi lock only up to Android 13
   (`streamKeepsWifiAwake`): later versions ignore it with the screen off. It isn't known which older devices need it.
 - The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
   in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the

@@ -22,6 +22,7 @@ import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +68,7 @@ class PlaybackReporterTest {
             testSession.credentials()
         }
         probeResult = online
-        connectivity = Connectivity(backgroundScope, probe = { probeResult })
+        connectivity = Connectivity(backgroundScope, probe = { probes++; probeResult }, appVisible = appVisible)
         connectivity.start()
         runCurrent()
         return PlaybackReporter(api, positions, connectivity, { testSession }, { now }, queue, changes)
@@ -75,6 +76,8 @@ class PlaybackReporterTest {
 
     private lateinit var connectivity: Connectivity
     private var probeResult: Boolean? = true
+    private var probes = 0
+    private val appVisible = MutableStateFlow(true)
 
     private fun reports(path: String): List<PlaybackReport> = server.requests
         .filter { it.url.encodedPath == path }
@@ -290,6 +293,81 @@ class PlaybackReporterTest {
         assertEquals(300_000_000, stored()!!.positionTicks)
         assertEquals(9_000, stored()!!.updatedAt)
         assertFalse(stored()!!.synced)
+    }
+
+    private val paths = listOf("/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped")
+
+    @Test
+    fun aDownloadPlayingOfflineInTheBackgroundLeavesTheNetworkAlone() = runTest {
+        for (path in paths) server.on(path) { throw IOException("unreachable") }
+        appVisible.value = false
+        val r = reporter(online = false)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
+        r.flush()
+        runCurrent()
+        val (requested, probed) = server.requests.size to probes
+        val from = testScheduler.currentTime
+        for (i in 1..20) { // 200 s, a report every 10 s as the player makes them
+            testScheduler.advanceTimeBy(10_000)
+            now += 10_000
+            r.progress(i * 10_000L, 600_000, paused = false)
+            r.flush()
+            runCurrent()
+            assertEquals(i * 100_000_000L, stored()!!.positionTicks)
+            assertFalse(stored()!!.synced)
+        }
+        assertEquals(requested, server.requests.size)
+        // Only the probes that are due: time also goes by while the database works.
+        assertTrue(probes - probed <= (testScheduler.currentTime - from) / Connectivity.BACKGROUND_RETRY_INTERVAL_MS + 1)
+
+        // The stop is tried, and kept for the progress sync.
+        r.end(205_000, 600_000, ended = false)
+        r.flush()
+        assertTrue(server.requests.size > requested)
+        assertEquals(2_050_000_000, stored()!!.positionTicks)
+        assertFalse(stored()!!.synced)
+    }
+
+    @Test
+    fun onceTheServerIsFoundAgainInTheBackgroundItGetsTheStartAndThePosition() = runTest {
+        for (path in paths) server.on(path) { throw IOException("unreachable") }
+        appVisible.value = false
+        val r = reporter(online = false)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        for (path in paths) server.on(path) { respond("", HttpStatusCode.NoContent) }
+        probeResult = true
+        testScheduler.advanceTimeBy(Connectivity.BACKGROUND_RETRY_INTERVAL_MS + 1)
+        assertEquals(ConnectionState.Online, connectivity.state.value)
+        val before = server.requests.size
+        r.progress(310_000, 600_000, paused = false)
+        r.flush()
+        assertEquals(listOf("/Sessions/Playing", "/Sessions/Playing/Progress"), server.requests.drop(before).map { it.url.encodedPath })
+        assertTrue(stored()!!.synced)
+    }
+
+    @Test
+    fun aStreamIsReportedWhateverConnectivitySays() = runTest {
+        appVisible.value = false
+        val r = reporter(online = false)
+        r.begin(item, "ms1", storeLocally = false, startPositionMs = 0)
+        r.flush()
+        probeResult = false
+        connectivity.check() // Offline again, though the stream plays
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        assertEquals(1, reports("/Sessions/Playing/Progress").size)
+    }
+
+    @Test
+    fun aDownloadPlayingOfflineOnScreenIsReportedEveryTime() = runTest {
+        for (path in paths) server.on(path) { throw IOException("unreachable") }
+        val r = reporter(online = false)
+        r.begin(item, "ms1", storeLocally = true, startPositionMs = 0)
+        r.progress(10_000, 600_000, paused = false)
+        r.flush()
+        assertTrue(server.requests.any { it.url.encodedPath == "/Sessions/Playing/Progress" } || server.requests.count { it.url.encodedPath == "/Sessions/Playing" } > 1)
     }
 
     @Test
