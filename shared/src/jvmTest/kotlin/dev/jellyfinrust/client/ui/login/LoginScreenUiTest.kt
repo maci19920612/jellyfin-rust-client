@@ -7,6 +7,10 @@ import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -246,6 +250,51 @@ class LoginScreenUiTest {
         onNodeWithTag("login.errorRegion").assert(region)
         state = LoginState(error = "Wrong username or password.", attempt = 1)
         onNodeWithTag("login.errorRegion").assert(region).assert(hasAnyDescendant(hasText("Wrong username or password.")))
+    }
+
+    private val region = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+    private val merging = SemanticsMatcher("merges its descendants") { it.config.isMergingSemanticsOfDescendants }
+
+    @Test
+    fun whereOnlyALabelIsAnnouncedTheMessageIsTheRegionsOwn() = runComposeUiTest {
+        // As on iOS.
+        var state by mutableStateOf(LoginState())
+        setContent { JellyfinTheme { LoginErrorRegion(state, Modifier.focusable(), speaksItsLabel = true) } }
+        // Empty, it is no stop for the reader.
+        onNodeWithTag("login.errorRegion").assert(region).assert(!merging).assertHeightIsEqualTo(0.dp)
+        state = LoginState(error = "Wrong username or password.", attempt = 1)
+        onNodeWithTag("login.errorRegion").assert(region).assert(merging).assert(hasText("Wrong username or password."))
+        // Nothing in it is a stop of its own, which would take the text out of the region's label.
+        onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus), useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun whereOnlyALabelIsAnnouncedARepeatedFailureIsANewRegion() = runComposeUiTest {
+        val message = "Wrong username or password."
+        var state by mutableStateOf(LoginState(error = message, attempt = 1))
+        setContent { JellyfinTheme { LoginErrorRegion(state, Modifier, speaksItsLabel = true) } }
+        fun id() = onNodeWithTag("login.errorRegion").assert(hasText(message)).fetchSemanticsNode().id
+        val first = id()
+        state = LoginState(busy = true, error = message, attempt = 1)
+        assertEquals(first, id(), "not announced again while the next attempt runs")
+        state = LoginState(error = message, attempt = 2)
+        val second = id()
+        assertNotEquals(first, second)
+        // At once after the last one, without an attempt running in between, as with an empty username.
+        state = LoginState(error = message, attempt = 3)
+        assertNotEquals(second, id())
+    }
+
+    @Test
+    fun elsewhereTheRegionStaysAndDoesNotMerge() = runComposeUiTest {
+        // As TalkBack needs it: the one region, with the message changing inside it.
+        val message = "Wrong username or password."
+        var state by mutableStateOf(LoginState(error = message, attempt = 1))
+        setContent { JellyfinTheme { LoginErrorRegion(state, Modifier, speaksItsLabel = false) } }
+        fun id() = onNodeWithTag("login.errorRegion").assert(region).assert(!merging).fetchSemanticsNode().id
+        val first = id()
+        state = LoginState(error = message, attempt = 2)
+        assertEquals(first, id())
     }
 
     @Test
