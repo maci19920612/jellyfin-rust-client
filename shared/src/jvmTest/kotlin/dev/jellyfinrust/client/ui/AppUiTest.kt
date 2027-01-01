@@ -38,6 +38,7 @@ import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.testing.RangeServer
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.BuildInfo
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.testing.FakePlatformServices
@@ -45,7 +46,10 @@ import dev.jellyfinrust.client.testing.FakeVideoPlayer
 import dev.jellyfinrust.client.testing.PulledPastTheEnd
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.ui.player.awaitPlaybackReports
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpStatusCode
 import dev.jellyfinrust.client.testing.MockServer
 import kotlinx.coroutines.CoroutineScope
@@ -725,6 +729,40 @@ class AppUiTest {
         val line = onAllNodesWithTag("settings.divider")[0].getUnclippedBoundsInRoot()
         assertTrue(line.top - title.bottom >= 6.dp, "$title touches $line")
         assertTrue(title.top >= 6.dp, "$title")
+    }
+
+    @Test
+    fun theSettingsShowTheServersCommit() = runComposeUiTest {
+        server.json("/System/Info", """{"Id":"srv1","Version":"12.4.0","BuildCommit":"def5678","BuildDirty":true}""")
+        openSettings { 1000.dp }
+        waitUntil { onAllNodes(hasText("Server 12.4.0 (def5678-dirty)")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("settings.version").assertTextEquals("Version", BuildInfo().format(), "Server 12.4.0 (def5678-dirty)")
+    }
+
+    @Test
+    fun aServerThatForbidsItsInfoLeavesTheAppsOwnVersion() = theAppsOwnVersionStays { respond("", HttpStatusCode.Forbidden) }
+
+    @Test
+    fun aServerThatFailsToGiveItsInfoLeavesTheAppsOwnVersion() = theAppsOwnVersionStays { respond("", HttpStatusCode.InternalServerError) }
+
+    @Test
+    fun aServerThatDoesNotAnswerForItsInfoLeavesTheAppsOwnVersion() = theAppsOwnVersionStays { awaitCancellation() }
+
+    private fun theAppsOwnVersionStays(answer: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) = runComposeUiTest {
+        fun asked() = server.requests.count { it.url.encodedPath == "/System/Info" }
+        server.on("/System/Info", answer)
+        openSettings { 1000.dp }
+        waitUntil { asked() > 0 }
+        onNodeWithTag("settings.version").assertTextEquals("Version", BuildInfo().format())
+        // Opened again, it asks again: the first answer has been dealt with by then.
+        runOnIdle { graph.navigator.resetTo(Route.Home) }
+        waitUntil { onAllNodes(hasTestTag("screen.home")).fetchSemanticsNodes().isNotEmpty() }
+        val before = asked()
+        runOnIdle { graph.navigator.resetTo(Route.Settings) }
+        waitUntil { asked() > before }
+        onNodeWithTag("settings.version").assertTextEquals("Version", BuildInfo().format())
+        onNodeWithTag("screen.login").assertDoesNotExist()
+        assertEquals("tok", graph.sessionRepository.session.value?.token) // still signed in
     }
 
     @Test
