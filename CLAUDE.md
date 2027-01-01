@@ -64,6 +64,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   `xcrun devicectl device process launch --console --terminate-existing --device <name> <bundle id>`.
   `xcrun devicectl device capture screenshot --device <name> --destination <file>.png` takes screenshots. The device can't use the Mac's `127.0.0.1`: bind the
   dev server to the Mac's LAN address.
+- The version is `app.version` in `gradle.properties` and nowhere else. The commit the settings show (`BuildInfo`, "-dirty" with uncommitted changes) is a
+  resource, `build-info.properties`, so that a new commit compiles nothing again: `:shared:generateBuildInfo` writes it for desktop and Android,
+  `iosApp/write-build-info.sh` in Xcode. Never put it in code. `APP_BUILD_COMMIT` and `APP_BUILD_DIRTY` override it for a build without `.git`.
 - iOS playback uses libmpv like desktop (`shared/src/iosMain/.../player/mpv`), drawn with OpenGL ES. `:shared:prepareIosMpv`
   stages the pinned frameworks in `iosApp/mpv-dist/` (git-ignored; the iOS builds run it), and the Xcode phase "Embed libmpv"
   copies and signs them. `./gradlew :shared:iosSimulatorArm64Test` plays a clip through it. The simulator's libmpv has no

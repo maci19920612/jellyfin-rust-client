@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Xcode build phase: writes build-info.properties into the app bundle on every build
-# without forcing Kotlin/Swift recompilation.
+# without forcing Kotlin/Swift recompilation. The phase names the file as its output, so Xcode signs the app
+# again when it changed: with the old signature a device refuses the app.
 set -euo pipefail
 
 REPO_ROOT="$SRCROOT/.."
