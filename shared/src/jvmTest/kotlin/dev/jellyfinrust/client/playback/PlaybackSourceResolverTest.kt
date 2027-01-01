@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.playback
 
 import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.MediaSourceInfo
+import dev.jellyfinrust.client.api.MediaSegmentDto
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.UserItemDataDto
 import dev.jellyfinrust.client.data.ItemSource
@@ -209,5 +210,15 @@ class PlaybackSourceResolverTest {
     fun withoutASessionADownloadStillPlays() = runTest {
         val resolved = PlaybackSourceResolver(ItemSource { error("not asked") }, { null }, local = { downloaded }).resolve("m1")
         assertEquals(PlaybackSource.Local("/data/downloads/m1.mkv"), resolved.source)
+    }
+
+    @Test
+    fun aDownloadsSavedSegmentsComeWithItAlsoWithoutTheServer() = runTest {
+        val saved = downloaded.copy(segments = listOf(MediaSegmentDto("Outro", 500_000_000, 600_000_000), MediaSegmentDto("Unknown", 0, 1)))
+        val offline = ItemSource { throw ApiException.Network(java.io.IOException("offline")) }
+        for (items in listOf(ItemSource { item }, offline)) {
+            val resolved = PlaybackSourceResolver(items, { testSession }, local = { saved }).resolve("m1")
+            assertEquals(listOf(MediaSegment(SegmentKind.Credits, 50_000, 60_000)), resolved.savedSegments)
+        }
     }
 }

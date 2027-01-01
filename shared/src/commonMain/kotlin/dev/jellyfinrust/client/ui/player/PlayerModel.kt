@@ -158,7 +158,7 @@ class PlayerModel(
     commands: Flow<RemoteCommand> = emptyFlow(),
     /** Another device goes on with what played here, and the player is about to be left. */
     private val onTakenOver: (TakenOver) -> Unit = {},
-    /** The segments of what plays. Never waited for; a failure (also of an older server, which has no such call) means there are none. */
+    /** The segments of what plays. Never waited for; a failure (also of an older server, which has no such call) means there are none but those saved with a download. */
     private val segments: suspend (ResolvedPlayback) -> List<MediaSegment> = { emptyList() },
     /** What to do with a kind of segment, asked at every position. */
     private val segmentAction: (SegmentKind) -> SegmentAction = ::defaultAction,
@@ -954,12 +954,13 @@ class PlayerModel(
         }
     }
 
-    /** Asks for the segments of what was opened, unless it is the same file again (a restarted stream). An answer that comes after something else was opened is dropped. */
+    /** Asks for the segments of what was opened, unless it is the same file again (a restarted stream). An answer that comes after something else was opened is dropped. Those of a download are there at once. */
     private fun loadSegments(resolved: ResolvedPlayback) {
         val source = resolved.mediaSourceId ?: resolved.item.id
         if (segmentsOf == source) return
         forgetSegments()
         segmentsOf = source
+        loadedSegments = resolved.savedSegments
         segmentsJob = scope.launch {
             loadedSegments = try {
                 segments(resolved)

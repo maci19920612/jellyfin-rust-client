@@ -43,6 +43,8 @@ data class ResolvedPlayback(
     val streamOffsetMs: Long = 0,
     /** A transcode side-loads only the subtitle in use (and the sidecar files); the file's other text subtitles, which a pick would load by restarting the stream. */
     val unloadedSubtitles: List<MediaStream> = emptyList(),
+    /** The segments saved with a download, which count until the server has answered; a stream has none. */
+    val savedSegments: List<MediaSegment> = emptyList(),
 )
 
 /** How an item reaches the player, in the words of Jellyfin's playback reports. */
@@ -316,6 +318,7 @@ class PlaybackSourceResolver(
             // The ones saved with the download; an older download has none, so the server's will do.
             streams = media.streams.ifEmpty { fresh?.mediaSources?.firstOrNull()?.mediaStreams.orEmpty() },
             subtitlePrefs = prefs(),
+            savedSegments = mediaSegments(media.segments),
         )
     }
 

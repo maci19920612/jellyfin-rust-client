@@ -13,6 +13,7 @@ import dev.jellyfinrust.client.playback.playstateCommand
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.buildDeviceProfile
+import dev.jellyfinrust.client.playback.PlaybackSource
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
 import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.HttpClient
@@ -89,7 +90,12 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         // The player is the top screen whenever it plays.
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
         afterEpisode = { graph.settings.afterEpisode.value.value },
-        segments = { playback -> mediaSegments(graph.api.mediaSegments(playback.mediaSourceId ?: playback.item.id)) },
+        segments = { playback ->
+            mediaSegments(
+                if (playback.source is PlaybackSource.Local) graph.downloadManager.refreshSegments(playback.item.id)
+                else graph.api.mediaSegments(playback.mediaSourceId ?: playback.item.id),
+            )
+        },
         segmentAction = { kind -> graph.settings.segmentAction(kind).value.value },
         takeOver = from?.let { { graph.playbackTransfer.takeOver(it) } },
         onTakenOver = graph.takenOver::show,

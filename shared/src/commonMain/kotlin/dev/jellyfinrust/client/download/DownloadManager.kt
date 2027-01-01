@@ -6,6 +6,7 @@ import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.MediaSegmentDto
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.authorizationHeader
 import dev.jellyfinrust.client.api.isDownloadable
@@ -57,7 +58,8 @@ import kotlin.coroutines.CoroutineContext
  * What a download row stores as metadata: the item without its media sources (they are large and
  * go stale), the source that was downloaded, its external subtitles (to fetch), and all its audio
  * and subtitle streams (to name the player's tracks as the server does, offline too; rows saved
- * before this have none).
+ * before this have none). The segments (intro, credits...) are those of that source, to skip them offline; rows
+ * saved before this have none until they are played with the server there ([DownloadManager.refreshSegments]).
  */
 @Serializable
 data class StoredItem(
@@ -65,6 +67,7 @@ data class StoredItem(
     val mediaSourceId: String?,
     val subtitles: List<MediaStream>,
     val streams: List<MediaStream> = emptyList(),
+    val segments: List<MediaSegmentDto> = emptyList(),
 )
 
 data class ExternalSubtitle(val index: Int, val path: String, val language: String?, val title: String?)
@@ -76,6 +79,8 @@ data class LocalMedia(
     val subtitles: List<ExternalSubtitle>,
     /** The audio and subtitle streams saved with the download; empty for one saved before they were. */
     val streams: List<MediaStream> = emptyList(),
+    /** The segments saved with the download, as the server last gave them. */
+    val segments: List<MediaSegmentDto> = emptyList(),
 )
 
 /** The current user's downloads, for the Downloads screen. */
@@ -725,7 +730,48 @@ class DownloadManager(
             candidates.map { dirs.subtitleFile(o, itemId, sub.index, it) }.firstOrNull(::onDisk)
                 ?.let { ExternalSubtitle(sub.index, it.toString(), sub.language, sub.title) }
         }
-        LocalMedia(media.toString(), stored.item, subtitles, stored.streams)
+        LocalMedia(media.toString(), stored.item, subtitles, stored.streams, stored.segments)
+    }
+
+    /**
+     * Asks the server for the segments of a download that is played, and saves them with it: an older download has none, and the server
+     * may have found more since. Fails when the server can't be asked; what was saved stays then.
+     */
+    suspend fun refreshSegments(itemId: String): List<MediaSegmentDto> = withContext(ioContext) {
+        val o = currentOwner() ?: throw ApiException.Unauthorized()
+        val sourceId = dao.get(o.serverId, o.userId, itemId)?.mediaSourceId ?: itemId
+        val segments = api.mediaSegments(sourceId)
+        try {
+            saveSegments(o, itemId, sourceId, segments)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            println("Couldn't save the segments of $itemId: ${e.message}") // they are there for this playback
+        }
+        segments
+    }
+
+    /** Into the row as it is now, unless it is gone or of another file, or has them already. */
+    private suspend fun saveSegments(o: Owner, itemId: String, sourceId: String, segments: List<MediaSegmentDto>) = mutex.withLock {
+        val row = dao.get(o.serverId, o.userId, itemId)?.takeIf { (it.mediaSourceId ?: itemId) == sourceId } ?: return@withLock
+        val stored = storedIn(row) ?: return@withLock
+        if (stored.segments != segments) dao.updateMetadata(o.serverId, o.userId, itemId, storedJson(stored.copy(segments = segments)))
+    }
+
+    private fun storedIn(row: DownloadEntity): StoredItem? = try {
+        ApiJson.decodeFromString(StoredItem.serializer(), row.metadataJson)
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The segments of a source that is being downloaded; null when the server doesn't say, which is no reason to fail. */
+    private suspend fun segmentsOf(sourceId: String): List<MediaSegmentDto>? = try {
+        withTimeoutOrNull(SEGMENTS_WAIT_MS) { api.mediaSegments(sourceId) }
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive() // really stopped: pass it on
+        null
+    } catch (_: Exception) {
+        null
     }
 
     // --- Worker ---------------------------------------------------------------------------------
@@ -882,6 +928,8 @@ class DownloadManager(
                 continue
             }
             fetchingAssets.withLock { assets.fetch(s, stored, row.seriesId) }
+            val sourceId = row.mediaSourceId ?: row.itemId
+            segmentsOf(sourceId)?.let { saveSegments(o, row.itemId, sourceId, it) }
             mutex.withLock {
                 // Deleted meanwhile: what was saved after that goes too. In a batch the item is still held back then,
                 // though its own delete is over; one that still has its row is yet to be deleted, files and all.
@@ -992,6 +1040,7 @@ class DownloadManager(
         }
         val (stored, sourceId, container, expected) = asked
         val item = stored.item
+        val segments = if (offline) null else segmentsOf(sourceId)
         val part = dirs.partFile(o, itemId, container)
         var resumeSize: Long? = null
         finish(s, itemId) {
@@ -1003,9 +1052,11 @@ class DownloadManager(
             // A part is checked against the size the stream gave when it started (saved below), not the
             // metadata, which can be stale; a changed file then starts over in the transfer.
             if (transfer.kept(part) > 0 && row.expectedBytes > 0) resumeSize = row.expectedBytes
+            // Without an answer, what was found while it waited in the queue, if that is of the same file.
+            val found = segments ?: row.takeIf { it.mediaSourceId == sourceId }?.let(::storedIn)?.segments.orEmpty()
             dao.upsert(
                 row.copy(
-                    title = item.name, metadataJson = storedJson(stored), mediaSourceId = sourceId, container = container,
+                    title = item.name, metadataJson = storedJson(stored.copy(segments = found)), mediaSourceId = sourceId, container = container,
                     expectedBytes = resumeSize ?: expected ?: 0, downloadedBytes = transfer.kept(part),
                 ),
             )
@@ -1152,6 +1203,7 @@ class DownloadManager(
         private const val AHEAD_RETRY_MS = 10_000L
         /** For the posters of a file that is finished without the server, in case it does answer. */
         private const val OFFLINE_ASSETS_MS = 5_000L
+        private const val SEGMENTS_WAIT_MS = 5_000L
         private const val COMPLETE_ASK_MS = 3_000L
         private const val END_MS = 1_000L
         private val ANY = DownloadState.entries.toSet()
