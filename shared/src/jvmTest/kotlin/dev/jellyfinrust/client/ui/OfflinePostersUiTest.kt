@@ -134,7 +134,7 @@ class OfflinePostersUiTest {
     fun offlineDownloadedMovieAndSeriesShowSavedPostersOnHomeLibraryAndSeriesDetails() = runComposeUiTest {
         serveCatalogWithMedia()
         val red = 0xDC143C // saved download poster color
-        // Fail all image requests so nothing is cached online at display sizes.
+        // For the downloads' own posters; no screen loads an image before the server is gone.
         server.on("/Items/m1/Images/Primary") { respond(solidJpeg(red), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
         server.on("/Items/s1/Images/Primary") { respond(solidJpeg(red), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
         server.on("/Items/se1/Images/Primary") { respond(solidJpeg(red), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg")) }
