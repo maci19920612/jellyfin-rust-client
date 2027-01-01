@@ -426,6 +426,158 @@ class PlayerModelSkipTest {
         m.dispose()
     }
 
+    /** Plays at [positionMs] with the controls gone. */
+    private fun TestScope.watching(m: PlayerModel, positionMs: Long, durationMs: Long = length) {
+        at(positionMs, durationMs = durationMs)
+        advanceTimeBy(3_100)
+        runCurrent()
+        assertFalse(m.ui.value.controlsVisible)
+    }
+
+    @Test
+    fun theControlsStayHiddenWhileThePlayerBuffersForASkip() = runTest {
+        val m = model()
+        watching(m, 12_000)
+        skip(m)
+        at(40_000, PlayerStatus.Buffering) // Media3 does this at every seek
+        assertFalse(m.ui.value.controlsVisible)
+        at(40_000)
+        at(40_200, PlayerStatus.Buffering) // not enough yet
+        assertFalse(m.ui.value.controlsVisible)
+        at(40_250)
+        advanceTimeBy(1_500)
+        assertFalse(m.ui.value.controlsVisible)
+        at(42_000, PlayerStatus.Buffering) // this has nothing to do with the skip
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun theControlsStayHiddenWhileATranscodeIsRestartedForASkip() = runTest {
+        val m = model(resolver = transcodes)
+        watching(m, 12_000, durationMs = 30_000)
+        skip(m)
+        runCurrent()
+        assertFalse(m.ui.value.controlsVisible)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L), transcodes.starts)
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        assertFalse(m.ui.value.controlsVisible)
+        at(0, PlayerStatus.Buffering, durationMs = 5_000)
+        at(0, durationMs = 5_000)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun controlsThatWereThereStayForTheirTimeAfterASkip() = runTest {
+        val m = model()
+        at(12_000)
+        assertTrue(m.ui.value.controlsVisible)
+        skip(m)
+        at(40_000, PlayerStatus.Buffering)
+        assertTrue(m.ui.value.controlsVisible)
+        at(40_000)
+        assertTrue(m.ui.value.controlsVisible)
+        advanceTimeBy(3_100)
+        runCurrent()
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun aSkipThatTakesLongOrFailsShowsTheControls() = runTest {
+        val m = model()
+        watching(m, 12_000)
+        skip(m)
+        at(40_000, PlayerStatus.Buffering)
+        advanceTimeBy(9_000)
+        assertFalse(m.ui.value.controlsVisible)
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+        runCurrent()
+
+        val failing = model()
+        watching(failing, 12_000)
+        skip(failing)
+        at(40_000, PlayerStatus.Error)
+        assertTrue(failing.ui.value.controlsVisible)
+        failing.dispose()
+    }
+
+    @Test
+    fun aPauseOrASeekOfTheUserAfterASkipShowsTheControls() = runTest {
+        for (act in listOf<(PlayerModel) -> Unit>({ it.togglePause() }, { it.seekTo(200_000) })) {
+            val m = model()
+            watching(m, 12_000)
+            skip(m)
+            at(40_000, PlayerStatus.Buffering)
+            act(m)
+            runCurrent()
+            assertTrue(m.ui.value.controlsVisible)
+            m.dispose()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun aSeekOfTheUserBeyondWhatWasSentStillShowsTheControls() = runTest {
+        val m = model(resolver = transcodes)
+        watching(m, 12_000, durationMs = 30_000)
+        m.onAction(PlayerAction.SeekBy(100_000))
+        assertTrue(m.ui.value.controlsVisible)
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        assertTrue(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun aPausedTranscodeStaysPausedThroughASecondRestartWhileTheFirstStillLoads() = runTest {
+        val m = model(resolver = transcodes)
+        at(19_000, durationMs = 30_000)
+        at(20_000, PlayerStatus.Paused, durationMs = 30_000)
+        skip(m)
+        advanceTimeBy(500)
+        runCurrent()
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        m.seekTo(300_000)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L, 300_000L), transcodes.starts)
+        assertEquals(listOf("open", "pause=true"), fake.calls.takeLast(2))
+
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        at(0, PlayerStatus.Paused, durationMs = 5_000)
+        m.togglePause()
+        at(1_000, durationMs = 5_000)
+        m.seekTo(500_000) // it plays again: the next restart does too
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals("open", fake.calls.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aPauseFromAnotherDeviceWhileATranscodeRestartsHolds() = runTest {
+        val m = model(resolver = transcodes)
+        at(20_000, durationMs = 30_000)
+        skip(m)
+        advanceTimeBy(500)
+        runCurrent()
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        commands.emit(RemoteCommand.Pause)
+        runCurrent()
+        assertEquals("pause=true", fake.calls.last())
+        m.seekTo(300_000)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("open", "pause=true"), fake.calls.takeLast(2))
+        m.dispose()
+    }
+
     @Test
     fun withoutTheFilesLengthATranscodeDoesNotEndWhereItWasSentTo() = runTest {
         val unknown = PlaybackResolver { direct(it).copy(item = series[0].copy(runTimeTicks = null), playMethod = PlayMethod.Transcode) }

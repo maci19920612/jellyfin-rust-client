@@ -254,6 +254,14 @@ class PlayerModel(
      */
     private var skippedToEnd = false
 
+    /**
+     * A skip is on its way: while the player buffers or the stream is started again for it, the controls stay as they were. Until it
+     * has played on for a moment ([skipArrived]), or for [SKIPPING_MS] at most.
+     */
+    private var skipping = false
+    private var skipArrived = false
+    private var skippingJob: Job? = null
+
     /** What the media controls were last told, and when. */
     private var shown: NowPlaying? = null
     private var shownAtMs = 0L
@@ -437,7 +445,7 @@ class PlayerModel(
                 }
             }
             RemoteCommand.Pause -> if (reporting) {
-                created.value?.setPaused(true)
+                created.value?.let { setPaused(it, true) }
                 reportProgress(latestPlayerState(), paused = true)
             }
             else -> onRemoteCommand(command)
@@ -602,6 +610,8 @@ class PlayerModel(
         val player = created.value ?: return
         if (over || link == null || switchJob?.isActive == true) return
         skippedToEnd = false
+        forgetSkipping()
+        reopenPaused = null
         forgetSegments()
         reopenJob?.cancel()
         pendingChoice = null
@@ -743,7 +753,7 @@ class PlayerModel(
             // Back from the end, where the player was only paused.
             skippedToEnd = false
             current.update { it.copy(waitsForNext = false) }
-            player.setPaused(false)
+            setPaused(player, false)
         }
         // A restart is on its way: the seek moves it (the player is stopped, and a seek made to it would be lost).
         if (reopenJob?.isActive == true) return reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
@@ -828,6 +838,7 @@ class PlayerModel(
         if (!state.decodeFailure || state.status != PlayerStatus.Error) return false
         if (was.playMethod == PlayMethod.Transcode || was.source is PlaybackSource.Local || fellBackItem == currentId || over) return false
         fellBackItem = currentId
+        forgetSkipping() // it is no skip that starts this stream
         val at = lastLoadedPositionMs ?: openedAtMs // not the resume point: a restart opened at 0
         reopen(PlaybackChoice(afterDecodeFailure = true, startPositionMs = at), at)
         return true
@@ -855,8 +866,11 @@ class PlayerModel(
     private var reopenJob: Job? = null
     private var pendingChoice: PlaybackChoice? = null
 
-    /** What played was paused when the restart began, and is again after it. */
-    private var reopenPaused = false
+    /**
+     * Whether what played was paused when the restart began, as it is again after it. Kept until the new stream plays or is paused: another
+     * restart before that can't tell from the player, which only loads. Null without a restart.
+     */
+    private var reopenPaused: Boolean? = null
     private var pendingNeighbours: PlayerUi? = null
 
     /** Where in the file the restart on its way is going; further seeks count from it, not from the stopped player. */
@@ -886,7 +900,7 @@ class PlayerModel(
         } else {
             val keep = current.value
             pendingNeighbours = keep
-            reopenPaused = keep.player.status == PlayerStatus.Paused
+            reopenPaused = reopenPaused ?: (keep.player.status == PlayerStatus.Paused)
             reopenLengthMs = latestPlayerState().durationMs.takeIf { it > 0 }
             // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
             val resolvedNow = playing
@@ -903,7 +917,7 @@ class PlayerModel(
             playing = null
             lastLoadedPositionMs = null
             player.stop()
-            current.update { it.copy(waitsForNext = false, error = null, controlsVisible = true) }
+            current.update { it.copy(waitsForNext = false, error = null, controlsVisible = it.controlsVisible || !skipping) }
         }
         carryingSubtitle = choice.keepSubtitle
         carriedSubtitle = choice.subtitleStreamIndex
@@ -926,7 +940,7 @@ class PlayerModel(
             pendingChoice = null
             reopenTargetMs = null
             present(player, resolved.copy(startPositionMs = atMs), openAtMs = atMs)
-            if (reopenPaused) player.setPaused(true) // mpv still is; Media3 plays whatever it opens
+            if (reopenPaused == true) player.setPaused(true) // mpv still is; Media3 plays whatever it opens
             showSeek(fromMs = null, targetMs = atMs)
             if (keepNeighbours != null) current.update { it.copy(previous = keepNeighbours.previous, next = keepNeighbours.next) }
         }
@@ -986,8 +1000,56 @@ class PlayerModel(
     private fun skipSegment() {
         val now = skippable() ?: return
         skippedLast = now.segment
-        if (now.endsPlayback) skipToEnd(current.value.player.durationMs) else seekInFile(now.toMs)
+        if (now.endsPlayback) {
+            skipToEnd(current.value.player.durationMs)
+        } else {
+            beginSkipping()
+            seekInFile(now.toMs)
+        }
         updateSkip()
+    }
+
+    private fun beginSkipping() {
+        skipping = true
+        skipArrived = false
+        endSkippingIn(SKIPPING_MS)
+    }
+
+    private fun endSkippingIn(ms: Long) {
+        skippingJob?.cancel()
+        skippingJob = scope.launch {
+            delay(ms)
+            endSkipping()
+        }
+    }
+
+    /** From here on the player's buffering shows the controls again; also what it is in the middle of. */
+    private fun endSkipping() {
+        if (!skipping) return
+        forgetSkipping()
+        if (current.value.player.status.isOnItsWay()) current.update { it.copy(controlsVisible = true) }
+    }
+
+    private fun forgetSkipping() {
+        skipping = false
+        skippingJob?.cancel()
+    }
+
+    /** The player may buffer once more just after it arrived, which is still the skip's. */
+    private fun watchSkipping(status: PlayerStatus) {
+        if (!skipping) return
+        val arrived = status == PlayerStatus.Playing && pendingSeek == null && !opening && reopenJob?.isActive != true
+        if (arrived == skipArrived) return
+        skipArrived = arrived
+        endSkippingIn(if (arrived) SKIP_SETTLED_MS else SKIPPING_MS)
+    }
+
+    private fun PlayerStatus.isOnItsWay() = this == PlayerStatus.Idle || this == PlayerStatus.Loading || this == PlayerStatus.Buffering
+
+    /** Pauses or plays. A restarted stream that still loads is told too, and so is the next one if it is restarted again. */
+    private fun setPaused(player: VideoPlayer, paused: Boolean) {
+        if (reopenPaused != null) reopenPaused = paused
+        player.setPaused(paused)
     }
 
     /**
@@ -997,6 +1059,7 @@ class PlayerModel(
     private fun skipToEnd(lengthMs: Long) {
         created.value?.pauseAtEnd()
         skippedToEnd = true
+        forgetSkipping()
         forgetSeek()
         val ended = latestPlayerState().copy(status = PlayerStatus.Ended, positionMs = lengthMs, durationMs = lengthMs)
         hideJob?.cancel()
@@ -1026,6 +1089,10 @@ class PlayerModel(
             endReport(state, ended = false)
             takeControlsAway()
         }
+        watchSkipping(state.status)
+        // The restarted stream is there, and the player itself says from now on whether it is paused.
+        val started = state.status == PlayerStatus.Playing || state.status == PlayerStatus.Paused || state.status == PlayerStatus.Error
+        if (started && !opening && playing != null && reopenJob?.isActive != true) reopenPaused = null
         // Something else took the sound for a moment (a phone call), or gave it back: the server is told as of a pause and its
         // end, so the session doesn't say "playing" for as long as the call lasts. The screen shows what it did before.
         val waits = state.status == PlayerStatus.Playing && state.waitsForSound
@@ -1055,7 +1122,7 @@ class PlayerModel(
         }
         if (state.status == PlayerStatus.Playing) {
             scheduleHide()
-        } else {
+        } else if (!skipping || !state.status.isOnItsWay()) { // a skip leaves them as they are; the loading sign is there without them
             hideJob?.cancel()
             current.update { it.copy(controlsVisible = true) }
         }
@@ -1187,18 +1254,20 @@ class PlayerModel(
     fun togglePause() {
         val player = created.value ?: return
         if (standsStill()) sleepTimer.cancelOverdue()
+        endSkipping()
         when (current.value.player.status) {
-            PlayerStatus.Playing, PlayerStatus.Buffering -> player.setPaused(true)
-            PlayerStatus.Paused -> player.setPaused(false)
+            PlayerStatus.Playing, PlayerStatus.Buffering -> setPaused(player, true)
+            PlayerStatus.Paused -> setPaused(player, false)
             PlayerStatus.Ended -> {
                 seekInFile(0)
-                player.setPaused(false)
+                setPaused(player, false)
             }
             else -> Unit
         }
     }
 
     fun seekBy(ms: Long) {
+        forgetSkipping()
         skippedLast = null
         if (skippedToEnd) {
             // From the end that is shown, not from where the player was left.
@@ -1221,6 +1290,7 @@ class PlayerModel(
     }
 
     fun seekTo(ms: Long) {
+        forgetSkipping()
         skippedLast = null
         seekInFile(ms)
         onUserActivity()
@@ -1327,6 +1397,12 @@ class PlayerModel(
 
         /** How close before the end of a skipped segment the player may land without the button coming back. */
         private const val LANDING_MS = 3_000L
+
+        /** How long a skip may take before the controls show that the player still loads. */
+        private const val SKIPPING_MS = 10_000L
+
+        /** How long it has to play after a skip before its buffering is its own again. */
+        private const val SKIP_SETTLED_MS = 1_000L
 
         /** A burst of seeks (a held key) restarts a transcode once, after it ends. */
         private const val SEEK_DEBOUNCE_MS = 300L
