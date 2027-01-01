@@ -76,6 +76,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   Android's Back, and keeps the player's keys from it. A tap or key shows the unlock button for 3 s, a tap on it (or Enter)
   unlocks. The button is always there for screen readers: check with `adb shell uiautomator dump`. An error screen is not
   locked, nor is the question at the end of an episode (the lock goes on with the next one). The system's media controls and the volume buttons still work.
+- To save power, nothing polls while the server can be reached. Offline, `Connectivity` looks for it every 30 s, or every 5 minutes while the app
+  can't be seen (`PlatformServices.appVisible`), and at once when it is seen again. On Android a stream holds a Wi-Fi lock only up to Android 13
+  (`streamKeepsWifiAwake`): later versions ignore it with the screen off. It isn't known which older devices need it.
 - The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
   in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the
   player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's
