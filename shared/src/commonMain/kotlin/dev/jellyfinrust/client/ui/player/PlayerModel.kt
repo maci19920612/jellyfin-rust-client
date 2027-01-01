@@ -6,6 +6,7 @@ import dev.jellyfinrust.client.platform.NoWindowController
 import dev.jellyfinrust.client.platform.WindowController
 import dev.jellyfinrust.client.playback.Artwork
 import dev.jellyfinrust.client.playback.MediaControls
+import dev.jellyfinrust.client.playback.MediaSegment
 import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.NowPlaying
 import dev.jellyfinrust.client.playback.NowPlayingStatus
@@ -26,6 +27,9 @@ import dev.jellyfinrust.client.playback.RemotePlayback
 import dev.jellyfinrust.client.playback.TakenOver
 import dev.jellyfinrust.client.playback.listenWhilePlaying
 import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.playback.SegmentAction
+import dev.jellyfinrust.client.playback.SegmentKind
+import dev.jellyfinrust.client.playback.defaultAction
 import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.Track
 import dev.jellyfinrust.client.playback.Trickplay
@@ -44,6 +48,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -95,6 +100,8 @@ data class PlayerUi(
     val unloadedSubtitles: List<MenuTrack> = emptyList(),
     /** The user locked the player: the screen hides the controls and takes no touches (see [PlayerLockLayer]). */
     val locked: Boolean = false,
+    /** What can be skipped now (an intro, the credits), which the screen shows a button for; null for nothing. */
+    val skip: SkipPrompt? = null,
 )
 
 /**
@@ -151,6 +158,10 @@ class PlayerModel(
     commands: Flow<RemoteCommand> = emptyFlow(),
     /** Another device goes on with what played here, and the player is about to be left. */
     private val onTakenOver: (TakenOver) -> Unit = {},
+    /** The segments of what plays. Never waited for; a failure (also of an older server, which has no such call) means there are none. */
+    private val segments: suspend (ResolvedPlayback) -> List<MediaSegment> = { emptyList() },
+    /** What to do with a kind of segment, asked at every position. */
+    private val segmentAction: (SegmentKind) -> SegmentAction = ::defaultAction,
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -229,12 +240,27 @@ class PlayerModel(
     /** A file was handed to the player, which hasn't said anything of it yet: what it says is still about the last one. */
     private var opening = false
 
+    /** The segments of [segmentsOf], a media source. */
+    private var loadedSegments: List<MediaSegment> = emptyList()
+    private var segmentsOf: String? = null
+    private var segmentsJob: Job? = null
+
+    /** The segment that was skipped last, until the user seeks: the player may land a moment before its end, which doesn't offer it again. */
+    private var skippedLast: MediaSegment? = null
+
+    /**
+     * The user skipped what was left of the file: it counts as played to its end. The player is paused where it was, and what it says
+     * of that doesn't count.
+     */
+    private var skippedToEnd = false
+
     /** What the media controls were last told, and when. */
     private var shown: NowPlaying? = null
     private var shownAtMs = 0L
 
     init {
         scope.launch { ui.collect { showNowPlaying() } }
+        scope.launch { ui.collect { updateSkip() } }
         scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d, sleepMinutes = if (d == null) null else it.sleepMinutes) } } }
         scope.launch { start() }
         scope.launch { listenWhilePlaying(ui.map { it.player.status }, commands, ::onServerCommand) }
@@ -336,7 +362,9 @@ class PlayerModel(
         beginReport(resolved.startPositionMs)
         lookupRetried = false
         cutShort = false
+        skippedToEnd = false
         loadNeighbours(resolved.item)
+        loadSegments(resolved)
         showNowPlaying() // also when nothing on screen changed with it: controls that came back after a failure show nothing yet
     }
 
@@ -514,6 +542,7 @@ class PlayerModel(
                 }
                 nextEpisode = if (failed) NextEpisode.Unknown else NextEpisode.Found(found.next)
                 current.update { it.copy(previous = found.previous, next = found.next) }
+                updateSkip() // the button says whether the next episode follows
                 if (current.value.waitsForNext) goOnAfterEnd()
             }
         }
@@ -572,6 +601,8 @@ class PlayerModel(
     private fun switchTo(link: EpisodeLink?) {
         val player = created.value ?: return
         if (over || link == null || switchJob?.isActive == true) return
+        skippedToEnd = false
+        forgetSegments()
         reopenJob?.cancel()
         pendingChoice = null
         reopenTargetMs = null
@@ -708,6 +739,12 @@ class PlayerModel(
     private fun seekInFile(ms: Long) {
         val player = created.value ?: return
         if (switchJob?.isActive == true) return // meant for the episode that is leaving
+        if (skippedToEnd) {
+            // Back from the end, where the player was only paused.
+            skippedToEnd = false
+            current.update { it.copy(waitsForNext = false) }
+            player.setPaused(false)
+        }
         // A restart is on its way: the seek moves it (the player is stopped, and a seek made to it would be lost).
         if (reopenJob?.isActive == true) return reopen(PlaybackChoice(startPositionMs = ms.coerceAtLeast(0)), ms.coerceAtLeast(0), SEEK_DEBOUNCE_MS)
         val p = playing
@@ -817,6 +854,9 @@ class PlayerModel(
     /** The restart of the stream that is on its way (or waiting out its debounce), with what it asks for; null when none. */
     private var reopenJob: Job? = null
     private var pendingChoice: PlaybackChoice? = null
+
+    /** What played was paused when the restart began, and is again after it. */
+    private var reopenPaused = false
     private var pendingNeighbours: PlayerUi? = null
 
     /** Where in the file the restart on its way is going; further seeks count from it, not from the stopped player. */
@@ -846,6 +886,7 @@ class PlayerModel(
         } else {
             val keep = current.value
             pendingNeighbours = keep
+            reopenPaused = keep.player.status == PlayerStatus.Paused
             reopenLengthMs = latestPlayerState().durationMs.takeIf { it > 0 }
             // What the user has stays: the audio and subtitle in use (a subtitle only when the tracks are known, else the preferences pick it).
             val resolvedNow = playing
@@ -885,12 +926,82 @@ class PlayerModel(
             pendingChoice = null
             reopenTargetMs = null
             present(player, resolved.copy(startPositionMs = atMs), openAtMs = atMs)
+            if (reopenPaused) player.setPaused(true) // mpv still is; Media3 plays whatever it opens
             showSeek(fromMs = null, targetMs = atMs)
             if (keepNeighbours != null) current.update { it.copy(previous = keepNeighbours.previous, next = keepNeighbours.next) }
         }
     }
 
+    /** Asks for the segments of what was opened, unless it is the same file again (a restarted stream). An answer that comes after something else was opened is dropped. */
+    private fun loadSegments(resolved: ResolvedPlayback) {
+        val source = resolved.mediaSourceId ?: resolved.item.id
+        if (segmentsOf == source) return
+        forgetSegments()
+        segmentsOf = source
+        segmentsJob = scope.launch {
+            loadedSegments = try {
+                segments(resolved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ensureActive()
+                segmentsOf = null // a restart of the stream asks again
+                return@launch
+            }
+            updateSkip()
+        }
+    }
+
+    private fun forgetSegments() {
+        segmentsJob?.cancel()
+        segmentsOf = null
+        loadedSegments = emptyList()
+        skippedLast = null
+    }
+
+    /** What can be skipped where playback is, or where a seek on its way is going. */
+    private fun skippable(): Skippable? {
+        val ui = current.value
+        val status = ui.player.status
+        val plays = status == PlayerStatus.Playing || status == PlayerStatus.Paused || status == PlayerStatus.Buffering
+        if (!plays || playing == null || opening || over || skippedToEnd || ui.error != null) return null
+        val at = ui.player.positionMs
+        val landing = skippedLast?.takeIf { at >= it.endMs - LANDING_MS }
+        return skippableAt(loadedSegments.filter { it != landing }, at, ui.player.durationMs, segmentAction)
+    }
+
+    /** Runs at every position; the screen hears of it only when the button changes. */
+    private fun updateSkip() {
+        val prompt = skippable()?.let { SkipPrompt(it.segment.kind, toNextEpisode = it.endsPlayback && whatFollows() is AfterEnd.PlayNext) }
+        current.update { if (it.skip == prompt) it else it.copy(skip = prompt) }
+    }
+
+    /** Skips what the button offers. It doesn't show the controls, and a paused player stays paused. */
+    private fun skipSegment() {
+        val now = skippable() ?: return
+        skippedLast = now.segment
+        if (now.endsPlayback) skipToEnd(current.value.player.durationMs) else seekInFile(now.toMs)
+        updateSkip()
+    }
+
+    /**
+     * Ends the playback here as if it had played to its end: what follows is what [afterEnd] says, and the whole length is reported, so the
+     * server counts it as watched. The player doesn't seek there: a transcode would be started for its last second.
+     */
+    private fun skipToEnd(lengthMs: Long) {
+        created.value?.setPaused(true)
+        skippedToEnd = true
+        forgetSeek()
+        val ended = latestPlayerState().copy(status = PlayerStatus.Ended, positionMs = lengthMs, durationMs = lengthMs)
+        hideJob?.cancel()
+        current.update { it.copy(player = ended, controlsVisible = true) }
+        endReport(ended, ended = true)
+        cutShort = false
+        goOnAfterEnd()
+    }
+
     private fun onPlayerState(raw: PlayerState) {
+        if (skippedToEnd) return
         if (raw.status == PlayerStatus.Loading || raw.status == PlayerStatus.Buffering || raw.status == PlayerStatus.Playing || raw.status == PlayerStatus.Error) opening = false
         if (fallBackToTranscode(raw)) return
         val state = inFile(raw)
@@ -1004,6 +1115,7 @@ class PlayerModel(
             PlayerAction.ExitFullscreen -> setFullscreen(false)
             PlayerAction.PreviousEpisode -> switchTo(current.value.previous)
             PlayerAction.NextEpisode -> switchTo(current.value.next)
+            PlayerAction.SkipSegment -> skipSegment()
             PlayerAction.Close -> close()
         }
     }
@@ -1081,6 +1193,12 @@ class PlayerModel(
     }
 
     fun seekBy(ms: Long) {
+        skippedLast = null
+        if (skippedToEnd) {
+            // From the end that is shown, not from where the player was left.
+            if (ms < 0) seekTo((current.value.player.positionMs + ms).coerceAtLeast(0))
+            return
+        }
         val p = playing
         val target = reopenTargetMs
         if (reopenJob?.isActive == true && target != null) {
@@ -1097,6 +1215,7 @@ class PlayerModel(
     }
 
     fun seekTo(ms: Long) {
+        skippedLast = null
         seekInFile(ms)
         onUserActivity()
     }
@@ -1199,6 +1318,9 @@ class PlayerModel(
         /** How long after a late sleep timer the app may come on screen and stay open, and how often that is looked at. */
         internal const val OPENING_MS = 3_000L
         private const val OPENING_CHECK_MS = 100L
+
+        /** How close before the end of a skipped segment the player may land without the button coming back. */
+        private const val LANDING_MS = 3_000L
 
         /** A burst of seeks (a held key) restarts a transcode once, after it ends. */
         private const val SEEK_DEBOUNCE_MS = 300L

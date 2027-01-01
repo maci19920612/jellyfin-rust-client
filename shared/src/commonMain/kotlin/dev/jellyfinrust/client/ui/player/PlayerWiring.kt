@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.playback.NoMediaControls
 import dev.jellyfinrust.client.playback.RemotePlayback
 import dev.jellyfinrust.client.playback.artworkUrl
 import dev.jellyfinrust.client.playback.fromSocket
+import dev.jellyfinrust.client.playback.mediaSegments
 import dev.jellyfinrust.client.playback.playstateCommand
 import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
@@ -88,6 +89,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         // The player is the top screen whenever it plays.
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
         afterEpisode = { graph.settings.afterEpisode.value.value },
+        segments = { playback -> mediaSegments(graph.api.mediaSegments(playback.mediaSourceId ?: playback.item.id)) },
         takeOver = from?.let { { graph.playbackTransfer.takeOver(it) } },
         onTakenOver = graph.takenOver::show,
         commands = fromSocket { onOpen, onCommand ->

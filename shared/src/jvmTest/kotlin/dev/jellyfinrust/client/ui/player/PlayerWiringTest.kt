@@ -122,6 +122,27 @@ class PlayerWiringTest {
     }
 
     @Test
+    fun theSegmentsOfThePlayingSourceComeFromTheServer() = runBlocking {
+        val server = MockServer().apply { publicInfo(); auth() }
+        server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","MediaSources":[{"Id":"ms1"}]}""")
+        server.json("/MediaSegments/ms1", """{"Items":[{"Type":"Intro","StartTicks":100000000,"EndTicks":400000000}]}""")
+        val player = FakeVideoPlayer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val graph = AppGraph.create(FakePlatformServices(player = player), scope, createHttpClient(server.engine))
+        graph.start()
+        graph.sessionRepository.signIn("http://h", "admin", "admin")
+        val model = withContext(Dispatchers.Main) {
+            graph.navigator.push(Route.Player("m1"))
+            graph.navigator.model(graph.navigator.current) { playerModel(graph, "m1") }
+        }
+        withTimeout(5_000) { model.ui.first { it.title == "Test Movie" } }
+        player.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = 20_000, durationMs = 60_000)
+        withTimeout(5_000) { model.ui.first { it.skip?.label == "Skip intro" } }
+        withContext(Dispatchers.Main) { graph.navigator.disposeAll() }
+        scope.cancel()
+    }
+
+    @Test
     fun aPlatformWithoutMediaControlsAsksForNoPicture() = runBlocking {
         val server = MockServer().apply { publicInfo(); auth() }
         server.json("/Users/u1/Items/m1", """{"Id":"m1","Name":"Test Movie","Type":"Movie","ImageTags":{"Primary":"t1"},"MediaSources":[{"Id":"ms1"}]}""")

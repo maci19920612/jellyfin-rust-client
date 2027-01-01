@@ -1,0 +1,428 @@
+package dev.jellyfinrust.client.ui.player
+
+import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.MediaSegment
+import dev.jellyfinrust.client.playback.NowPlayingStatus
+import dev.jellyfinrust.client.playback.PlayMethod
+import dev.jellyfinrust.client.playback.PlaybackChoice
+import dev.jellyfinrust.client.playback.PlaybackReporting
+import dev.jellyfinrust.client.playback.PlaybackResolver
+import dev.jellyfinrust.client.playback.PlaybackSource
+import dev.jellyfinrust.client.playback.PlayerState
+import dev.jellyfinrust.client.playback.PlayerStatus
+import dev.jellyfinrust.client.playback.RemoteCommand
+import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.playback.SegmentKind
+import dev.jellyfinrust.client.playback.TakenOverBy
+import dev.jellyfinrust.client.settings.AfterEpisode
+import dev.jellyfinrust.client.testing.FakeMediaControls
+import dev.jellyfinrust.client.testing.FakeVideoPlayer
+import dev.jellyfinrust.client.testing.episode
+import dev.jellyfinrust.client.testing.movie
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Skipping segments in the model. Nothing here has a screen, so all of it holds in the background too. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerModelSkipTest {
+    private val fake = FakeVideoPlayer().apply { stopState = PlayerState(status = PlayerStatus.Idle) }
+    private val controls = FakeMediaControls()
+    private val reports = mutableListOf<String>()
+    private val reporter = object : PlaybackReporting {
+        override fun begin(item: BaseItemDto, mediaSourceId: String?, storeLocally: Boolean, startPositionMs: Long, playMethod: PlayMethod, playSessionId: String?) {
+            reports += "begin ${item.id}"
+        }
+        override fun progress(positionMs: Long, durationMs: Long, paused: Boolean) = Unit
+        override fun end(positionMs: Long, durationMs: Long, ended: Boolean) {
+            reports += "end $positionMs of $durationMs ended=$ended"
+        }
+    }
+    private val length = 600_000L
+    private val series = listOf(episode("e1", number = 1), episode("e2", number = 2), episode("e3", number = 3)).map { it.copy(runTimeTicks = length * 10_000) }
+    private val items = (series + movie("m1", runtime = length * 10_000)).associateBy { it.id }
+    private val intro = MediaSegment(SegmentKind.Intro, 10_000, 40_000)
+    private val credits = MediaSegment(SegmentKind.Credits, 550_000, 598_000)
+    private var setting = AfterEpisode.PlayNext
+    private var left = 0
+    private var exits = 0
+    private val asked = mutableListOf<String?>()
+    private val commands = MutableSharedFlow<RemoteCommand>()
+
+    private fun direct(id: String) = ResolvedPlayback(items.getValue(id), PlaybackSource.Remote("http://h/$id"), emptyList(), 0, "ms-$id")
+
+    /** A transcode, which the server starts where it is asked to. */
+    private val transcodes = object : PlaybackResolver {
+        val starts = mutableListOf<Long>()
+        override suspend fun resolve(itemId: String) = resolveWith(itemId, PlaybackChoice())
+        override suspend fun resolveWith(itemId: String, choice: PlaybackChoice): ResolvedPlayback {
+            val at = choice.startPositionMs ?: 0
+            starts += at
+            return direct(itemId).copy(playMethod = PlayMethod.Transcode, streamOffsetMs = at)
+        }
+    }
+
+    private fun TestScope.model(
+        startId: String = "e1",
+        resolver: PlaybackResolver = PlaybackResolver { direct(it) },
+        episodes: suspend (BaseItemDto, Boolean) -> List<BaseItemDto> = { _, _ -> series },
+        segments: suspend (ResolvedPlayback) -> List<MediaSegment> = { listOf(intro, credits) },
+    ): PlayerModel {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        return PlayerModel(
+            startId, resolver, { fake }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
+            episodes = episodes, sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, exitApp = { exits++; true }, mediaControls = controls, leave = { left++ },
+            afterEpisode = { setting }, commands = commands, segments = { asked += it.mediaSourceId; segments(it) },
+        ).also { runCurrent() }
+    }
+
+    private fun TestScope.at(positionMs: Long, status: PlayerStatus = PlayerStatus.Playing, durationMs: Long = length) {
+        fake.state.value = PlayerState(status = status, positionMs = positionMs, durationMs = durationMs)
+        runCurrent()
+    }
+
+    private fun TestScope.skip(m: PlayerModel) {
+        m.onAction(PlayerAction.SkipSegment)
+        runCurrent()
+    }
+
+    private val PlayerModel.label get() = ui.value.skip?.label
+
+    private fun seeks() = fake.calls.filter { it.startsWith("seekTo") }
+
+    @Test
+    fun theButtonShowsDuringTheIntroAndSkipsToItsEnd() = runTest {
+        val m = model()
+        assertEquals(listOf<String?>("ms-e1"), asked) // by the source that plays: another version has other times
+        at(5_000)
+        assertNull(m.label)
+        skip(m)
+        assertEquals(emptyList(), seeks()) // the key does nothing without the button
+        at(10_500)
+        assertEquals("Skip intro", m.label)
+        skip(m)
+        assertEquals(listOf("seekTo=40000"), seeks())
+        assertNull(m.label) // at once: the player still says where it was
+        at(11_000)
+        assertNull(m.label)
+        skip(m)
+        assertEquals(1, seeks().size)
+        at(40_000)
+        assertNull(m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun theControlsStayHiddenWhenTheButtonComesAndWhenItIsPressed() = runTest {
+        val m = model()
+        at(5_000)
+        advanceTimeBy(4_000)
+        assertFalse(m.ui.value.controlsVisible)
+        at(11_000)
+        assertEquals("Skip intro", m.label)
+        assertFalse(m.ui.value.controlsVisible)
+        skip(m)
+        at(40_000)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun aLandingJustBeforeTheEndDoesNotBringTheButtonBackButASeekBackDoes() = runTest {
+        val m = model()
+        at(20_000)
+        skip(m)
+        at(38_500) // a keyframe
+        assertNull(m.label)
+        at(41_000)
+        m.seekTo(39_000)
+        at(39_000)
+        assertEquals("Skip intro", m.label)
+        at(41_000)
+        m.seekBy(-25_000)
+        at(16_000)
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun aSkipThatNeverArrivesOffersTheButtonAgain() = runTest {
+        val m = model()
+        at(20_000)
+        skip(m)
+        at(20_250)
+        assertNull(m.label)
+        advanceTimeBy(6_000) // the connection is gone
+        runCurrent()
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun aPausedPlayerSkipsAndStaysPaused() = runTest {
+        val m = model()
+        at(19_000)
+        at(20_000, PlayerStatus.Paused)
+        assertEquals("Skip intro", m.label)
+        skip(m)
+        assertEquals(listOf("seekTo=40000"), seeks())
+        assertTrue(fake.calls.none { it == "pause=false" })
+        m.dispose()
+    }
+
+    @Test
+    fun playbackStartsWithoutWaitingForTheSegmentsAndALateAnswerShowsTheButtonInTheMiddleOfTheIntro() = runTest {
+        val answer = CompletableDeferred<List<MediaSegment>>()
+        val m = model(segments = { answer.await() })
+        assertEquals("open", fake.calls.last())
+        at(20_000)
+        assertEquals("begin e1", reports.single())
+        assertNull(m.label)
+        answer.complete(listOf(intro))
+        runCurrent()
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun anAnswerForTheEpisodeThatWasLeftIsDropped() = runTest {
+        val first = CompletableDeferred<List<MediaSegment>>()
+        val m = model(segments = { if (it.item.id == "e1") first.await() else emptyList() })
+        at(5_000)
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        first.complete(listOf(intro))
+        at(20_000)
+        assertEquals(listOf<String?>("ms-e1", "ms-e2"), asked)
+        assertNull(m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun theSegmentsOfAnEpisodeAreGoneWithIt() = runTest {
+        val m = model(segments = { if (it.item.id == "e1") listOf(intro) else emptyList() })
+        at(20_000)
+        m.onAction(PlayerAction.NextEpisode)
+        runCurrent()
+        assertNull(m.label)
+        at(20_000)
+        assertNull(m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun aServerWithoutSegmentsPlaysAsBefore() = runTest {
+        val m = model(segments = { error("404") })
+        at(20_000)
+        assertNull(m.label)
+        assertNull(m.ui.value.error)
+        m.dispose()
+    }
+
+    @Test
+    fun aTranscodeSeeksInsideWhatWasSentAndElseStartsAtTheEndOfTheIntro() = runTest {
+        val m = model(resolver = transcodes)
+        at(20_000, durationMs = 120_000) // what was sent so far
+        assertEquals("Skip intro", m.label)
+        skip(m)
+        assertEquals(listOf("seekTo=40000"), seeks())
+        at(40_000, durationMs = 120_000)
+        m.seekTo(20_000)
+        at(20_000, durationMs = 30_000)
+        skip(m)
+        assertNull(m.label)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L), transcodes.starts)
+        assertNull(m.label)
+        at(0, durationMs = 30_000) // it counts from where it was started
+        assertEquals(40_000, m.ui.value.player.positionMs)
+        assertNull(m.label)
+        assertEquals(1, asked.size) // the same file: its segments are here
+        m.seekTo(15_000)
+        advanceTimeBy(500)
+        runCurrent()
+        at(0, durationMs = 30_000)
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun aPausedTranscodeThatIsStartedElsewhereStaysPaused() = runTest {
+        val m = model(resolver = transcodes)
+        at(19_000, durationMs = 30_000)
+        at(20_000, PlayerStatus.Paused, durationMs = 30_000)
+        skip(m)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("open", "pause=true"), fake.calls.takeLast(2)) // Media3 plays whatever it opens
+        m.dispose()
+    }
+
+    @Test
+    fun creditsThatReachTheEndGoOnWithTheNextEpisodeAndCountAsWatched() = runTest {
+        val m = model()
+        at(560_000)
+        assertEquals("Next episode", m.label)
+        skip(m)
+        assertEquals(listOf("begin e1", "end $length of $length ended=true", "begin e2"), reports)
+        assertEquals(emptyList(), seeks()) // a transcode would be started for the last second
+        assertEquals(2, fake.calls.count { it == "open" })
+        assertEquals("pause=false", fake.calls.last { it.startsWith("pause") })
+        assertEquals("ms-e2", asked.last())
+        at(1_000)
+        assertEquals(PlayerStatus.Playing, m.ui.value.player.status)
+        at(20_000)
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun withTheQuestionSkippingTheCreditsAsksIt() = runTest {
+        setting = AfterEpisode.Ask
+        val m = model()
+        at(560_000)
+        assertEquals("Skip credits", m.label)
+        skip(m)
+        assertEquals("e2", m.ui.value.asksForNext?.id)
+        assertEquals(listOf("begin e1", "end $length of $length ended=true"), reports)
+        m.playAskedFor()
+        runCurrent()
+        at(20_000)
+        assertEquals("Skip intro", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun withExitAndAfterAFilmOrTheLastEpisodeThePlayerIsLeft() = runTest {
+        for ((id, after) in listOf("e1" to AfterEpisode.Exit, "m1" to AfterEpisode.PlayNext, "e3" to AfterEpisode.Ask)) {
+            setting = after
+            left = 0
+            reports.clear()
+            val m = model(id)
+            at(560_000)
+            assertEquals("Skip credits", m.label, id)
+            skip(m)
+            assertEquals(1, left, id)
+            assertEquals("end $length of $length ended=true", reports.last())
+            m.dispose()
+            runCurrent()
+            assertEquals(2, reports.size, "one end is reported")
+        }
+    }
+
+    @Test
+    fun creditsWithASceneAfterThemSkipToTheScene() = runTest {
+        val m = model(segments = { listOf(credits.copy(endMs = 590_000)) })
+        at(560_000)
+        assertEquals("Skip credits", m.label)
+        skip(m)
+        assertEquals(listOf("seekTo=590000"), seeks())
+        assertEquals(1, reports.size)
+        m.dispose()
+    }
+
+    @Test
+    fun theButtonSaysNextEpisodeOnceThatIsKnownAndSkippingBeforeThatWaitsForIt() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = model(episodes = { _, _ -> found.await() })
+        at(560_000)
+        assertEquals("Skip credits", m.label)
+        skip(m)
+        assertTrue(m.ui.value.waitsForNext)
+        assertEquals("pause=true", fake.calls.last()) // the credits don't play on meanwhile
+        at(560_200, PlayerStatus.Paused)
+        assertTrue(m.ui.value.waitsForNext)
+        assertEquals(PlayerStatus.Ended, m.ui.value.player.status)
+        assertEquals(length, m.ui.value.player.positionMs)
+        assertNull(m.label)
+        assertEquals(NowPlayingStatus.Loading, controls.shown.last().status)
+        found.complete(series)
+        runCurrent()
+        assertEquals("begin e2", reports.last())
+        m.dispose()
+    }
+
+    @Test
+    fun theLabelChangesWhenTheNextEpisodeIsFound() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = model(episodes = { _, _ -> found.await() })
+        at(560_000)
+        assertEquals("Skip credits", m.label)
+        found.complete(series)
+        runCurrent()
+        assertEquals("Next episode", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun goingBackWhileTheNextEpisodeIsLookedUpPlaysOnFromThere() = runTest {
+        val found = CompletableDeferred<List<BaseItemDto>>()
+        val m = model(episodes = { _, _ -> found.await() })
+        at(560_000)
+        skip(m)
+        m.seekBy(-100_000)
+        assertFalse(m.ui.value.waitsForNext)
+        assertEquals(listOf("pause=true", "pause=false", "seekTo=500000"), fake.calls.takeLast(3))
+        at(500_000)
+        found.complete(series)
+        runCurrent()
+        assertEquals(PlayerStatus.Playing, m.ui.value.player.status)
+        assertEquals(listOf("begin e1", "end $length of $length ended=true", "begin e1"), reports)
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerAndAnotherDeviceStillEndThePlaybackWhileTheNextEpisodeIsWaitedFor() = runTest {
+        val m = model(episodes = { _, _ -> CompletableDeferred<List<BaseItemDto>>().await() })
+        m.setSleepTimer(30)
+        at(560_000)
+        skip(m)
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals(1, exits)
+        skip(m)
+        assertEquals(listOf("begin e1", "end $length of $length ended=true"), reports)
+        m.dispose()
+        runCurrent()
+
+        reports.clear()
+        val other = model()
+        at(560_000)
+        commands.emit(RemoteCommand.TakenOver(TakenOverBy("TV")))
+        skip(other) // it is the other device's now
+        assertEquals(listOf("begin e1", "end 560000 of $length ended=false"), reports)
+        assertEquals(1, left)
+        other.dispose()
+    }
+
+    @Test
+    fun theMediaControlsAreToldTheNewPosition() = runTest {
+        val m = model()
+        at(20_000)
+        skip(m)
+        assertEquals(40_000, controls.shown.last().positionMs)
+        m.dispose()
+    }
+
+    @Test
+    fun anErrorTakesTheButtonAway() = runTest {
+        val m = model()
+        at(20_000)
+        at(20_000, PlayerStatus.Error)
+        assertNull(m.label)
+        m.dispose()
+    }
+}
