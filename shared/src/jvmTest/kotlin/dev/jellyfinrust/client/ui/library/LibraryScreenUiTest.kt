@@ -43,6 +43,7 @@ import dev.jellyfinrust.client.data.PageSource
 import dev.jellyfinrust.client.data.SavedPageSource
 import dev.jellyfinrust.client.testing.movie
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlin.test.Test
@@ -470,8 +471,8 @@ class LibraryScreenUiTest {
     fun scrollPositionIsPreservedWhenSavedPagesAreReplacedByFreshPages() = runComposeUiTest {
         val all = (0 until 120).map { movie("m$it", "Movie $it") }
         val updated = listOf(movie("new1", "New 1"), movie("new2", "New 2")) + all
-        val gate0 = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val gate50 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate0 = CompletableDeferred<Unit>()
+        val gate50 = CompletableDeferred<Unit>()
         val model = LibraryModel(
             source = { _, _, start, limit ->
                 when (start) {
@@ -506,5 +507,31 @@ class LibraryScreenUiTest {
         waitUntil { model.state.value.items.any { it.id == "m48" } }
         waitForIdle()
         assertEquals(before, top("poster.Movie 60"))
+    }
+
+    @Test
+    fun aPosterPushedToTheNextPageStaysInPlaceWhileThatPageIsOnItsWay() = runComposeUiTest {
+        val all = (0 until 120).map { movie("m$it", "Movie $it") }
+        val updated = listOf(movie("new1", "New 1"), movie("new2", "New 2")) + all
+        val gates = mapOf(0 to CompletableDeferred<Unit>(), 50 to CompletableDeferred())
+        val model = LibraryModel(
+            source = { _, _, start, limit -> gates[start]?.await(); ItemsResult(updated.drop(start).take(limit), updated.size, start) },
+            libraryId = "l1",
+            collectionType = "movies",
+            saved = SavedPageSource { _, _, start, limit -> ItemsResult(all.drop(start).take(limit), all.size, start) },
+        )
+        setContent { JellyfinTheme { Box(Modifier.size(400.dp, 800.dp)) { LibraryScreen("Movies", model, { null }, {}) } } }
+        waitFor(hasTestTag("poster.Movie 0"))
+        onNodeWithTag("library.grid").performScrollToIndex(49)
+        waitUntil { model.state.value.items.size >= 100 }
+        runOnIdle { model.gridState.requestScrollToItem(48, 25) } // the last row of the first page
+        waitForIdle()
+        val before = top("poster.Movie 48")
+        for ((start, gate) in gates) {
+            gate.complete(Unit)
+            waitUntil { if (start == 0) model.state.value.items.first().id == "new1" else model.state.value.items.getOrNull(101)?.id == "m99" }
+            waitForIdle()
+            assertEquals(before, top("poster.Movie 48"), "after the page at $start")
+        }
     }
 }

@@ -419,7 +419,9 @@ class LibraryModelTest {
         starts.clear()
         m.loadMoreIfNeeded(lastVisibleIndex = 49)
         runCurrent()
-        assertEquals(listOf(50), starts)
+        // Paging goes on where it was. One item less than before, so the first page is asked for again: m50 has moved to it.
+        assertEquals(listOf(50, 0), starts)
+        assertEquals(serverItems.take(100).map { it.id }, m.ids())
     }
 
     @Test
@@ -914,6 +916,67 @@ class LibraryModelTest {
         assertEquals(listOf(0, 50, 100), starts)
         assertEquals(updated.map { it.id }, m.ids())
         assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun whenTheRefreshStopsHalfWayNothingIsLeftOutOrListedTwice() = runTest {
+        val updated = listOf(movie("new1"), movie("new2")) + all
+        val firstPage = CompletableDeferred<Unit>()
+        var fails = true
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                if (start == 0) firstPage.await() else if (fails) throw ApiException.Network(IOException("timeout"))
+                ItemsResult(updated.drop(start).take(limit), updated.size, start)
+            },
+            saved = savedOf(all),
+        )
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 90)
+        runCurrent()
+        firstPage.complete(Unit)
+        runCurrent()
+        // The new ones pushed m48 and m49 to the second page, which the server didn't give.
+        assertEquals(updated.map { it.id }, m.ids())
+        assertNull(m.state.value.error)
+        fails = false
+        m.onServerBack()
+        runCurrent()
+        assertEquals(updated.map { it.id }, m.ids())
+    }
+
+    @Test
+    fun anItemRemovedWhileTheSavedPagesAreRefreshedLeavesNoOtherOut() = runTest {
+        var server = all
+        val m = savedModel(
+            source = { _, _, start, limit ->
+                starts += start
+                ItemsResult(server.drop(start).take(limit), server.size, start).also { if (starts.size == 1) server = all.drop(1) }
+            },
+            saved = savedOf(all),
+        )
+        // Both pages are on screen before the server answers the first.
+        m.loadMoreIfNeeded(lastVisibleIndex = 0)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        m.loadMoreIfNeeded(lastVisibleIndex = 90)
+        runCurrent()
+        assertEquals(all.drop(1).map { it.id }, m.ids()) // m50 moved to the first page after that was answered
+        assertTrue(m.state.value.endReached)
+    }
+
+    @Test
+    fun anItemRemovedBetweenTwoPagesOfAScrolledLibraryLeavesNoOtherOut() = runTest {
+        var server = all
+        val m = model { _, _, start, limit -> starts += start; ItemsResult(server.drop(start).take(limit), server.size, start) }
+        runCurrent()
+        server = all.drop(1)
+        m.loadMoreIfNeeded(lastVisibleIndex = 40)
+        runCurrent()
+        assertEquals(listOf(0, 50, 0), starts)
+        assertEquals(all.subList(1, 100).map { it.id } + "m100", m.ids())
     }
 
     @Test

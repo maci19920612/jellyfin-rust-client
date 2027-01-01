@@ -8,17 +8,46 @@ import dev.jellyfinrust.client.api.ItemsResult
  * copy is replaced by the server's where it stands, and the pages after it stay.
  */
 internal class LoadedPages(private val limit: Int) {
-    private class Page(val result: ItemsResult, val fresh: Boolean)
+    /** [pushedOut] is what the page held before the server's answer, and now belongs to the page after it (see [pushedOut]). */
+    private class Page(val result: ItemsResult, val fresh: Boolean, val pushedOut: List<BaseItemDto> = emptyList())
 
     /** By server offset. */
     private val pages = mutableMapOf<Int, Page>()
     private var complete = false
+    private var restarts = 0
 
     val isEmpty: Boolean get() = pages.isEmpty()
 
-    /** A page the server just answered ([fresh]), or its saved copy. */
+    /**
+     * A page the server just answered ([fresh]), or its saved copy. An answer with another total than the
+     * ones before it means the list changed on the server between them, so an item may have moved over the
+     * edge of two pages unseen: those are to be asked for again. At most [MAX_RESTARTS] times in a row, as
+     * a server may never agree with itself.
+     */
     fun put(start: Int, result: ItemsResult, fresh: Boolean) {
-        pages[start] = Page(result, fresh)
+        val before = pages[start]
+        pages[start] = Page(result, fresh, if (fresh && before != null) pushedOut(before, result) else emptyList())
+        if (!fresh || result.totalRecordCount == null) return
+        val older = pages.filterValues { it.fresh && it.result.totalRecordCount != result.totalRecordCount }
+        if (older.isEmpty()) {
+            if (firstToFetch() == null) restarts = 0
+        } else if (restarts < MAX_RESTARTS) {
+            restarts++
+            for ((at, page) in older) pages[at] = Page(page.result, fresh = false)
+        }
+    }
+
+    /**
+     * The items at the end of [before] that are missing in [now]: new ones earlier in the list pushed them to
+     * the next page. What is missing from the middle was removed. With no item in common only a longer list
+     * tells that they are still there.
+     */
+    private fun pushedOut(before: Page, now: ItemsResult): List<BaseItemDto> {
+        val ids = now.items.mapTo(HashSet()) { it.id }
+        val old = before.result.items + before.pushedOut
+        val lastKept = old.indexOfLast { it.id in ids }
+        val longer = (now.totalRecordCount ?: 0) > (before.result.totalRecordCount ?: Int.MAX_VALUE)
+        return if (lastKept >= 0 || longer) old.drop(lastKept + 1) else emptyList()
     }
 
     /** Nothing more is to be had, although the last page doesn't say so (a server that repeats itself). */
@@ -41,20 +70,34 @@ internal class LoadedPages(private val limit: Int) {
 
     /** Changes the items in place. */
     fun update(change: (BaseItemDto) -> BaseItemDto) {
-        for ((start, page) in pages.toMap()) pages[start] = Page(page.result.copy(items = page.result.items.map(change)), page.fresh)
+        for ((start, page) in pages.toMap()) {
+            pages[start] = Page(page.result.copy(items = page.result.items.map(change)), page.fresh, page.pushedOut.map(change))
+        }
     }
 
-    /** All pages as one list, each once: a page behind one that turned out to be the last is left out. */
+    /**
+     * All pages as one list, each item once: a page behind one that turned out to be the last is left out.
+     * Items pushed out of a page are listed after it until the server has answered the next one.
+     */
     fun list(): Paged = walk { _, _ -> }.let { if (complete) it.copy(endReached = true) else it }
 
     private inline fun walk(visit: (start: Int, page: Page) -> Unit): Paged {
-        var paged = Paged(emptyList(), 0, endReached = false)
-        while (!paged.endReached) {
-            val start = paged.nextStart
+        val items = mutableListOf<BaseItemDto>()
+        val seen = HashSet<String>()
+        var start = 0
+        var end = false
+        while (!end) {
             val page = pages[start] ?: break
             visit(start, page)
-            paged = appendPage(paged.items, page.result, start, limit)
+            page.result.items.filterTo(items) { seen.add(it.id) }
+            end = page.result.isLast(start, limit)
+            start += page.result.items.size
+            if (!end && pages[start]?.fresh != true) page.pushedOut.filterTo(items) { seen.add(it.id) }
         }
-        return paged
+        return Paged(items, start, end)
+    }
+
+    private companion object {
+        const val MAX_RESTARTS = 2
     }
 }
