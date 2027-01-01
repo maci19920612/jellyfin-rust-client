@@ -55,7 +55,7 @@ import kotlin.math.roundToInt
  * hardware codecs. ExoPlayer lives on the main thread, so every call is posted there and
  * returns at once, as [VideoPlayer] asks.
  *
- * It plays on when the app is left or the screen goes off (kept alive by the playback service, and
+ * It can play on when the app is left or the screen goes off (kept alive by the playback service, and
  * awake by ExoPlayer's own wake lock), without the picture meanwhile: see [setInBackground].
  */
 class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : VideoPlayer {
@@ -77,8 +77,10 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
     private var volume = 100
     private var muted = false
 
-    /** The app is not on screen and the video track is off; only on the main thread. */
+    /** The app can't be seen, or only the sound is wanted: the video track is off; only on the main thread. */
     private var inBackground = false
+    private var soundOnly = false
+    private var videoOff = false
 
     /** Ends the watch on [visibility]; only on the main thread. */
     private var stopWatching: (() -> Unit)? = null
@@ -254,10 +256,21 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
      * playing position.
      */
     private fun setInBackground(background: Boolean) {
-        val player = exo ?: return
-        if (inBackground == background) return
         inBackground = background
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, background).build()
+        switchVideo()
+    }
+
+    override fun setSoundOnly(enabled: Boolean) = onMain {
+        soundOnly = enabled
+        switchVideo()
+    }
+
+    private fun switchVideo() {
+        val player = exo ?: return
+        val off = inBackground || soundOnly
+        if (videoOff == off) return
+        videoOff = off
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off).build()
     }
 
     override fun setSubtitleLift(lift: Float) = onMain {

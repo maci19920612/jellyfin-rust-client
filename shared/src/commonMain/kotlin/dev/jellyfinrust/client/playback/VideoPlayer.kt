@@ -94,6 +94,12 @@ interface VideoPlayer {
      * (see [subtitleLift]); 0 puts them back. Those with a place of their own, as signs in ASS files, stay.
      */
     fun setSubtitleLift(lift: Float)
+
+    /**
+     * Turns sound-only mode on (`true`: no video is decoded, audio plays on seamlessly) or off (`false`:
+     * video resumes decoding at the current position without interrupting audio).
+     */
+    fun setSoundOnly(enabled: Boolean) = Unit
     fun stop()
     fun release()
 }
