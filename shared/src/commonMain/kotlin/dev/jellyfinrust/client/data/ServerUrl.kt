@@ -61,7 +61,7 @@ fun sendsPasswordInClear(input: String): Boolean {
         authority.substringAfter('[').substringBefore(']')
     } else {
         authority.substringBefore(':')
-    }.lowercase()
+    }.substringBefore('%').lowercase() // without the zone of a link-local address
     return !isLocalHost(host)
 }
 

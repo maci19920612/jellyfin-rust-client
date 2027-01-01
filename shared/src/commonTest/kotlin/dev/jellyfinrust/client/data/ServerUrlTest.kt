@@ -143,6 +143,13 @@ class ServerUrlTest {
     }
 
     @Test
+    fun aLinkLocalAddressWithAZoneIsNotTheInternet() {
+        assertFalse(sendsPasswordInClear("http://[fe80::1%25en0]:8096"))
+        assertFalse(sendsPasswordInClear("http://[fe80::1%en0]:8096"))
+        assertTrue(sendsPasswordInClear("http://[2001:db8::1%25en0]:8096"))
+    }
+
+    @Test
     fun localNetworkHostMatchesPrivateLinkLocalMdnsAndSingleLabel() {
         for (local in listOf(
             // RFC1918 IPv4 boundaries
