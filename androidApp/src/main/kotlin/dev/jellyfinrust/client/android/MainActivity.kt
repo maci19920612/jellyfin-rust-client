@@ -23,9 +23,9 @@ import dev.jellyfinrust.client.ui.StartupErrorScreen
 
 class MainActivity : ComponentActivity() {
     private val localNetworkLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        (application as JellyfinApplication).localNetworkAccess.onPermissionResult(this, granted)
+        ActivityResultContracts.RequestMultiplePermissions(), // tells a cancelled request (no result) from a refusal
+    ) { results ->
+        (application as JellyfinApplication).localNetworkAccess.onPermissionResult(this, results.values.firstOrNull())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

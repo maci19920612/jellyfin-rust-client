@@ -42,7 +42,9 @@ import dev.jellyfinrust.client.AppGraph
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.platform.LocalNetworkAccess
+import dev.jellyfinrust.client.platform.LocalNetworkAnswer
 import dev.jellyfinrust.client.platform.LocalNetworkPermission
+import dev.jellyfinrust.client.platform.LocalNetworkWay
 import dev.jellyfinrust.client.testing.FakePlatformServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
@@ -1169,15 +1171,17 @@ class AppUiTest {
         var needed = true
         var prompts = 0
         var settings = 0
+        val networkChange = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val access = object : LocalNetworkAccess {
             override val isRequired = true
             override val statusFlow = status
-            override suspend fun isNeededFor(serverUrl: String) = needed
-            override suspend fun ensureAllowed(): LocalNetworkPermission {
-                if (status.value == LocalNetworkPermission.Granted) return status.value
-                prompts++
-                status.value = if (prompts == 1) LocalNetworkPermission.PermanentlyDenied else LocalNetworkPermission.Granted
-                return status.value
+            override val networkChanges = networkChange
+            override suspend fun wayTo(serverUrl: String) = if (needed) LocalNetworkWay.Only else LocalNetworkWay.None
+            override suspend fun ensureAllowed(): LocalNetworkAnswer {
+                if (status.value == LocalNetworkPermission.Granted) return LocalNetworkAnswer(status.value, asked = false)
+                // The question is dismissed, then refused for good, and then Android no longer asks.
+                if (++prompts >= 2) status.value = LocalNetworkPermission.PermanentlyDenied
+                return LocalNetworkAnswer(status.value, asked = prompts < 3)
             }
             override fun openSettings(): Boolean {
                 settings++
@@ -1214,11 +1218,18 @@ class AppUiTest {
             localGraph.connectivity.reportFailure()
             waitUntil(timeoutMillis = 10_000) { shown(asks) }
 
-            // Refused for good: the button leads to the settings.
+            // Dismissed: it can be asked again, and the settings stay closed.
+            onNodeWithTag("offline.localNetworkAction").assert(hasText("Allow")).performClick()
+            waitUntil(timeoutMillis = 10_000) { prompts == 1 }
+            waitForIdle()
+            assertTrue(shown(asks))
+
+            // Refused for good: that answer doesn't open the settings, the next press does.
             onNodeWithTag("offline.localNetworkAction").performClick()
             waitUntil(timeoutMillis = 10_000) { shown(blocked) }
-            assertEquals(1, prompts)
-            onNodeWithTag("offline.localNetworkAction").performClick()
+            assertEquals(2, prompts)
+            assertEquals(0, settings)
+            onNodeWithTag("offline.localNetworkAction").assert(hasText("Open Settings")).performClick()
             waitUntil(timeoutMillis = 10_000) { settings == 1 }
 
             // Allowed there: the server is asked at once, and the strip goes.
@@ -1235,6 +1246,16 @@ class AppUiTest {
             localGraph.connectivity.reportFailure()
             waitUntil(timeoutMillis = 10_000) { shown(offline) }
             assertFalse(shown(asks))
+
+            // Still offline, but now the way leads over the local network (the Wi-Fi is back, or a VPN went).
+            needed = true
+            mainClock.advanceTimeBy(20_000)
+            waitUntil(timeoutMillis = 10_000) { shown(asks) }
+
+            // The device tells of a change: no need to wait for the next look.
+            needed = false
+            networkChange.tryEmit(Unit)
+            waitUntil(timeoutMillis = 10_000) { shown(offline) }
         } finally {
             localScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             localGraph.close()

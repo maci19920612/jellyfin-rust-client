@@ -40,7 +40,15 @@ import dev.jellyfinrust.client.ui.downloads.downloadedIds
 import dev.jellyfinrust.client.ui.downloads.canOpen
 import dev.jellyfinrust.client.data.ConnectionState
 import dev.jellyfinrust.client.platform.LocalNetworkPermission
+import dev.jellyfinrust.client.platform.LocalNetworkWay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -95,6 +103,9 @@ import dev.jellyfinrust.client.ui.settings.SettingsScreen
 import dev.jellyfinrust.client.ui.settings.settingsTitle
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 
+/** How often the way to a server that doesn't answer is looked up again while the local network permission is missing. */
+private const val LOOK_AGAIN_MS = 15_000L
+
 /** The root of the UI on every platform. */
 @Composable
 fun App(graph: AppGraph) {
@@ -115,14 +126,22 @@ fun App(graph: AppGraph) {
     val localNetworkAccess = graph.platform.localNetworkAccess
     val localNetworkStatus by localNetworkAccess.statusFlow.collectAsState()
     val connection = graph.connectivity.state.collectAsState()
-    val serverUrl = session?.serverUrl
-    // Asked again when the connection changes: a VPN may have come or gone.
-    val localNetworkNeeded by produceState(false, serverUrl, localNetworkStatus, connection.value) {
-        value = serverUrl != null && localNetworkStatus != LocalNetworkPermission.Granted && localNetworkAccess.isNeededFor(serverUrl)
+    // The server to look at while the permission is missing and it doesn't answer.
+    val unreached = session?.serverUrl?.takeIf { localNetworkStatus != LocalNetworkPermission.Granted && connection.value != ConnectionState.Online }
+    val onScreen = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+    // The way there changes without the connection's state telling: the Wi-Fi comes up, a VPN goes, a slow lookup works the next time.
+    val needsLocalNetwork by produceState(false, unreached, onScreen) {
+        if (unreached == null) value = false
+        if (unreached == null || !onScreen) return@produceState
+        val again = flow {
+            while (true) {
+                emit(Unit)
+                delay(LOOK_AGAIN_MS)
+            }
+        }
+        merge(localNetworkAccess.networkChanges, again).conflate().collect { value = localNetworkAccess.wayTo(unreached) != LocalNetworkWay.None }
     }
-    // A server that answers isn't blocked, whatever the permission says.
-    val localNetworkBlocked = localNetworkNeeded && localNetworkStatus != LocalNetworkPermission.Granted &&
-        connection.value != ConnectionState.Online
+    val localNetworkBlocked = needsLocalNetwork && unreached != null
     val appUiScope = rememberCoroutineScope()
     LaunchedEffect(localNetworkAccess) {
         // Allowed or refused since: see at once whether the server can be reached now.
@@ -200,10 +219,10 @@ fun App(graph: AppGraph) {
                         localNetworkPermanentlyDenied = localNetworkStatus == LocalNetworkPermission.PermanentlyDenied,
                         onLocalNetworkAction = if (localNetworkBlocked) {
                             {
-                                if (localNetworkStatus == LocalNetworkPermission.PermanentlyDenied) {
-                                    localNetworkAccess.openSettings()
-                                } else {
-                                    appUiScope.launch { localNetworkAccess.ensureAllowed() }
+                                appUiScope.launch {
+                                    val answer = localNetworkAccess.ensureAllowed()
+                                    // Android didn't ask: only its settings are left.
+                                    if (!answer.asked && answer.permission != LocalNetworkPermission.Granted) localNetworkAccess.openSettings()
                                 }
                             }
                         } else {

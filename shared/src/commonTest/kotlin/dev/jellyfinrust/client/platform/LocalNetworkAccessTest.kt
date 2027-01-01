@@ -12,12 +12,12 @@ class LocalNetworkAccessTest {
         assertFalse(NoLocalNetworkAccess.isRequired)
         assertEquals(LocalNetworkPermission.Granted, NoLocalNetworkAccess.status())
         assertEquals(LocalNetworkPermission.Granted, NoLocalNetworkAccess.statusFlow.value)
-        assertEquals(LocalNetworkPermission.Granted, NoLocalNetworkAccess.ensureAllowed())
+        assertEquals(LocalNetworkPermission.Granted, NoLocalNetworkAccess.ensureAllowed().permission)
         assertFalse(NoLocalNetworkAccess.openSettings())
-        assertFalse(NoLocalNetworkAccess.isNeededFor("http://192.168.1.10:8096"))
+        assertEquals(LocalNetworkWay.None, NoLocalNetworkAccess.wayTo("http://192.168.1.10:8096"))
     }
 
-    private fun needed(url: String, vararg addresses: ResolvedAddress) = needsLocalNetworkPermission(url, addresses.toList())
+    private fun needed(url: String, vararg addresses: ResolvedAddress) = localNetworkWay(url, addresses.toList()) != LocalNetworkWay.None
 
     @Test
     fun whereANameLeadsDecides() {
@@ -32,9 +32,9 @@ class LocalNetworkAccessTest {
     }
 
     @Test
-    fun aVpnIsNotTheLocalNetwork() {
-        assertFalse(needed("http://192.168.1.10:8096", ResolvedAddress("192.168.1.10", throughVpn = true)))
-        assertFalse(needed("http://nas:8096", ResolvedAddress("100.101.102.103", throughVpn = true)))
+    fun aVpnOrTheMobileNetworkIsNotTheLocalNetwork() {
+        assertFalse(needed("http://192.168.1.10:8096", ResolvedAddress("192.168.1.10", outsideLan = true)))
+        assertFalse(needed("http://nas:8096", ResolvedAddress("100.101.102.103", outsideLan = true)))
         assertTrue(needed("http://100.101.102.103:8096", ResolvedAddress("100.101.102.103")))
     }
 
@@ -48,10 +48,33 @@ class LocalNetworkAccessTest {
     }
 
     @Test
-    fun permissionResultDistinguishesGrantedDeniedAndPermanent() {
-        assertEquals(LocalNetworkPermission.Granted, resolveLocalNetworkPermissionResult(granted = true, shouldShowRationale = false))
-        assertEquals(LocalNetworkPermission.Granted, resolveLocalNetworkPermissionResult(granted = true, shouldShowRationale = true))
-        assertEquals(LocalNetworkPermission.Denied, resolveLocalNetworkPermissionResult(granted = false, shouldShowRationale = true))
-        assertEquals(LocalNetworkPermission.PermanentlyDenied, resolveLocalNetworkPermissionResult(granted = false, shouldShowRationale = false))
+    fun anotherAddressMayDoWithoutTheLocalNetwork() {
+        val home = ResolvedAddress("192.168.1.10")
+        val internet = ResolvedAddress("8.8.8.8")
+        assertEquals(LocalNetworkWay.Some, localNetworkWay("https://media.example.com", listOf(home, internet)))
+        assertEquals(LocalNetworkWay.Only, localNetworkWay("https://media.example.com", listOf(home, home)))
+        assertEquals(LocalNetworkWay.None, localNetworkWay("https://media.example.com", listOf(internet)))
+    }
+
+    @Test
+    fun onlyARefusalOnRecordMakesItPermanent() {
+        fun state(granted: Boolean = false, rationale: Boolean = false, refused: Boolean = false) = localNetworkPermission(granted, rationale, refused)
+        assertEquals(LocalNetworkPermission.Denied, state()) // never asked, or the question was dismissed
+        assertEquals(LocalNetworkPermission.Denied, state(rationale = true, refused = true)) // refused once: Android asks again
+        assertEquals(LocalNetworkPermission.PermanentlyDenied, state(refused = true))
+        assertEquals(LocalNetworkPermission.Granted, state(granted = true, refused = true))
+    }
+
+    @Test
+    fun aRequestAndroidTurnsDownByItselfIsTold() {
+        fun asked(granted: Boolean?, before: Boolean = false, after: Boolean = false, refused: Boolean = false, tookMs: Long = 2_000) =
+            wasAsked(granted, before, after, refused, tookMs)
+        assertTrue(asked(granted = true))
+        assertTrue(asked(granted = false), "the first question, dismissed")
+        assertTrue(asked(granted = false, after = true, refused = true), "the first refusal")
+        assertTrue(asked(granted = false, before = true, refused = true), "the final refusal")
+        assertTrue(asked(granted = null, tookMs = 10), "a cancelled request")
+        assertFalse(asked(granted = false, refused = true), "after the final refusal, however slow the device")
+        assertFalse(asked(granted = false, tookMs = 50), "turned down with nothing on record")
     }
 }

@@ -5,10 +5,11 @@ import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.JellyfinApi
 import dev.jellyfinrust.client.api.createHttpClient
 import dev.jellyfinrust.client.platform.LocalNetworkAccess
+import dev.jellyfinrust.client.platform.LocalNetworkAnswer
 import dev.jellyfinrust.client.platform.LocalNetworkPermission
 import dev.jellyfinrust.client.platform.NoLocalNetworkAccess
 import dev.jellyfinrust.client.platform.ResolvedAddress
-import dev.jellyfinrust.client.platform.needsLocalNetworkPermission
+import dev.jellyfinrust.client.platform.localNetworkWay
 import dev.jellyfinrust.client.data.db.DownloadEntity
 import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.SessionEntity
@@ -64,12 +65,13 @@ class SessionRepositoryTest {
         override val isRequired = true
         override val statusFlow = kotlinx.coroutines.flow.MutableStateFlow(current)
         override fun status() = current
-        override suspend fun isNeededFor(serverUrl: String) = needsLocalNetworkPermission(serverUrl, lookup)
-        override suspend fun ensureAllowed(): LocalNetworkPermission {
+        var lookups = 0
+        override suspend fun wayTo(serverUrl: String) = localNetworkWay(serverUrl, lookup).also { lookups++ }
+        override suspend fun ensureAllowed(): LocalNetworkAnswer {
             prompts++
             current = promptResult
             statusFlow.value = promptResult
-            return promptResult
+            return LocalNetworkAnswer(promptResult, asked = true)
         }
     }
 
@@ -516,9 +518,30 @@ class SessionRepositoryTest {
     fun aServerBehindAVpnWorksWithoutLocalNetworkPermission() = runTest {
         server.publicInfo(); server.auth()
         val access = FakeLocalNetworkAccess(
-            current = LocalNetworkPermission.Denied, lookup = listOf(ResolvedAddress("192.168.1.10", throughVpn = true)),
+            current = LocalNetworkPermission.Denied, lookup = listOf(ResolvedAddress("192.168.1.10", outsideLan = true)),
         )
         repo(localNetworkAccess = access).signIn("http://192.168.1.10:8096", "admin", "admin")
+        assertEquals(0, access.prompts)
+    }
+
+    @Test
+    fun whenRefusedAnAddressOnTheInternetIsStillTried() = runTest {
+        server.publicInfo(); server.auth()
+        val both = listOf(ResolvedAddress("192.168.1.10"), ResolvedAddress("8.8.8.8"))
+        val access = FakeLocalNetworkAccess(current = LocalNetworkPermission.Denied, lookup = both)
+        assertEquals("https://media.example.com", repo(localNetworkAccess = access).signIn("https://media.example.com", "admin", "admin").serverUrl)
+        assertEquals(1, access.prompts)
+
+        server.on("/System/Info/Public") { throw IOException("down") }
+        assertFailsWith<SignInError.LocalNetworkDenied> { repo(localNetworkAccess = access).signIn("https://media.example.com", "admin", "admin") }
+    }
+
+    @Test
+    fun oncePermittedTheAddressIsNotLookedUp() = runTest {
+        server.publicInfo(); server.auth()
+        val access = FakeLocalNetworkAccess(current = LocalNetworkPermission.Granted, lookup = listOf(ResolvedAddress("192.168.1.10")))
+        repo(localNetworkAccess = access).signIn("http://192.168.1.10:8096", "admin", "admin")
+        assertEquals(0, access.lookups)
         assertEquals(0, access.prompts)
     }
 

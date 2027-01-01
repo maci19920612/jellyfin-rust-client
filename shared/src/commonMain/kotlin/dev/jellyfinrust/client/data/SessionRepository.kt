@@ -8,6 +8,7 @@ import dev.jellyfinrust.client.data.db.SessionDao
 import dev.jellyfinrust.client.data.db.SessionEntity
 import dev.jellyfinrust.client.platform.LocalNetworkAccess
 import dev.jellyfinrust.client.platform.LocalNetworkPermission
+import dev.jellyfinrust.client.platform.LocalNetworkWay
 import dev.jellyfinrust.client.platform.NoLocalNetworkAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -78,15 +79,17 @@ class SessionRepository(
         } catch (e: IllegalArgumentException) {
             throw SignInError.Other(e.message ?: "Enter a server address")
         }
-        val isLocal = localNetworkAccess.isNeededFor(base)
-        if (isLocal) {
-            requireLocalNetworkAllowed(localNetworkAccess.ensureAllowed())
+        val way = missingLocalNetwork(base)
+        if (way != LocalNetworkWay.None) {
+            val permission = localNetworkAccess.ensureAllowed().permission
+            // Refused, but with another address there is still something to try.
+            if (permission != LocalNetworkPermission.Granted && way == LocalNetworkWay.Only) throw localNetworkDenied(permission)
         }
         val resolved = try {
             resolveTyped(base)
         } catch (e: ApiException) {
             throw when {
-                e is ApiException.Network -> unreachableOrDenied(isLocal)
+                e is ApiException.Network -> unreachableOrDenied(base)
                 // The HTTP client refuses to follow https to http, which leaves the redirect itself here.
                 e is ApiException.Http && e.status in 300..399 && base.startsWith("https://") -> insecureRedirect()
                 else -> SignInError.NotAServer()
@@ -104,7 +107,7 @@ class SessionRepository(
         } catch (e: ApiException) {
             throw when (e) {
                 is ApiException.Unauthorized -> SignInError.InvalidCredentials()
-                is ApiException.Network -> unreachableOrDenied(isLocal)
+                is ApiException.Network -> unreachableOrDenied(base)
                 is ApiException.RedirectedElsewhere -> SignInError.Other("The server sent sign-in to another address. Sign-in stopped.")
                 // Turned down at a working address: a disabled account (403), too many tries, a 5xx.
                 is ApiException.Http -> if (e.status == 403 || e.status == 429 || e.status >= 500) {
@@ -197,23 +200,15 @@ class SessionRepository(
         false
     }
 
-    private fun requireLocalNetworkAllowed(permission: LocalNetworkPermission) {
-        when (permission) {
-            LocalNetworkPermission.Granted -> Unit
-            LocalNetworkPermission.Denied -> throw SignInError.LocalNetworkDenied(permanentlyDenied = false)
-            LocalNetworkPermission.PermanentlyDenied -> throw SignInError.LocalNetworkDenied(permanentlyDenied = true)
-        }
-    }
+    /** How far [base] is out of reach for want of the permission; no lookup while that is granted. */
+    private suspend fun missingLocalNetwork(base: String): LocalNetworkWay =
+        if (localNetworkAccess.status() == LocalNetworkPermission.Granted) LocalNetworkWay.None else localNetworkAccess.wayTo(base)
 
-    private fun unreachableOrDenied(isLocal: Boolean): SignInError {
-        if (isLocal) {
-            val permission = localNetworkAccess.status()
-            if (permission != LocalNetworkPermission.Granted) {
-                return SignInError.LocalNetworkDenied(permission == LocalNetworkPermission.PermanentlyDenied)
-            }
-        }
-        return SignInError.ServerUnreachable()
-    }
+    private suspend fun unreachableOrDenied(base: String): SignInError =
+        if (missingLocalNetwork(base) == LocalNetworkWay.None) SignInError.ServerUnreachable() else localNetworkDenied(localNetworkAccess.status())
+
+    private fun localNetworkDenied(permission: LocalNetworkPermission) =
+        SignInError.LocalNetworkDenied(permanentlyDenied = permission == LocalNetworkPermission.PermanentlyDenied)
 
     private fun insecureRedirect() = SignInError.Other("The server redirected to an insecure http:// address. Sign-in stopped.")
 
