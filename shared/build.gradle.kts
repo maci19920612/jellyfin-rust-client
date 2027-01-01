@@ -242,13 +242,15 @@ abstract class GenerateBuildInfoTask : DefaultTask() {
     @TaskAction
     fun generate() {
         val dir = repoDir.get().asFile
+        // A file, not a folder, in a worktree. Without either, git would name a commit of a repository around this folder.
+        val hasGit = dir.resolve(".git").exists()
         val commit = commitOverride.orNull?.trim()?.takeIf { it.isNotEmpty() }
-            ?: runGit(dir, "rev-parse", "--short", "HEAD")?.takeIf { it.isNotEmpty() }
+            ?: (if (hasGit) runGit(dir, "rev-parse", "--short", "HEAD") else null)?.takeIf { it.isNotEmpty() }
             ?: "unknown"
         val dirty = when (dirtyOverride.orNull?.trim()?.lowercase()) {
             "true", "1" -> true
             "false", "0" -> false
-            else -> if (commit == "unknown") false else runGit(dir, "status", "--porcelain")?.isNotEmpty() == true
+            else -> hasGit && commit != "unknown" && runGit(dir, "status", "--porcelain")?.isNotEmpty() == true
         }
         val content = "commit=$commit\ndirty=$dirty\n"
         val file = outputDir.get().file("build-info.properties").asFile
@@ -259,7 +261,7 @@ abstract class GenerateBuildInfoTask : DefaultTask() {
     }
 
     private fun runGit(dir: File, vararg args: String): String? = try {
-        val process = ProcessBuilder(listOf("git") + args)
+        val process = ProcessBuilder(listOf("git", "--no-optional-locks") + args) // no lock that a git command run meanwhile would fail on
             .directory(dir)
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
@@ -294,4 +296,9 @@ kotlin.sourceSets.named("jvmMain").configure {
 }
 kotlin.sourceSets.named("androidMain").configure {
     resources.srcDir(generateBuildInfo.map { it.outputDir })
+}
+
+// Another commit alone is no reason to run the tests again.
+normalization {
+    runtimeClasspath { ignore("build-info.properties") }
 }
