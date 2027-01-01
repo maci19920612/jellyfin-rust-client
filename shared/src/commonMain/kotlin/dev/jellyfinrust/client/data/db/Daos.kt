@@ -67,6 +67,9 @@ interface DownloadDao {
     @Query("UPDATE download SET downloadedBytes = :bytes WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
     suspend fun updateProgress(serverId: String, userId: String, itemId: String, bytes: Long)
 
+    @Query("UPDATE download SET metadataJson = :json WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId")
+    suspend fun updateMetadata(serverId: String, userId: String, itemId: String, json: String)
+
     @Query(
         "UPDATE download SET state = :state, error = :error " +
             "WHERE serverId = :serverId AND userId = :userId AND itemId = :itemId",

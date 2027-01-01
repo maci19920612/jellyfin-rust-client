@@ -1,10 +1,12 @@
 package dev.jellyfinrust.client.download
 
+import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ApiJson
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.ClientInfo
 import dev.jellyfinrust.client.api.ItemsResult
 import dev.jellyfinrust.client.api.JellyfinApi
+import dev.jellyfinrust.client.api.MediaSegmentDto
 import dev.jellyfinrust.client.api.MediaSourceInfo
 import dev.jellyfinrust.client.api.MediaStream
 import dev.jellyfinrust.client.api.createHttpClient
@@ -55,6 +57,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -324,6 +327,7 @@ class DownloadManagerTest {
     fun aDownloadSavedBeforeStreamsWereKeptStillLoads() {
         val old = ApiJson.decodeFromString(StoredItem.serializer(), """{"item":{"Id":"m1","Name":"Old"},"mediaSourceId":"m1","subtitles":[]}""")
         assertEquals(emptyList(), old.streams)
+        assertEquals(emptyList(), old.segments)
     }
 
     @Test
@@ -2067,18 +2071,19 @@ class DownloadManagerTest {
     }
 
     @Test
-    fun aFileFinishedWithoutTheServerHasItsPosterAndSubtitles() = runTest {
+    fun aFileFinishedWithoutTheServerHasItsPosterSubtitlesAndSegments() = runTest {
         val system = FakeSystemDownloads()
         val h = Harness(this, transfer = SystemFileTransfer(system, dirs.downloadsRoot))
         h.serve(movie("m0"), movieBytes)
         h.serveMovie()
+        h.serveSegments("m1", intro)
         for (id in listOf("m0", "m1")) {
             h.manager.requestItem(id)
             advanceTimeBy(100)
         }
         runCurrent()
         assertNotNull(h.manager.localImage("m0")) // also of the one that is running
-        for (path in listOf("/Users/u1/Items/m0", "/Users/u1/Items/m1", "/Items/m1/Images/Primary", "/Videos/m1/m1/Subtitles/2/Stream.srt")) {
+        for (path in listOf("/Users/u1/Items/m0", "/Users/u1/Items/m1", "/Items/m1/Images/Primary", "/Videos/m1/m1/Subtitles/2/Stream.srt", "/MediaSegments/m1")) {
             h.server.on(path) { throw IOException("no route") }
         }
         h.serverDown.value = true
@@ -2091,6 +2096,7 @@ class DownloadManagerTest {
         system.listener!!.failed(first, firstKey, "lost", noSpace = false, resume = null)
         h.await("m1", DownloadState.Done)
         assertEquals(listOf(2), h.manager.localMedia("m1")!!.subtitles.map { it.index })
+        assertEquals(listOf(intro), h.manager.localMedia("m1")!!.segments)
         assertNotNull(h.manager.localImage("m1"))
     }
 
@@ -2200,4 +2206,73 @@ class DownloadManagerTest {
 
     @Test
     fun aQueueFetchedAheadGoesOnAfterABatchDeleteIsCancelledMidway() = runTest { goesOnAfterACancelledBatch(ahead = true) }
+
+    private val intro = MediaSegmentDto("Intro", 10_000_000, 400_000_000)
+
+    private fun Harness.serveSegments(id: String, vararg segments: MediaSegmentDto) =
+        server.json("/MediaSegments/$id", """{"Items":[${segments.joinToString { """{"Type":"${it.type}","StartTicks":${it.startTicks},"EndTicks":${it.endTicks}}""" }}]}""")
+
+    @Test
+    fun aDownloadKeepsItsSegments() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.serveSegments("m1", intro)
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        assertEquals(listOf(intro), assertNotNull(h.manager.localMedia("m1")).segments)
+    }
+
+    @Test
+    fun aDownloadIsDoneWithoutSegmentsWhenTheServerHasNoSuchCallOrDoesNotAnswer() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        h.await("m1", DownloadState.Done)
+        assertEquals(emptyList(), assertNotNull(h.manager.localMedia("m1")).segments)
+        h.serve(movie("m2"), movieBytes)
+        h.server.on("/MediaSegments/m2") {
+            delay(3_600_000)
+            respond("", HttpStatusCode.OK)
+        }
+        h.manager.requestItem("m2")
+        h.await("m2", DownloadState.Done)
+        assertTrue(testScheduler.currentTime < 60_000, "waited ${testScheduler.currentTime} ms")
+    }
+
+    @Test
+    fun anOlderDownloadGetsItsSegmentsWhenItIsPlayedAndKeepsThemWithoutTheServer() = runTest {
+        val h = Harness(this)
+        h.serveMovie()
+        h.manager.requestItem("m1")
+        val before = h.await("m1", DownloadState.Done)
+        h.serveSegments("m1", intro)
+        assertEquals(listOf(intro), h.manager.refreshSegments("m1"))
+        assertEquals(listOf(intro), h.manager.localMedia("m1")!!.segments)
+        val after = h.row("m1")!!
+        assertEquals(before.copy(metadataJson = after.metadataJson), after) // and nothing else has changed
+        assertEquals("Test Movie", h.manager.localMedia("m1")!!.item.name)
+
+        h.server.json("/MediaSegments/m1", "", HttpStatusCode.ServiceUnavailable)
+        assertFailsWith<ApiException> { h.manager.refreshSegments("m1") }
+        assertEquals(listOf(intro), h.manager.localMedia("m1")!!.segments)
+
+        val credits = MediaSegmentDto("Outro", 500_000_000, 600_000_000)
+        h.serveSegments("m1", intro, credits) // the server has found more since
+        h.manager.refreshSegments("m1")
+        assertEquals(listOf(intro, credits), h.manager.localMedia("m1")!!.segments)
+    }
+
+    @Test
+    fun aDownloadThatGoesOnWhenTheServerGivesNoSegmentsKeepsThoseItHad() = runTest {
+        val h = Harness(this)
+        h.serveMovie().chunkDelayMs = 100
+        h.serveSegments("m1", intro)
+        h.manager.requestItem("m1")
+        advanceTimeBy(500)
+        h.manager.pause("m1")
+        h.server.json("/MediaSegments/m1", "", HttpStatusCode.ServiceUnavailable)
+        h.manager.resume("m1")
+        h.await("m1", DownloadState.Done)
+        assertEquals(listOf(intro), h.manager.localMedia("m1")!!.segments)
+    }
 }
