@@ -298,7 +298,12 @@ kotlin.sourceSets.named("androidMain").configure {
     resources.srcDir(generateBuildInfo.map { it.outputDir })
 }
 
-// Another commit alone is no reason to run the tests again.
+// Another commit alone is no reason to run the tests again. A missing file still is.
 normalization {
-    runtimeClasspath { ignore("build-info.properties") }
+    runtimeClasspath {
+        properties("build-info.properties") {
+            ignoreProperty("commit")
+            ignoreProperty("dirty")
+        }
+    }
 }

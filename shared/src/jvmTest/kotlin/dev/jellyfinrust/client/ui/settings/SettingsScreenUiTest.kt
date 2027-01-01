@@ -49,8 +49,10 @@ import dev.jellyfinrust.client.ui.navigation.Route
 import dev.jellyfinrust.client.ui.theme.JellyfinTheme
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
+import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -284,9 +286,10 @@ class SettingsScreenUiTest {
 
     @Test
     fun thePackagedBuildInfoResourceLoads() {
-        val info = loadJvmBuildInfo()
-        assertTrue(info.commit.isNotBlank())
-        assertTrue(info.commitLabel().isNotBlank())
+        val resource = assertNotNull(BuildInfo::class.java.getResource("/build-info.properties"), "the build wrote no build-info.properties")
+        val written = resource.openStream().use { stream -> Properties().apply { load(stream) } }
+        assertEquals(setOf("commit", "dirty"), written.stringPropertyNames())
+        assertEquals(BuildInfo(written.getProperty("commit"), written.getProperty("dirty").toBooleanStrict()), loadJvmBuildInfo())
     }
 }
 
