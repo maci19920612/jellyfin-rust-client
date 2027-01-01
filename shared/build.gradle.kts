@@ -49,6 +49,8 @@ kotlin {
         compilerOptions {
             jvmTarget = JvmTarget.JVM_17
         }
+        // Robolectric runs the Android player on the JVM: :shared:testAndroidHostTest.
+        withHostTest { isIncludeAndroidResources = true }
     }
 
     sourceSets {
@@ -82,6 +84,10 @@ kotlin {
             implementation(libs.media3.hls)
             implementation(libs.media3.session) // the media notification and lock-screen controls
             implementation(libs.media3.ui)
+        }
+        getByName("androidHostTest").dependencies {
+            implementation(libs.junit)
+            implementation(libs.robolectric)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
