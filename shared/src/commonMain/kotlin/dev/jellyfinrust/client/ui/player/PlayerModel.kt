@@ -967,7 +967,13 @@ class PlayerModel(
         if (!plays || playing == null || opening || over || skippedToEnd || ui.error != null) return null
         val at = ui.player.positionMs
         val landing = skippedLast?.takeIf { at >= it.endMs - LANDING_MS }
-        return skippableAt(loadedSegments.filter { it != landing }, at, ui.player.durationMs, segmentAction)
+        return skippableAt(loadedSegments.filter { it != landing }, at, fileLengthMs(ui.player), segmentAction)
+    }
+
+    /** The file's length, or 0 when nobody knows it: of a transcode the player only says what was sent so far, which is no end to skip to. */
+    private fun fileLengthMs(state: PlayerState): Long {
+        val p = playing
+        return if (p?.playMethod == PlayMethod.Transcode && (p.item.runTimeTicks ?: 0) <= 0) 0 else state.durationMs
     }
 
     /** Runs at every position; the screen hears of it only when the button changes. */

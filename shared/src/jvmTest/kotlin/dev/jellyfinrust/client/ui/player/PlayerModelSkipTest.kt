@@ -425,4 +425,18 @@ class PlayerModelSkipTest {
         assertNull(m.label)
         m.dispose()
     }
+
+    @Test
+    fun withoutTheFilesLengthATranscodeDoesNotEndWhereItWasSentTo() = runTest {
+        val unknown = PlaybackResolver { direct(it).copy(item = series[0].copy(runTimeTicks = null), playMethod = PlayMethod.Transcode) }
+        val m = model(resolver = unknown)
+        at(20_000, durationMs = 42_000) // sent so far: the intro's end is near it, and nothing is over
+        assertEquals("Skip intro", m.label)
+        skip(m)
+        advanceTimeBy(500)
+        runCurrent()
+        assertTrue(reports.none { "ended=true" in it }, "$reports")
+        assertEquals("e1", reports.last().substringAfter("begin "))
+        m.dispose()
+    }
 }
