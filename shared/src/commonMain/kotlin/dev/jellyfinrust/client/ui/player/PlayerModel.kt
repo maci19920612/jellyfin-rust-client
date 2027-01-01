@@ -1011,8 +1011,12 @@ class PlayerModel(
         current.update { if (it.skip == prompt) it else it.copy(skip = prompt) }
     }
 
-    /** Skips what the button offers. It doesn't show the controls, and a paused player stays paused. */
+    /**
+     * Skips what the button on screen offers, for the S key too: without a button (while the screen says what was skipped, or paused
+     * in something that goes automatically) it does nothing. It doesn't show the controls, and a paused player stays paused.
+     */
     private fun skipSegment() {
+        if (current.value.skip?.done != false) return
         skip(skippable() ?: return)
         updateSkip()
     }

@@ -37,7 +37,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Skipping segments in the model. Nothing here has a screen, so all of it holds in the background too. */
+/** Skipping segments in the model, which has no screen here. What a system does to an app in the background is not seen. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerModelSkipTest {
     private val fake = FakeVideoPlayer().apply { stopState = PlayerState(status = PlayerStatus.Idle) }
@@ -753,6 +753,67 @@ class PlayerModelSkipTest {
         runCurrent()
         at(551_000)
         assertEquals(listOf("begin e1", "end 540000 of $length ended=false"), reports)
+        m.dispose()
+    }
+
+    @Test
+    fun theKeyDoesNothingWithoutAButton() = runTest {
+        automatically(SegmentKind.Recap)
+        val m = model(segments = { listOf(MediaSegment(SegmentKind.Recap, 0, 10_000), intro) })
+        at(5_000)
+        at(10_000)
+        assertEquals("Recap skipped", m.label)
+        skip(m) // the intro plays, but its button isn't there yet
+        assertEquals(listOf("seekTo=10000"), seeks())
+        advanceTimeBy(6_001)
+        runCurrent()
+        assertEquals("Skip intro", m.label)
+        skip(m)
+        assertEquals("seekTo=40000", seeks().last())
+        m.dispose()
+        runCurrent()
+
+        fake.calls.clear()
+        automatically(SegmentKind.Intro)
+        val paused = model()
+        at(9_000)
+        at(12_000, PlayerStatus.Paused)
+        assertNull(paused.label)
+        skip(paused)
+        assertEquals(emptyList(), seeks()) // it goes by itself once it plays
+        paused.dispose()
+    }
+
+    @Test
+    fun theControlsStayHiddenForAnAutomaticSkipAndItsUndo() = runTest {
+        automatically(SegmentKind.Intro)
+        val m = model(resolver = transcodes)
+        watching(m, 5_000, durationMs = 30_000)
+        at(10_100, durationMs = 30_000)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L), transcodes.starts)
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        at(0, durationMs = 30_000)
+        assertEquals("Intro skipped", m.label)
+        assertFalse(m.ui.value.controlsVisible)
+        m.onAction(PlayerAction.UndoSkip)
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L, 10_100L), transcodes.starts)
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun creditsThatGoByThemselvesLetTheAppWaitForTheNextEpisode() = runTest {
+        automatically(SegmentKind.Credits)
+        val m = model(episodes = { _, _ -> CompletableDeferred<List<BaseItemDto>>().await() })
+        at(551_000)
+        assertTrue(m.ui.value.waitsForNext)
+        assertEquals("pauseAtEnd", fake.calls.last()) // on iOS it asks for time in the background
         m.dispose()
     }
 }
