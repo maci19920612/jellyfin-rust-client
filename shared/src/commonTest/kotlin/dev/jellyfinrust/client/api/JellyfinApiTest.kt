@@ -75,6 +75,20 @@ class JellyfinApiTest {
     }
 
     @Test
+    fun mediaSegmentsAreAskedByTheSourceAndAnOlderServerHasNone() = runTest {
+        val api = api {
+            respond(
+                """{"Items":[{"Id":"x","ItemId":"ms1","Type":"Intro","StartTicks":10000000,"EndTicks":400000000},{"Type":"Unknown","StartTicks":0,"EndTicks":1}],"TotalRecordCount":2,"StartIndex":0}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+        assertEquals(listOf(MediaSegmentDto("Intro", 10_000_000, 400_000_000), MediaSegmentDto("Unknown", 0, 1)), api.mediaSegments("ms1"))
+        assertEquals("http://s:8096/MediaSegments/ms1", requests.single().url.toString())
+        assertTrue(requests.single().headers[HttpHeaders.Authorization]!!.endsWith("Token=\"tok\""))
+        assertFailsWith<ApiException.NotFound> { api { respond("", HttpStatusCode.NotFound) }.mediaSegments("ms1") }
+    }
+
+    @Test
     fun itemsSendsPagingAndFields() = runTest {
         val api = api { respond("""{"Items":[],"TotalRecordCount":0}""", HttpStatusCode.OK, json) }
         api.items(parentId = "lib1", includeItemTypes = listOf("Movie"), startIndex = 50, limit = 50, fields = Fields.GRID)
