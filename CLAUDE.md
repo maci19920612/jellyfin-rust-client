@@ -131,7 +131,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   the button (`PlayerUi.skip`, `SkipButton`) reaches the screen. A skip goes through `seekInFile`, whose target counts as the position until the player is there. Skipping what reaches the end of the file (up to 5 s before it) doesn't
   seek: the whole length is reported and `goOnAfterEnd` decides, as at the real end; the player is paused and what it says is ignored meanwhile (`skippedToEnd`). On iOS
   `VideoPlayer.pauseAtEnd` also asks for background time, as a real end does, for the next episode may still be looked up. The controls stay as they were while the player buffers or a transcode restarts for a skip (`skipping`), for 10 s at most. The button's place is always there as a live region,
-  its touches don't show the controls (`SkipTouches`), and the subtitles rise above it. A locked player shows none. To test it, make a file with chapters named "Intro" and "Credits" (`ffmpeg` with an FFMETADATA file): the dev server finds them in its scan.
+  its touches don't show the controls (`SkipTouches`), and the subtitles rise above it. A locked player shows none.
+  Each kind has its setting (`SettingsStore.segmentAction`), asked at every position. What is skipped automatically is the model's work, so it goes on in the background and while locked, but only while it plays; each segment goes once, and not when the user
+  seeks back into it (`PlayerModel.skipped`): it has the button then. For 6 s the screen says "Intro skipped" with "Undo" (`SkipPrompt.done`); `S` does what the button on screen does, and nothing without one. To test it, make a file with chapters named "Intro" and "Credits" (`ffmpeg` with an FFMETADATA file): the dev server finds them in its scan.
 - Downloads go on in the background on Android and iOS. `DownloadManager` is the queue on every platform; `FileTransfer` fetches one
   file, and `DownloadBackground` is what the platform does around it (`PlatformServices.fileTransfer`, `downloadBackground`; neither
   does anything special on desktop). `DownloadManager.status` is what a notification shows, from the press of a download button on.

@@ -12,8 +12,10 @@ import dev.jellyfinrust.client.playback.PlayerState
 import dev.jellyfinrust.client.playback.PlayerStatus
 import dev.jellyfinrust.client.playback.RemoteCommand
 import dev.jellyfinrust.client.playback.ResolvedPlayback
+import dev.jellyfinrust.client.playback.SegmentAction
 import dev.jellyfinrust.client.playback.SegmentKind
 import dev.jellyfinrust.client.playback.TakenOverBy
+import dev.jellyfinrust.client.playback.defaultAction
 import dev.jellyfinrust.client.settings.AfterEpisode
 import dev.jellyfinrust.client.testing.FakeMediaControls
 import dev.jellyfinrust.client.testing.FakeVideoPlayer
@@ -35,7 +37,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Skipping segments in the model. Nothing here has a screen, so all of it holds in the background too. */
+/** Skipping segments in the model, which has no screen here. What a system does to an app in the background is not seen. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerModelSkipTest {
     private val fake = FakeVideoPlayer().apply { stopState = PlayerState(status = PlayerStatus.Idle) }
@@ -56,6 +58,7 @@ class PlayerModelSkipTest {
     private val intro = MediaSegment(SegmentKind.Intro, 10_000, 40_000)
     private val credits = MediaSegment(SegmentKind.Credits, 550_000, 598_000)
     private var setting = AfterEpisode.PlayNext
+    private val actions = SegmentKind.entries.associateWith(::defaultAction).toMutableMap()
     private var left = 0
     private var exits = 0
     private val asked = mutableListOf<String?>()
@@ -84,7 +87,7 @@ class PlayerModelSkipTest {
         return PlayerModel(
             startId, resolver, { fake }, reporter, context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job]), io = dispatcher,
             episodes = episodes, sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, exitApp = { exits++; true }, mediaControls = controls, leave = { left++ },
-            afterEpisode = { setting }, commands = commands, segments = { asked += it.mediaSourceId; segments(it) },
+            afterEpisode = { setting }, commands = commands, segments = { asked += it.mediaSourceId; segments(it) }, segmentAction = actions::getValue,
         ).also { runCurrent() }
     }
 
@@ -589,6 +592,228 @@ class PlayerModelSkipTest {
         runCurrent()
         assertTrue(reports.none { "ended=true" in it }, "$reports")
         assertEquals("e1", reports.last().substringAfter("begin "))
+        m.dispose()
+    }
+
+    private fun automatically(vararg kinds: SegmentKind) = kinds.forEach { actions[it] = SegmentAction.Skip }
+
+    @Test
+    fun anIntroIsSkippedOnceAndTheScreenSaysSoForAMoment() = runTest {
+        automatically(SegmentKind.Intro)
+        val m = model()
+        at(9_900)
+        assertNull(m.label)
+        at(10_150)
+        assertEquals(listOf("seekTo=40000"), seeks())
+        assertEquals("Intro skipped", m.label)
+        at(10_400) // the seek is on its way: the old position doesn't skip again
+        at(38_500) // and a landing before the end neither
+        at(40_000)
+        assertEquals(1, seeks().size)
+        assertEquals("Intro skipped", m.label)
+        assertEquals(40_000, controls.shown.last().positionMs)
+        advanceTimeBy(6_001)
+        runCurrent()
+        assertNull(m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun undoGoesBackToWhereItWasAndTheButtonShows() = runTest {
+        automatically(SegmentKind.Intro)
+        val m = model()
+        at(12_000) // continued in the middle of it
+        at(40_000)
+        m.onAction(PlayerAction.UndoSkip)
+        runCurrent()
+        assertEquals(listOf("seekTo=40000", "seekTo=12000"), seeks())
+        assertEquals("Skip intro", m.label)
+        at(12_000)
+        at(13_000)
+        assertEquals(2, seeks().size)
+        m.onAction(PlayerAction.UndoSkip) // nothing is left to undo
+        assertEquals(2, seeks().size)
+        skip(m)
+        assertEquals("seekTo=40000", seeks().last())
+        assertNull(m.label) // the user did that
+        m.dispose()
+    }
+
+    @Test
+    fun seekingBackIntoASegmentShowsTheButtonAlsoWhenItWasNeverSkipped() = runTest {
+        automatically(SegmentKind.Intro)
+        for (back in listOf<(PlayerModel) -> Unit>({ it.seekTo(15_000) }, { it.seekBy(-285_000) })) {
+            fake.calls.clear()
+            val m = model()
+            at(300_000)
+            back(m)
+            at(15_000)
+            at(15_250)
+            assertEquals("Skip intro", m.label)
+            assertTrue("seekTo=40000" !in fake.calls)
+            m.dispose()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun aSegmentAheadOfWhereTheUserWentBackToIsStillSkipped() = runTest {
+        automatically(SegmentKind.Intro)
+        val m = model()
+        at(300_000)
+        m.seekTo(5_000)
+        at(5_000)
+        at(10_000)
+        assertEquals("seekTo=40000", seeks().last())
+        m.dispose()
+    }
+
+    @Test
+    fun segmentsThatFollowEachOtherAreSkippedOneAfterTheOther() = runTest {
+        automatically(SegmentKind.Recap, SegmentKind.Intro)
+        val m = model(segments = { listOf(MediaSegment(SegmentKind.Recap, 0, 10_000), intro) })
+        at(100)
+        assertEquals(listOf("seekTo=10000", "seekTo=40000"), seeks())
+        at(10_000)
+        at(40_000)
+        assertEquals(2, seeks().size)
+        assertEquals("Intro skipped", m.label)
+        m.dispose()
+    }
+
+    @Test
+    fun aPausedPlayerStaysWhereItIsUntilItPlays() = runTest {
+        automatically(SegmentKind.Intro)
+        val m = model()
+        at(9_000)
+        at(12_000, PlayerStatus.Paused)
+        assertEquals(emptyList(), seeks())
+        assertNull(m.label)
+        at(12_000)
+        assertEquals(listOf("seekTo=40000"), seeks())
+        m.dispose()
+    }
+
+    @Test
+    fun aSettingHoldsAtOnceForItsKind() = runTest {
+        val m = model()
+        at(20_000)
+        assertEquals("Skip intro", m.label)
+        actions[SegmentKind.Intro] = SegmentAction.Nothing
+        at(20_250)
+        assertNull(m.label)
+        actions[SegmentKind.Intro] = SegmentAction.Skip
+        at(20_500)
+        assertEquals(listOf("seekTo=40000"), seeks())
+        m.dispose()
+    }
+
+    @Test
+    fun creditsAreSkippedToTheNextEpisodeAndInTheTranscodeToo() = runTest {
+        automatically(SegmentKind.Credits)
+        val m = model(resolver = transcodes)
+        at(549_000)
+        at(550_100)
+        assertEquals(listOf("begin e1", "end $length of $length ended=true", "begin e2"), reports)
+        assertEquals(emptyList(), seeks())
+        assertNull(m.label)
+        m.dispose()
+        runCurrent()
+
+        reports.clear()
+        val film = model("m1")
+        at(549_000)
+        at(550_100)
+        assertEquals(1, left)
+        assertEquals("end $length of $length ended=true", reports.last())
+        film.dispose()
+    }
+
+    @Test
+    fun theNextEpisodesIntroIsSkippedTooAndALockedPlayerSkipsAsWell() = runTest {
+        automatically(SegmentKind.Intro, SegmentKind.Credits)
+        val m = model()
+        m.setLocked(true)
+        at(11_000)
+        at(40_000)
+        at(551_000)
+        assertEquals("begin e2", reports.last())
+        at(11_000)
+        assertEquals(listOf("seekTo=40000", "seekTo=40000"), seeks())
+        m.dispose()
+    }
+
+    @Test
+    fun theSleepTimerThatRanOutSkipsNothingAnyMore() = runTest {
+        automatically(SegmentKind.Credits)
+        val m = model()
+        m.setSleepTimer(1)
+        at(540_000)
+        advanceTimeBy(1_500)
+        runCurrent()
+        at(551_000)
+        assertEquals(listOf("begin e1", "end 540000 of $length ended=false"), reports)
+        m.dispose()
+    }
+
+    @Test
+    fun theKeyDoesNothingWithoutAButton() = runTest {
+        automatically(SegmentKind.Recap)
+        val m = model(segments = { listOf(MediaSegment(SegmentKind.Recap, 0, 10_000), intro) })
+        at(5_000)
+        at(10_000)
+        assertEquals("Recap skipped", m.label)
+        skip(m) // the intro plays, but its button isn't there yet
+        assertEquals(listOf("seekTo=10000"), seeks())
+        advanceTimeBy(6_001)
+        runCurrent()
+        assertEquals("Skip intro", m.label)
+        skip(m)
+        assertEquals("seekTo=40000", seeks().last())
+        m.dispose()
+        runCurrent()
+
+        fake.calls.clear()
+        automatically(SegmentKind.Intro)
+        val paused = model()
+        at(9_000)
+        at(12_000, PlayerStatus.Paused)
+        assertNull(paused.label)
+        skip(paused)
+        assertEquals(emptyList(), seeks()) // it goes by itself once it plays
+        paused.dispose()
+    }
+
+    @Test
+    fun theControlsStayHiddenForAnAutomaticSkipAndItsUndo() = runTest {
+        automatically(SegmentKind.Intro)
+        val m = model(resolver = transcodes)
+        watching(m, 5_000, durationMs = 30_000)
+        at(10_100, durationMs = 30_000)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L), transcodes.starts)
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        at(0, durationMs = 30_000)
+        assertEquals("Intro skipped", m.label)
+        assertFalse(m.ui.value.controlsVisible)
+        m.onAction(PlayerAction.UndoSkip)
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(0L, 40_000L, 10_100L), transcodes.starts)
+        at(0, PlayerStatus.Loading, durationMs = 0)
+        assertFalse(m.ui.value.controlsVisible)
+        m.dispose()
+    }
+
+    @Test
+    fun creditsThatGoByThemselvesLetTheAppWaitForTheNextEpisode() = runTest {
+        automatically(SegmentKind.Credits)
+        val m = model(episodes = { _, _ -> CompletableDeferred<List<BaseItemDto>>().await() })
+        at(551_000)
+        assertTrue(m.ui.value.waitsForNext)
+        assertEquals("pauseAtEnd", fake.calls.last()) // on iOS it asks for time in the background
         m.dispose()
     }
 }

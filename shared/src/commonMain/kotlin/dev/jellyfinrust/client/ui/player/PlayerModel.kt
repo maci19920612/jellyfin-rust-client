@@ -248,6 +248,14 @@ class PlayerModel(
     /** The segment that was skipped last, until the user seeks: the player may land a moment before its end, which doesn't offer it again. */
     private var skippedLast: MediaSegment? = null
 
+    /** The segments that aren't skipped automatically any more: they were, or the user went back into them on purpose. */
+    private val skipped = mutableListOf<MediaSegment>()
+
+    /** An automatic skip that the screen tells of for a moment, and where playback was before it. */
+    private class AutomaticSkip(val kind: SegmentKind, val fromMs: Long)
+    private var justSkipped: AutomaticSkip? = null
+    private var justSkippedJob: Job? = null
+
     /**
      * The user skipped what was left of the file: it counts as played to its end. The player is paused where it was, and what it says
      * of that doesn't count.
@@ -970,7 +978,8 @@ class PlayerModel(
         segmentsJob?.cancel()
         segmentsOf = null
         loadedSegments = emptyList()
-        skippedLast = null
+        skipped.clear()
+        forgetSkip()
     }
 
     /** What can be skipped where playback is, or where a seek on its way is going. */
@@ -981,7 +990,7 @@ class PlayerModel(
         if (!plays || playing == null || opening || over || skippedToEnd || ui.error != null) return null
         val at = ui.player.positionMs
         val landing = skippedLast?.takeIf { at >= it.endMs - LANDING_MS }
-        return skippableAt(loadedSegments.filter { it != landing }, at, fileLengthMs(ui.player), segmentAction)
+        return skippableAt(loadedSegments.filter { it != landing }, at, fileLengthMs(ui.player), segmentAction, skipped)
     }
 
     /** The file's length, or 0 when nobody knows it: of a transcode the player only says what was sent so far, which is no end to skip to. */
@@ -990,23 +999,74 @@ class PlayerModel(
         return if (p?.playMethod == PlayMethod.Transcode && (p.item.runTimeTicks ?: 0) <= 0) 0 else state.durationMs
     }
 
-    /** Runs at every position; the screen hears of it only when the button changes. */
+    /**
+     * Runs at every position, in the background too; the screen hears of it only when the button changes. What is skipped
+     * automatically goes once it plays: a paused player stays where the user put it.
+     */
     private fun updateSkip() {
-        val prompt = skippable()?.let { SkipPrompt(it.segment.kind, toNextEpisode = it.endsPlayback && whatFollows() is AfterEnd.PlayNext) }
+        val now = skippable()
+        if (now?.automatic == true && current.value.player.advances) return skipAutomatically(now)
+        val prompt = justSkipped?.let { SkipPrompt(it.kind, done = true) }
+            ?: now?.takeIf { !it.automatic }?.let { SkipPrompt(it.segment.kind, toNextEpisode = it.endsPlayback && whatFollows() is AfterEnd.PlayNext) }
         current.update { if (it.skip == prompt) it else it.copy(skip = prompt) }
     }
 
-    /** Skips what the button offers. It doesn't show the controls, and a paused player stays paused. */
+    /**
+     * Skips what the button on screen offers, for the S key too: without a button (while the screen says what was skipped, or paused
+     * in something that goes automatically) it does nothing. It doesn't show the controls, and a paused player stays paused.
+     */
     private fun skipSegment() {
-        val now = skippable() ?: return
+        if (current.value.skip?.done != false) return
+        skip(skippable() ?: return)
+        updateSkip()
+    }
+
+    private fun skip(now: Skippable) {
+        forgetSkip()
         skippedLast = now.segment
+        skipped += now.segment
         if (now.endsPlayback) {
             skipToEnd(current.value.player.durationMs)
         } else {
             beginSkipping()
             seekInFile(now.toMs)
         }
+    }
+
+    private fun skipAutomatically(now: Skippable) {
+        val from = current.value.player.positionMs
+        skip(now)
+        if (!now.endsPlayback) {
+            justSkipped = AutomaticSkip(now.segment.kind, from)
+            justSkippedJob = scope.launch {
+                delay(JUST_SKIPPED_MS)
+                justSkipped = null
+                updateSkip()
+            }
+        }
+        updateSkip() // another one may follow
+    }
+
+    /** Goes back to where the automatic skip began. The segment has its button then: it isn't skipped by itself again. */
+    private fun undoSkip() {
+        val from = justSkipped?.fromMs ?: return
+        forgetSkip()
+        beginSkipping()
+        seekInFile(from)
         updateSkip()
+    }
+
+    private fun forgetSkip() {
+        skippedLast = null
+        justSkipped = null
+        justSkippedJob?.cancel()
+    }
+
+    /** The user seeks to [toMs]: a segment they go back into is one they want to see. */
+    private fun onUserSeek(toMs: Long) {
+        forgetSkip()
+        forgetSkipping()
+        if (toMs < current.value.player.positionMs) skipped += loadedSegments.filter { toMs >= it.startMs && toMs < it.endMs }
     }
 
     private fun beginSkipping() {
@@ -1189,6 +1249,7 @@ class PlayerModel(
             PlayerAction.PreviousEpisode -> switchTo(current.value.previous)
             PlayerAction.NextEpisode -> switchTo(current.value.next)
             PlayerAction.SkipSegment -> skipSegment()
+            PlayerAction.UndoSkip -> undoSkip()
             PlayerAction.Close -> close()
         }
     }
@@ -1267,8 +1328,7 @@ class PlayerModel(
     }
 
     fun seekBy(ms: Long) {
-        forgetSkipping()
-        skippedLast = null
+        onUserSeek((current.value.player.positionMs + ms).coerceAtLeast(0))
         if (skippedToEnd) {
             // From the end that is shown, not from where the player was left.
             if (ms < 0) seekTo((current.value.player.positionMs + ms).coerceAtLeast(0))
@@ -1290,8 +1350,7 @@ class PlayerModel(
     }
 
     fun seekTo(ms: Long) {
-        forgetSkipping()
-        skippedLast = null
+        onUserSeek(ms)
         seekInFile(ms)
         onUserActivity()
     }
@@ -1403,6 +1462,9 @@ class PlayerModel(
 
         /** How long it has to play after a skip before its buffering is its own again. */
         private const val SKIP_SETTLED_MS = 1_000L
+
+        /** How long the screen says that something was skipped, and offers to undo it. */
+        private const val JUST_SKIPPED_MS = 6_000L
 
         /** A burst of seeks (a held key) restarts a transcode once, after it ends. */
         private const val SEEK_DEBOUNCE_MS = 300L

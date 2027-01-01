@@ -90,6 +90,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
         leave = { if (graph.navigator.current.route is Route.Player) graph.navigator.pop() },
         afterEpisode = { graph.settings.afterEpisode.value.value },
         segments = { playback -> mediaSegments(graph.api.mediaSegments(playback.mediaSourceId ?: playback.item.id)) },
+        segmentAction = { kind -> graph.settings.segmentAction(kind).value.value },
         takeOver = from?.let { { graph.playbackTransfer.takeOver(it) } },
         onTakenOver = graph.takenOver::show,
         commands = fromSocket { onOpen, onCommand ->

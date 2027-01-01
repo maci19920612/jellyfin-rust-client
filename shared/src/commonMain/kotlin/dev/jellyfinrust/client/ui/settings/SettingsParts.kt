@@ -59,11 +59,11 @@ fun SettingsPage(tag: String, content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun SettingsDivider() = HorizontalDivider(Modifier.testTag("settings.divider"), color = JfColors.Text.copy(alpha = 0.18f))
 
-/** A row that opens a screen of settings: its [icon], its name and, on a second line, what the setting is set to or what is behind it. */
+/** A row that opens a screen of settings: its [icon] (none in a list whose rows are of one kind), its name and, on a second line, what the setting is set to or what is behind it. */
 @Composable
-fun SettingRow(icon: ImageVector, title: String, value: String, tag: String, onClick: () -> Unit) {
+fun SettingRow(icon: ImageVector?, title: String, value: String, tag: String, onClick: () -> Unit) {
     SettingsRow(Modifier.clickable(role = Role.Button, onClick = onClick).testTag(tag)) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         RowText(title, value, Modifier.weight(1f))
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }

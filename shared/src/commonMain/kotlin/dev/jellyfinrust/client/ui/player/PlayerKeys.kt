@@ -14,6 +14,8 @@ sealed interface PlayerAction {
     data object NextEpisode : PlayerAction
     /** Skips the segment that the button offers to skip; nothing without one. */
     data object SkipSegment : PlayerAction
+    /** Back to where playback was before the automatic skip that the screen tells of. */
+    data object UndoSkip : PlayerAction
     data object Close : PlayerAction
 }
 

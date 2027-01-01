@@ -211,7 +211,7 @@ fun App(graph: AppGraph) {
                                 onDeleteAll = downloadActions::deleteAll,
                             )
                             Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll, onOpen = { if (navigator.current === entry) navigator.push(it) })
-                            is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings)
+                            is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings, onOpen = { if (navigator.current === entry) navigator.push(it) })
                             is Route.Library -> LibraryScreen(
                                 route.name,
                                 // Coming back after playback, the played items are refreshed once its stop report is in.
