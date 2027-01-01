@@ -34,6 +34,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.settings.AfterEpisode
+import dev.jellyfinrust.client.settings.BatterySaverMode
 import dev.jellyfinrust.client.settings.SettingsStore
 import dev.jellyfinrust.client.testing.FakeKeyValueDao
 import dev.jellyfinrust.client.ui.components.LocalContentInsets
@@ -151,7 +152,7 @@ class SettingsScreenUiTest {
         }
         check(AfterEpisode.entries.map(::tag))
         details = false
-        check(listOf("settings.afterEpisode", "settings.experimental"))
+        check(listOf("settings.afterEpisode", "settings.batterySaver", "settings.experimental"))
     }
 
     @Test
@@ -170,9 +171,65 @@ class SettingsScreenUiTest {
     }
 
     @Test
+    fun theBatterySaverRowShowsEffectiveStateAndOpensItsScreen() = runComposeUiTest {
+        val opened = mutableListOf<Route>()
+        var systemBatterySaver by mutableStateOf(false)
+        setContent {
+            JellyfinTheme {
+                SettingsScreen(settings, systemBatterySaver = systemBatterySaver, onOpen = { opened += it })
+            }
+        }
+        val row = onNodeWithTag("settings.batterySaver")
+        row.assertTextEquals("Battery saver", "Follow the system (Off)")
+        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        systemBatterySaver = true
+        row.assertTextEquals("Battery saver", "Follow the system (On)")
+        runOnIdle { settings.batterySaverMode.set(BatterySaverMode.Off) }
+        row.assertTextEquals("Battery saver", "Off")
+        runOnIdle { settings.batterySaverMode.set(BatterySaverMode.On) }
+        row.assertTextEquals("Battery saver", "On")
+        row.performClick()
+        assertEquals(listOf<Route>(Route.BatterySaverSetting), opened)
+    }
+
+    @Test
+    fun batterySaverDetailsSelectsModesAndReflectsSystemState() = runComposeUiTest {
+        var systemBatterySaver by mutableStateOf(false)
+        setContent {
+            JellyfinTheme {
+                SettingDetailsScreen(Route.BatterySaverSetting, settings, systemBatterySaver = systemBatterySaver)
+            }
+        }
+        val follow = onNodeWithTag("settings.batterySaver.FollowSystem")
+        val on = onNodeWithTag("settings.batterySaver.On")
+        val off = onNodeWithTag("settings.batterySaver.Off")
+        follow.assertIsSelected()
+        follow.assert(hasText("Follow the system"))
+        follow.assert(hasText("The device's battery saver is off now"))
+
+        systemBatterySaver = true
+        follow.assert(hasText("The device's battery saver is on now"))
+
+        on.performClick()
+        assertEquals(BatterySaverMode.On, settings.batterySaverMode.value.value)
+        on.assertIsSelected()
+        follow.assertIsNotSelected()
+
+        off.performClick()
+        assertEquals(BatterySaverMode.Off, settings.batterySaverMode.value.value)
+        off.assertIsSelected()
+        on.assertIsNotSelected()
+
+        follow.performClick()
+        assertEquals(BatterySaverMode.FollowSystem, settings.batterySaverMode.value.value)
+        follow.assertIsSelected()
+    }
+
+    @Test
     fun onlyTheSettingsScreensHaveANameForTheBar() {
         assertEquals("Settings", settingsTitle(Route.Settings))
         assertEquals("When an episode ends", settingsTitle(Route.AfterEpisodeSetting))
+        assertEquals("Battery saver", settingsTitle(Route.BatterySaverSetting))
         assertEquals("Experimental", settingsTitle(Route.ExperimentalSettings))
         for (other in listOf(Route.Home, Route.Downloads, Route.Movie("m1"), Route.Player("m1"))) assertEquals(null, settingsTitle(other))
     }

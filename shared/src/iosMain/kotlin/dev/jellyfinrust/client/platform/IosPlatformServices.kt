@@ -29,8 +29,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSProcessInfoPowerStateDidChangeNotification
+import platform.Foundation.lowPowerModeEnabled
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
@@ -47,6 +50,8 @@ class IosPlatformServices : PlatformServices {
 
     private val visible = MutableStateFlow(true)
     override val appVisible: StateFlow<Boolean> = visible.asStateFlow()
+
+    override val systemBatterySaver: StateFlow<Boolean> = lowPowerMode()
 
     init {
         excludeFromBackup(dirs.root)
@@ -95,6 +100,17 @@ class IosPlatformServices : PlatformServices {
     override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {
         if (player is IosMpvPlayer) IosVideoSurface(player, modifier)
     }
+}
+
+/** The phone's low power mode, followed for as long as the app lives. */
+private fun lowPowerMode(): StateFlow<Boolean> {
+    val process = NSProcessInfo.processInfo
+    val state = MutableStateFlow(false)
+    NSNotificationCenter.defaultCenter.addObserverForName(NSProcessInfoPowerStateDidChangeNotification, `object` = null, queue = null) {
+        state.value = process.lowPowerModeEnabled
+    }
+    state.value = process.lowPowerModeEnabled // after it began to listen, so that no change is missed
+    return state
 }
 
 private val isSimulator = NSProcessInfo.processInfo.environment["SIMULATOR_UDID"] != null

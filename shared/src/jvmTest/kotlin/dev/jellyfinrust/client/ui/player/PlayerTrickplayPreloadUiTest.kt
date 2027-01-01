@@ -94,4 +94,26 @@ class PlayerTrickplayPreloadUiTest {
         assertTrue(url(1) in preloads())
         assertEquals(CachePolicy.ENABLED, shown.memoryCachePolicy)
     }
+
+    @Test
+    fun withTheBatterySaverASheetIsLoadedOnlyForThePreviewThatNeedsIt() = runComposeUiTest {
+        recordingLoader()
+        var batterySaver by mutableStateOf(true)
+        setContent {
+            JellyfinTheme {
+                Box(Modifier.width(800.dp)) { PlayerContent(playing(0), surface = {}, onAction = {}, onSeek = {}, batterySaver = batterySaver) }
+            }
+        }
+        Thread.sleep(300)
+        waitForIdle()
+        assertTrue(requests.isEmpty(), "$requests")
+
+        onNodeWithTag("player.seek").performMouseInput { moveTo(center) }
+        waitUntil(timeoutMillis = 2_000) { requests.isNotEmpty() }
+        assertEquals(setOf(url(1)), requests.map { it.data.toString() }.toSet())
+        assertTrue(preloads().isEmpty())
+
+        batterySaver = false
+        waitUntil(timeoutMillis = 2_000) { preloads().size >= 2 }
+    }
 }

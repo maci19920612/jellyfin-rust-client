@@ -67,6 +67,7 @@ fun PlayerScreen(
     onClose: () -> Unit,
     swipeLevels: SwipeLevels? = null,
     onKeepScreenOn: (Boolean) -> Unit = {},
+    batterySaver: Boolean = false,
 ) {
     // The position ticks every 250 to 500 ms; everything else in the state changes rarely. Split, so a tick
     // reaches only the seek bar and the time texts (which read it lazily), not the whole screen.
@@ -114,6 +115,7 @@ fun PlayerScreen(
         onSubtitleLift = { lift = it },
         positionMs = { position },
         swipeLevels = swipeLevels,
+        batterySaver = batterySaver,
     )
 }
 
@@ -154,6 +156,8 @@ fun PlayerContent(
     swipeLevels: SwipeLevels? = null,
     /** The lock button (true) and the unlock button (false). */
     onLock: (Boolean) -> Unit = {},
+    /** Seek previews aren't loaded ahead, only when the user points at the seek bar or drags it. */
+    batterySaver: Boolean = false,
 ) {
     // An error screen isn't locked: it holds the way out. If the player plays on by itself, so does the lock.
     val locked = ui.locked && ui.error == null
@@ -268,7 +272,7 @@ fun PlayerContent(
             CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("player.loading"), color = Color.White)
         }
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.
-        ui.trickplay?.let { PreloadSheets(it, positionMs) }
+        if (!batterySaver) ui.trickplay?.let { PreloadSheets(it, positionMs) }
         if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
         if (showControls) {
             TitleBar(ui.title, ui.episodeTitle, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) {

@@ -31,6 +31,7 @@ import dev.jellyfinrust.client.playback.StreamingBitrate
 import dev.jellyfinrust.client.playback.SubtitlePrefsStore
 import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.settings.SettingsStore
+import dev.jellyfinrust.client.settings.isBatterySaverActive
 import dev.jellyfinrust.client.storage.freeBytes
 import dev.jellyfinrust.client.ui.images.imageHttpClient
 import dev.jellyfinrust.client.ui.navigation.Navigator
@@ -44,6 +45,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withTimeoutOrNull
@@ -203,6 +206,17 @@ class AppGraph private constructor(
     /** What the user chose on the settings screen; a change made right before the app quits is still saved. */
     val settings = SettingsStore(database.keyValueDao(), pendingScope)
 
+    /** Whether the app saves battery now: the user's setting, or the device's own mode where that is followed. */
+    val batterySaverActive: StateFlow<Boolean> = combine(
+        settings.batterySaverMode.value,
+        platform.systemBatterySaver,
+        ::isBatterySaverActive,
+    ).stateIn(
+        scope,
+        SharingStarted.Eagerly,
+        isBatterySaverActive(settings.batterySaverMode.value.value, platform.systemBatterySaver.value),
+    )
+
     /** Every player's reports, in order, as pending work. */
     val playbackReports = ReportQueue(pendingScope)
 
@@ -271,6 +285,7 @@ class AppGraph private constructor(
             connection = connectivity.state,
             lastRuns = database.keyValueDao(),
             clock = { Clock.System.now().toEpochMilliseconds() },
+            batterySaver = batterySaverActive,
         )
     }
 

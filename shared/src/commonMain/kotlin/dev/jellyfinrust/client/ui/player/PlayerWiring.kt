@@ -96,6 +96,7 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
             if (!reporter.awaitStart()) return@fromSocket
             graph.api.listen(onOpen) { message -> playstateCommand(message)?.let { onCommand(it) } }
         },
+        batterySaver = graph.batterySaverActive,
     )
 }
 

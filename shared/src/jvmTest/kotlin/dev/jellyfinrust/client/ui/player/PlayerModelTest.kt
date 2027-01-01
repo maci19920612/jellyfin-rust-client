@@ -26,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -60,13 +61,14 @@ class PlayerModelTest {
         exitApp: () -> Boolean = { reporter.events += "exit"; true },
         restart: Boolean = false,
         leave: () -> Unit = { reporter.events += "leave" },
+        batterySaver: StateFlow<Boolean> = MutableStateFlow(false),
     ): PlayerModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
         // A child of backgroundScope, so its endless progress loop stops even when an assertion fails before dispose().
         val context = dispatcher + SupervisorJob(backgroundScope.coroutineContext[Job])
         return PlayerModel(startId, resolver, createPlayer, reporter, window, context, dispatcher, beforeResolve = beforeResolve, episodes = episodes, offline = offline,
             sleepClock = { testScheduler.currentTime }, sleepMinuteMs = 1_000, afterStop = afterStop, exitApp = exitApp,
-            restart = restart, leave = leave,
+            restart = restart, leave = leave, batterySaver = batterySaver,
         )
     }
 
@@ -531,6 +533,112 @@ class PlayerModelTest {
         play(PlayerStatus.Playing, positionMs = 11_000)
         advanceTimeBy(10_000)
         assertEquals(listOf("begin m1 ms1 local=false at=5000", "progress 1000/60000 paused=false", "progress 11000/60000 paused=false"), reporter.events)
+        m.dispose()
+    }
+
+    @Test
+    fun periodicProgressReportsWaitLongerInBatterySaverAndSwitchBackWhenTurnedOff() = runTest {
+        val batterySaver = MutableStateFlow(true)
+        val m = model(batterySaver = batterySaver)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 1_000)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(listOf("begin m1 ms1 local=false at=5000"), reporter.events, "no periodic progress report at 10 s while battery saver is active")
+
+        play(PlayerStatus.Playing, positionMs = 61_000)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(listOf("begin m1 ms1 local=false at=5000", "progress 61000/60000 paused=false"), reporter.events)
+
+        // Turning battery saver off mid-interval resumes the 10 s cadence immediately.
+        advanceTimeBy(5_000)
+        batterySaver.value = false
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(3, reporter.events.size)
+        m.dispose()
+    }
+
+    @Test
+    fun pauseSeekAndStopStillReportImmediatelyInBatterySaver() = runTest {
+        val batterySaver = MutableStateFlow(true)
+        val m = model(batterySaver = batterySaver)
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        runCurrent()
+
+        m.seekTo(25_000)
+        play(PlayerStatus.Playing, positionMs = 25_000)
+        runCurrent()
+        assertEquals("progress 25000/60000 paused=false", reporter.events.last())
+
+        m.seekBy(10_000)
+        play(PlayerStatus.Playing, positionMs = 35_000)
+        runCurrent()
+        assertEquals("progress 35000/60000 paused=false", reporter.events.last())
+
+        play(PlayerStatus.Paused, positionMs = 36_000)
+        runCurrent()
+        assertEquals("progress 36000/60000 paused=true", reporter.events.last())
+
+        m.close()
+        assertEquals("end 36000/60000 ended=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aSeekIsReportedWhenThePlayerIsThereAndOnce() = runTest {
+        fun at(positionMs: Long) {
+            play(PlayerStatus.Playing, positionMs)
+            runCurrent()
+        }
+        val m = model(batterySaver = MutableStateFlow(true))
+        runCurrent()
+        at(5_000)
+        val before = reporter.events.size
+
+        m.seekTo(40_000)
+        runCurrent()
+        at(6_500) // not there yet
+        assertEquals(before, reporter.events.size)
+        at(39_000)
+        at(41_000)
+        assertEquals(listOf("progress 39000/60000 paused=false"), reporter.events.drop(before))
+
+        // Two skips in a row: one report, of where the second led, also when the player passes the first one's place.
+        m.seekBy(-10_000)
+        m.seekBy(-10_000)
+        at(31_000)
+        at(21_000)
+        at(22_000)
+        assertEquals(listOf("progress 39000/60000 paused=false", "progress 21000/60000 paused=false"), reporter.events.drop(before))
+
+        // A skip past the start ends there.
+        at(3_000)
+        m.seekBy(-10_000)
+        at(100)
+        assertEquals("progress 100/60000 paused=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aSeekThatLandsElsewhereIsReportedWhereItLandedAndForgotten() = runTest {
+        val m = model(batterySaver = MutableStateFlow(true))
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        runCurrent()
+        val before = reporter.events.size
+        m.seekTo(40_000)
+        play(PlayerStatus.Playing, positionMs = 34_000) // a key frame before it
+        runCurrent()
+        assertEquals(before, reporter.events.size)
+        advanceTimeBy(5_001)
+        assertEquals(listOf("progress 34000/60000 paused=false"), reporter.events.drop(before))
+        play(PlayerStatus.Playing, positionMs = 40_000) // just played there
+        runCurrent()
+        assertEquals(before + 1, reporter.events.size)
         m.dispose()
     }
 

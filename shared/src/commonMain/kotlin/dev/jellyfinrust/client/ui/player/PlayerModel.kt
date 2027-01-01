@@ -50,10 +50,12 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.time.Clock
@@ -100,7 +102,7 @@ data class PlayerUi(
 /**
  * The player screen's state: creates the platform player off the UI thread, resolves what to
  * play, hides the controls 3 s after the last mouse movement while playing, and reports playback
- * (start, progress every 10 s while playing, and the end when playback ends or the player closes).
+ * (start, progress every 10 s while playing, or every minute with the battery saver, and the end when playback ends or the player closes).
  * It also shows the playback in the system's media controls and takes their commands. None of
  * this needs the screen: it all goes on while the app is in the background.
  */
@@ -151,6 +153,8 @@ class PlayerModel(
     commands: Flow<RemoteCommand> = emptyFlow(),
     /** Another device goes on with what played here, and the player is about to be left. */
     private val onTakenOver: (TakenOver) -> Unit = {},
+    /** While it is on the position is reported less often as it plays; a pause, a seek and the end are still reported at once. */
+    private val batterySaver: StateFlow<Boolean> = MutableStateFlow(false),
 ) : ScreenModel(context) {
     private val current = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
@@ -279,7 +283,12 @@ class PlayerModel(
         present(player, resolved, openAtMs = if (restart) 0 else resolved.startPositionMs)
         scope.launch {
             while (true) {
-                delay(PROGRESS_INTERVAL_MS)
+                // With the saver turned off during its long wait, the short one begins.
+                if (batterySaver.value) {
+                    if (withTimeoutOrNull(BATTERY_SAVER_PROGRESS_INTERVAL_MS) { batterySaver.first { !it } } != null) continue
+                } else {
+                    delay(PROGRESS_INTERVAL_MS)
+                }
                 val state = latestPlayerState()
                 // Not while it waits for the sound (a phone call): that was reported as a pause when it began.
                 if (reporting && state.advances) reportProgress(state, paused = false)
@@ -332,6 +341,7 @@ class PlayerModel(
         val wanted = DefaultTracks(if (transcoding) null else audio, subtitle, audioCarried = audioCarried, subtitleCarried = subtitleCarried)
         defaults = wanted
         forgetSeek()
+        forgetSeekReport()
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         lookupRetried = false
@@ -576,6 +586,7 @@ class PlayerModel(
         pendingChoice = null
         reopenTargetMs = null
         forgetSeek()
+        forgetSeekReport()
         carryingSubtitle = false // the other episode's subtitle comes from the preferences, not from this one's choice
         carriedSubtitle = null
         endReport(latestPlayerState(), ended = false)
@@ -612,6 +623,7 @@ class PlayerModel(
         if (!reporting) return
         reporting = false
         tellTracks(state)
+        forgetSeekReport()
         reporter.end(reportablePosition(state), state.durationMs, ended)
     }
 
@@ -656,14 +668,44 @@ class PlayerModel(
     /** A seek the player was asked for and hasn't made yet: from where (null: a stream just opened there) to where in the file. */
     private class PendingSeek(val fromMs: Long?, val targetMs: Long) {
         /** [positionMs] is past the seek: near the target, and nearer to it than to where the seek began. */
-        fun reachedBy(positionMs: Long): Boolean {
+        fun reachedBy(positionMs: Long, withinMs: Long = SEEK_ARRIVED_MS): Boolean {
             val off = abs(positionMs - targetMs)
-            return off <= SEEK_ARRIVED_MS && (fromMs == null || off <= abs(positionMs - fromMs))
+            return off <= withinMs && (fromMs == null || off <= abs(positionMs - fromMs))
         }
     }
 
     private var pendingSeek: PendingSeek? = null
     private var pendingSeekTimeout: Job? = null
+
+    /**
+     * A seek inside the file that the server hasn't been told of yet: it is as soon as the player is there, which is nearer than
+     * another skip's length, or else after [SEEK_TIMEOUT_MS], wherever the player is then.
+     */
+    private var seekToReport: PendingSeek? = null
+    private var seekReportTimeout: Job? = null
+
+    private fun reportOnceSeeked(targetMs: Long) {
+        if (!reporting) return
+        val now = latestPlayerState()
+        seekToReport = PendingSeek(seekToReport?.fromMs ?: now.positionMs, targetMs.coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+        seekReportTimeout?.cancel()
+        seekReportTimeout = scope.launch {
+            delay(SEEK_TIMEOUT_MS)
+            reportSeek(latestPlayerState())
+        }
+    }
+
+    private fun reportSeek(state: PlayerState) {
+        forgetSeekReport()
+        // At the end that is what is reported.
+        if (!reporting || !state.status.isLoaded() || state.status == PlayerStatus.Ended) return
+        reportProgress(state, paused = state.status == PlayerStatus.Paused || state.waitsForSound)
+    }
+
+    private fun forgetSeekReport() {
+        seekToReport = null
+        seekReportTimeout?.cancel()
+    }
 
     /** Shows [targetMs] from now on, until the player reports a position there: until then it still reports the old one, and the seek bar would jump back. */
     private fun showSeek(fromMs: Long?, targetMs: Long) {
@@ -701,6 +743,7 @@ class PlayerModel(
         val from = latestPlayerState().positionMs
         // So short a seek can't be told from playing on, and needs no hiding.
         if (abs(targetMs - from) < SHORT_SEEK_MS) forgetSeek() else showSeek(from, targetMs.coerceAtLeast(0))
+        reportOnceSeeked(targetMs)
         player.seekTo(playerMs)
     }
 
@@ -900,6 +943,7 @@ class PlayerModel(
         val previous = current.value.player.status
         val waited = current.value.player.let { it.status == PlayerStatus.Playing && it.waitsForSound }
         if (pendingSeek?.reachedBy(state.positionMs) == true || state.status == PlayerStatus.Error) forgetSeek()
+        if (reporting && state.status.isLoaded() && seekToReport?.reachedBy(state.positionMs, SEEK_REPORTED_MS) == true) reportSeek(state)
         val shown = withSeekTarget(state)
         current.update {
             it.copy(player = shown, waitsForNext = it.waitsForNext && state.status == PlayerStatus.Ended, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
@@ -1090,6 +1134,7 @@ class PlayerModel(
             seekInFile(((pendingSeek?.targetMs ?: now.positionMs) + ms).coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
         } else {
             // Made after a seek that is still on its way, so it steps from that one's target.
+            reportOnceSeeked((seekToReport?.targetMs ?: latestPlayerState().positionMs) + ms)
             pendingSeek?.let { showSeek(it.fromMs, (it.targetMs + ms).coerceIn(0, current.value.player.durationMs.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)) }
             created.value?.seekBy(ms)
         }
@@ -1195,6 +1240,7 @@ class PlayerModel(
         private const val PLAYBACK_FAILED = "Couldn't play this file."
         private const val CONTROLS_TIMEOUT_MS = 3_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
+        private const val BATTERY_SAVER_PROGRESS_INTERVAL_MS = 60_000L
 
         /** How long after a late sleep timer the app may come on screen and stay open, and how often that is looked at. */
         internal const val OPENING_MS = 3_000L
@@ -1205,6 +1251,9 @@ class PlayerModel(
 
         /** A position this close to a seek's target is the seek's: it may land on a keyframe nearby, and playback goes on from it. */
         private const val SEEK_ARRIVED_MS = 10_000L
+
+        /** So near is a seek where it was going, for its report: less than half the shortest skip. */
+        private const val SEEK_REPORTED_MS = 2_000L
 
         /** The bar doesn't wait for a seek shorter than this: positions come every 250 to 500 ms. */
         private const val SHORT_SEEK_MS = 1_000L

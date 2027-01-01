@@ -24,6 +24,7 @@ class FakePlatformServices(
     private val onExit: () -> Boolean = { true },
     override val onScreen: Boolean = true,
     override val appVisible: StateFlow<Boolean> = MutableStateFlow(true),
+    override val systemBatterySaver: StateFlow<Boolean> = MutableStateFlow(false),
     private val capabilities: dev.jellyfinrust.client.playback.DeviceCapabilities = dev.jellyfinrust.client.playback.DeviceCapabilities.Baseline,
     override val mediaControls: dev.jellyfinrust.client.playback.MediaControls = dev.jellyfinrust.client.playback.NoMediaControls,
     override val swipeLevels: dev.jellyfinrust.client.platform.SwipeLevels? = null,

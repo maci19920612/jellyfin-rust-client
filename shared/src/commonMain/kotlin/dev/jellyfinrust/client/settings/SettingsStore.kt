@@ -14,6 +14,16 @@ import kotlinx.coroutines.sync.withLock
 /** What the player does when an episode has ended and another one follows. */
 enum class AfterEpisode { PlayNext, Ask, Exit }
 
+/** When the app saves battery: as the device does, always or never. */
+enum class BatterySaverMode { FollowSystem, On, Off }
+
+/** Whether the app saves battery, given the user's [mode] and whether the device does ([systemActive]). */
+fun isBatterySaverActive(mode: BatterySaverMode, systemActive: Boolean): Boolean = when (mode) {
+    BatterySaverMode.FollowSystem -> systemActive
+    BatterySaverMode.On -> true
+    BatterySaverMode.Off -> false
+}
+
 /**
  * The app's own settings, kept on this device for whoever is signed in. A new one is a property
  * here, made with [setting]: that is all it takes to be observed and remembered.
@@ -27,6 +37,10 @@ class SettingsStore(
 
     val afterEpisode: Setting<AfterEpisode> =
         setting("afterEpisode", AfterEpisode.PlayNext, read = { name -> AfterEpisode.entries.firstOrNull { it.name == name } }, write = { it.name })
+
+    /** What it comes to, with the device's own mode, is `AppGraph.batterySaverActive`. */
+    val batterySaverMode: Setting<BatterySaverMode> =
+        setting("batterySaverMode", BatterySaverMode.FollowSystem, read = { name -> BatterySaverMode.entries.firstOrNull { it.name == name } }, write = { it.name })
 
     /** Whether lists and scrolling screens stretch, glow or bounce at their end, as the platform does it. */
     val overscrollEffects: Setting<Boolean> = setting("overscrollEffects", false, read = String::toBooleanStrictOrNull, write = Boolean::toString)

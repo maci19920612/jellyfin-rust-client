@@ -169,4 +169,53 @@ class LibrarySyncTest {
         assertEquals(true, server.calls.any { it.startsWith("page:l2") })
         advanceTimeBy(1)
     }
+
+    @Test
+    fun theBatterySaverPutsTheNextSyncOffButNotForGood() = runTest {
+        val lastRuns = MemoryKeyValues().apply { values["librarySync:srv:u1"] = "0" }
+        val owner = MutableStateFlow<Pair<String, String>?>("srv" to "u1")
+        val batterySaver = MutableStateFlow(true)
+        val state = MutableStateFlow(ConnectionState.Online)
+        var now = LibrarySync.INTERVAL_MS + 1
+        sync().start(backgroundScope, owner, state, lastRuns, clock = { now }, startDelayMs = 0, batterySaver = batterySaver)
+        runCurrent()
+        assertEquals(0, server.calls.size, "due, but put off")
+
+        batterySaver.value = false
+        runCurrent()
+        val one = server.calls.size
+        assertEquals(true, one > 0, "due, and no longer put off")
+
+        batterySaver.value = true
+        now += LibrarySync.BATTERY_SAVER_INTERVAL_MS + 1
+        state.value = ConnectionState.Offline
+        runCurrent()
+        state.value = ConnectionState.Online
+        advanceTimeBy(60_000)
+        assertEquals(2 * one, server.calls.size, "left on, it is put off only so long")
+    }
+
+    @Test
+    fun aLibraryNeverSavedIsSavedWithTheBatterySaverOnToo() = runTest {
+        val owner = MutableStateFlow<Pair<String, String>?>("srv" to "u1")
+        sync().start(backgroundScope, owner, MutableStateFlow(ConnectionState.Online), MemoryKeyValues(), clock = { 0L }, startDelayMs = 0, batterySaver = MutableStateFlow(true))
+        runCurrent()
+        assertEquals(true, server.calls.isNotEmpty())
+    }
+
+    @Test
+    fun aRunUnderWayStopsWhenTheBatterySaverComesOn() = runTest {
+        val lastRuns = MemoryKeyValues().apply { values["librarySync:srv:u1"] = "0" }
+        val owner = MutableStateFlow<Pair<String, String>?>("srv" to "u1")
+        val batterySaver = MutableStateFlow(false)
+        sync(pauseMs = 100).start(backgroundScope, owner, MutableStateFlow(ConnectionState.Online), lastRuns, clock = { LibrarySync.INTERVAL_MS + 1 }, startDelayMs = 0, batterySaver = batterySaver)
+        advanceTimeBy(150)
+        val partial = server.calls.size
+        assertEquals(true, partial > 0)
+
+        batterySaver.value = true
+        advanceTimeBy(10_000)
+        assertEquals(partial, server.calls.size)
+        assertEquals("0", lastRuns.values["librarySync:srv:u1"], "it isn't done")
+    }
 }
