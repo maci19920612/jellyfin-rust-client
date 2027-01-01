@@ -16,6 +16,8 @@ sealed interface Route {
     /** The screen of one setting, or of a group of them, opened from [Settings]. */
     sealed interface SettingDetails : Route
     data object AfterEpisodeSetting : SettingDetails
+    /** Whether leaving the app during playback enters picture in picture automatically. */
+    data object PictureInPictureSetting : SettingDetails
     /** The settings that are still being tried out, a switch each. */
     data object ExperimentalSettings : SettingDetails
     /** [restart] starts from 0:00 instead of the resume point; [from] continues the playback of another device, which stops. */

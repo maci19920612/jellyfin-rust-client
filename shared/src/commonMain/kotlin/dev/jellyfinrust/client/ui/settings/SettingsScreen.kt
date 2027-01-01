@@ -12,6 +12,7 @@ import dev.jellyfinrust.client.ui.theme.AppIcons
 fun settingsTitle(route: Route): String? = when (route) {
     Route.Settings -> "Settings"
     Route.AfterEpisodeSetting -> AFTER_EPISODE_TITLE
+    Route.PictureInPictureSetting -> PIP_TITLE
     Route.ExperimentalSettings -> EXPERIMENTAL_TITLE
     else -> null
 }
@@ -19,10 +20,17 @@ fun settingsTitle(route: Route): String? = when (route) {
 /**
  * Every setting of the app. Each is a row that says what it is set to and opens the setting's own screen; the experimental ones share a row and a screen.
  * Without [platformHasOverscroll] (desktop) that row isn't shown: the only setting behind it would change nothing.
+ * Without [platformHasPictureInPicture] (desktop, iOS, or Android devices without PiP) the picture in picture row isn't shown.
  */
 @Composable
-fun SettingsScreen(settings: SettingsStore, platformHasOverscroll: Boolean = true, onOpen: (Route.SettingDetails) -> Unit) {
+fun SettingsScreen(
+    settings: SettingsStore,
+    platformHasOverscroll: Boolean = true,
+    platformHasPictureInPicture: Boolean = false,
+    onOpen: (Route.SettingDetails) -> Unit,
+) {
     val afterEpisode by settings.afterEpisode.value.collectAsState()
+    val autoPip by settings.autoPictureInPicture.value.collectAsState()
     SettingsPage("screen.settings") {
         SettingRow(
             AppIcons.SkipNext,
@@ -31,6 +39,15 @@ fun SettingsScreen(settings: SettingsStore, platformHasOverscroll: Boolean = tru
             tag = "settings.afterEpisode",
             onClick = { onOpen(Route.AfterEpisodeSetting) },
         )
+        if (platformHasPictureInPicture) {
+            SettingRow(
+                AppIcons.PictureInPictureAlt,
+                title = PIP_TITLE,
+                value = if (autoPip) "On" else "Off",
+                tag = "settings.pip",
+                onClick = { onOpen(Route.PictureInPictureSetting) },
+            )
+        }
         if (platformHasOverscroll) {
             SettingRow(
                 AppIcons.Science,
@@ -50,6 +67,18 @@ fun SettingDetailsScreen(route: Route.SettingDetails, settings: SettingsStore) =
         val afterEpisode by settings.afterEpisode.value.collectAsState()
         ChoiceSettingScreen("settings.afterEpisode", AFTER_EPISODE_OPTIONS, afterEpisode, settings.afterEpisode::set)
     }
+    Route.PictureInPictureSetting -> {
+        val autoPip by settings.autoPictureInPicture.value.collectAsState()
+        SettingsPage("screen.settings.pip") {
+            SwitchRow(
+                title = "Enter picture in picture automatically",
+                detail = "Keep playing in a small window when you leave the app. You can still enter it from the player when this is off.",
+                tag = "settings.autoPictureInPicture",
+                checked = autoPip,
+                onChange = settings.autoPictureInPicture::set,
+            )
+        }
+    }
     Route.ExperimentalSettings -> {
         val overscrollEffects by settings.overscrollEffects.value.collectAsState()
         SettingsPage("screen.settings.experimental") {
@@ -65,6 +94,7 @@ fun SettingDetailsScreen(route: Route.SettingDetails, settings: SettingsStore) =
 }
 
 private const val AFTER_EPISODE_TITLE = "When an episode ends"
+private const val PIP_TITLE = "Picture in picture"
 private const val EXPERIMENTAL_TITLE = "Experimental"
 
 private val AFTER_EPISODE_OPTIONS = listOf(

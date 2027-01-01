@@ -173,7 +173,42 @@ class SettingsScreenUiTest {
     fun onlyTheSettingsScreensHaveANameForTheBar() {
         assertEquals("Settings", settingsTitle(Route.Settings))
         assertEquals("When an episode ends", settingsTitle(Route.AfterEpisodeSetting))
+        assertEquals("Picture in picture", settingsTitle(Route.PictureInPictureSetting))
         assertEquals("Experimental", settingsTitle(Route.ExperimentalSettings))
         for (other in listOf(Route.Home, Route.Downloads, Route.Movie("m1"), Route.Player("m1"))) assertEquals(null, settingsTitle(other))
+    }
+
+    @Test
+    fun pictureInPictureRowAppearsWhenSupportedAndDefaultsToOn() = runComposeUiTest {
+        val opened = mutableListOf<Route>()
+        setContent {
+            JellyfinTheme { SettingsScreen(settings, platformHasPictureInPicture = true, onOpen = { opened += it }) }
+        }
+        val row = onNodeWithTag("settings.pip")
+        row.assertTextEquals("Picture in picture", "On")
+        row.performClick()
+        assertEquals(listOf<Route>(Route.PictureInPictureSetting), opened)
+        runOnIdle { settings.autoPictureInPicture.set(false) }
+        row.assertTextEquals("Picture in picture", "Off")
+    }
+
+    @Test
+    fun autoPictureInPictureSwitchIsOnByDefaultAndToggles() = runComposeUiTest {
+        setContent { JellyfinTheme { SettingDetailsScreen(Route.PictureInPictureSetting, settings) } }
+        val switch = onNodeWithTag("settings.autoPictureInPicture")
+        switch.assertIsOn()
+        switch.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        switch.performClick()
+        switch.assertIsOff()
+        assertEquals(false, settings.autoPictureInPicture.value.value)
+        switch.performClick()
+        switch.assertIsOn()
+        assertEquals(true, settings.autoPictureInPicture.value.value)
+    }
+
+    @Test
+    fun whereThePlatformHasNoPipThereIsNoPipRow() = runComposeUiTest {
+        setContent { JellyfinTheme { SettingsScreen(settings, platformHasPictureInPicture = false, onOpen = {}) } }
+        onNodeWithTag("settings.pip").assertDoesNotExist()
     }
 }

@@ -44,7 +44,26 @@ import androidx.compose.ui.unit.dp
  * they do in the player (Escape leaves fullscreen first).
  */
 @Composable
-fun NextEpisodeQuestion(next: EpisodeLink, onPlay: () -> Unit, onExit: () -> Unit, fullscreen: Boolean = false, onToggleFullscreen: () -> Unit = {}) {
+fun NextEpisodeQuestion(
+    next: EpisodeLink,
+    onPlay: () -> Unit,
+    onExit: () -> Unit,
+    fullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    inPip: Boolean = false,
+) {
+    if (inPip) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black).testTag("screen.nextQuestion.pip").padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(TITLE, color = Color.White, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                Text(next.label, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            }
+        }
+        return
+    }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }

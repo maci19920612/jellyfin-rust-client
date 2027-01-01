@@ -28,6 +28,9 @@ class SettingsStore(
     val afterEpisode: Setting<AfterEpisode> =
         setting("afterEpisode", AfterEpisode.PlayNext, read = { name -> AfterEpisode.entries.firstOrNull { it.name == name } }, write = { it.name })
 
+    /** Whether playback automatically enters picture in picture when the user leaves the app. */
+    val autoPictureInPicture: Setting<Boolean> = setting("autoPictureInPicture", true, read = String::toBooleanStrictOrNull, write = Boolean::toString)
+
     /** Whether lists and scrolling screens stretch, glow or bounce at their end, as the platform does it. */
     val overscrollEffects: Setting<Boolean> = setting("overscrollEffects", false, read = String::toBooleanStrictOrNull, write = Boolean::toString)
 

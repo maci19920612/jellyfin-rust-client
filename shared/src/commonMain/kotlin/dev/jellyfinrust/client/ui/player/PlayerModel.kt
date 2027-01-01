@@ -2,7 +2,11 @@ package dev.jellyfinrust.client.ui.player
 
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.api.MediaStream
+import dev.jellyfinrust.client.platform.NoPlaybackHost
 import dev.jellyfinrust.client.platform.NoWindowController
+import dev.jellyfinrust.client.platform.PipPlayerState
+import dev.jellyfinrust.client.platform.PlaybackHost
+import dev.jellyfinrust.client.platform.PlaybackHostListener
 import dev.jellyfinrust.client.platform.WindowController
 import dev.jellyfinrust.client.playback.Artwork
 import dev.jellyfinrust.client.playback.MediaControls
@@ -50,6 +54,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -95,7 +101,20 @@ data class PlayerUi(
     val unloadedSubtitles: List<MenuTrack> = emptyList(),
     /** The user locked the player: the screen hides the controls and takes no touches (see [PlayerLockLayer]). */
     val locked: Boolean = false,
-)
+    /** The sound plays and no picture is decoded or shown. It stays on from episode to episode, and is off when the player is opened again. */
+    val soundOnly: Boolean = false,
+    /** The player is shown in the picture in picture window. */
+    val inPip: Boolean = false,
+    /** The player has the button for [soundOnly]. */
+    val soundOnlySupported: Boolean = false,
+    /** The player has the button for picture in picture. */
+    val pipSupported: Boolean = false,
+    /** The picture shown in place of the video while [soundOnly] is on; without it the title is. */
+    val posterUrl: String? = null,
+) {
+    /** The file has no sound: with [soundOnly] on nothing of it would be left. False while the streams aren't known. */
+    val silent: Boolean get() = streams.isNotEmpty() && streams.none { it.type == "Audio" }
+}
 
 /**
  * The player screen's state: creates the platform player off the UI thread, resolves what to
@@ -151,8 +170,20 @@ class PlayerModel(
     commands: Flow<RemoteCommand> = emptyFlow(),
     /** Another device goes on with what played here, and the player is about to be left. */
     private val onTakenOver: (TakenOver) -> Unit = {},
+    /** Tells when the app is left, and has the picture in picture window. */
+    private val playbackHost: PlaybackHost = NoPlaybackHost,
+    /** Whether leaving the app during playback opens the picture in picture window by itself. */
+    private val autoPictureInPicture: StateFlow<Boolean> = MutableStateFlow(true),
+    /** The picture of an item that is shown in place of the video while sound only is on. */
+    private val posterUrl: (BaseItemDto) -> String? = { null },
 ) : ScreenModel(context) {
-    private val current = MutableStateFlow(PlayerUi())
+    private val current = MutableStateFlow(
+        PlayerUi(
+            soundOnlySupported = playbackHost.supportsSoundOnly,
+            pipSupported = playbackHost.supportsPictureInPicture,
+            inPip = playbackHost.inPip.value,
+        ),
+    )
     val ui: StateFlow<PlayerUi> = current.asStateFlow()
 
     private val created = MutableStateFlow<VideoPlayer?>(null)
@@ -233,8 +264,28 @@ class PlayerModel(
     private var shown: NowPlaying? = null
     private var shownAtMs = 0L
 
+    /**
+     * The app was left without sound only: what is still on its way (the start, the next episode, a restarted stream) opens
+     * paused. Until the app is back, or the user plays something from the media controls.
+     */
+    private var heldWhileAway = false
+
+    private val detachFromHost = playbackHost.attach(object : PlaybackHostListener {
+        override fun onAppVisible(visible: Boolean) = if (visible) heldWhileAway = false else onAppLeft()
+        override fun onPipPlayPause() = if (current.value.asksForNext != null) playAskedFor() else togglePause()
+        override fun onPipClosed() = if (controlsClosed) Unit else stopAndLeave()
+    })
+
     init {
         scope.launch { ui.collect { showNowPlaying() } }
+        scope.launch { combine(ui, autoPictureInPicture, ::pipState).distinctUntilChanged().collect { if (!controlsClosed) playbackHost.updatePipState(it) } }
+        scope.launch {
+            playbackHost.inPip.collect { pip ->
+                val was = current.value.inPip
+                current.update { it.copy(inPip = pip) }
+                if (was && !pip) onUserActivity() // back on the player screen
+            }
+        }
         scope.launch { sleepTimer.deadlineMs.collect { d -> current.update { it.copy(sleepDeadlineMs = d, sleepMinutes = if (d == null) null else it.sleepMinutes) } } }
         scope.launch { start() }
         scope.launch { listenWhilePlaying(ui.map { it.player.status }, commands, ::onServerCommand) }
@@ -315,9 +366,11 @@ class PlayerModel(
         val unloaded = resolved.unloadedSubtitles.map { MenuTrack(-(it.index + 1), streamLabel(it), selected = false, streamIndex = it.index) }
         showInControls(resolved.item)
         val (title, episodeTitle) = playerTitles(resolved.item)
-        current.update { it.copy(title = title, episodeTitle = episodeTitle, isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices, unloadedSubtitles = unloaded) }
+        current.update { it.copy(title = title, episodeTitle = episodeTitle, isEpisode = resolved.item.type == "Episode", previous = null, next = null, trickplay = resolved.trickplay, streams = resolved.streams, audioChoices = audioChoices, unloadedSubtitles = unloaded, posterUrl = posterUrl(resolved.item)) }
+        if (current.value.silent) setSoundOnly(false)
         // A transcode counts from where the server started it.
         player.open(resolved.source, resolved.subtitles, (openAtMs - resolved.streamOffsetMs).coerceAtLeast(0))
+        if (heldWhileAway) player.setPaused(true)
         playing = resolved
         lastItem = resolved.item
         opening = true
@@ -405,7 +458,7 @@ class PlayerModel(
                 // running in the background until the report is sent.
                 scope.launch {
                     awaitStopReport(inControls)
-                    leave()
+                    leavePlayer()
                 }
             }
             RemoteCommand.Pause -> if (reporting) {
@@ -424,6 +477,12 @@ class PlayerModel(
      */
     private fun stopAndLeave() {
         stopKeepingControls()
+        leavePlayer()
+    }
+
+    /** Leaves the player screen, and the picture in picture window with it: the screen behind has no place there. */
+    private fun leavePlayer() {
+        playbackHost.exitPictureInPicture()
         leave()
     }
 
@@ -439,6 +498,7 @@ class PlayerModel(
         created.value?.stop()
         leaveFullscreenIfMine()
         controlsClosed = true
+        playbackHost.updatePipState(PipPlayerState())
         takeControlsAway()
     }
 
@@ -558,6 +618,7 @@ class PlayerModel(
      */
     fun playAskedFor() {
         val next = current.value.asksForNext ?: return
+        heldWhileAway = false
         sleepTimer.cancelOverdue()
         reopenControls()
         switchTo(next)
@@ -586,7 +647,7 @@ class PlayerModel(
         lastLoadedPositionMs = null
         currentId = link.id
         player.stop()
-        current.update { it.copy(previous = null, next = null, waitsForNext = false, asksForNext = null, trickplay = null, streams = emptyList(), error = null, controlsVisible = true) }
+        current.update { it.copy(previous = null, next = null, waitsForNext = false, asksForNext = null, trickplay = null, streams = emptyList(), posterUrl = null, error = null, controlsVisible = true) }
         switchJob = scope.launch {
             val resolved = try {
                 resolver.resolveWith(link.id, PlaybackChoice(startPositionMs = 0)) // a transcode starts at 0 too, not at the episode's resume point
@@ -963,9 +1024,9 @@ class PlayerModel(
         neighboursJob?.cancel()
         val inControls = controls != null
         stopKeepingControls()
-        if (late && comesOnScreen()) return leave()
+        if (late && comesOnScreen()) return leavePlayer()
         awaitStopReport(inControls)
-        if (late && onScreen()) return leave() // opened during that wait
+        if (late && onScreen()) return leavePlayer() // opened during that wait
         // Asks the screen to leave the player, which it does on its own time: exitApp follows at once, and the app's exit resets the back stack itself.
         current.update { it.copy(sleepExpired = true) }
         exitApp()
@@ -1002,8 +1063,12 @@ class PlayerModel(
             }
             PlayerAction.ToggleFullscreen -> setFullscreen(!window.isFullscreen.value)
             PlayerAction.ExitFullscreen -> setFullscreen(false)
-            PlayerAction.PreviousEpisode -> switchTo(current.value.previous)
-            PlayerAction.NextEpisode -> switchTo(current.value.next)
+            PlayerAction.PreviousEpisode, PlayerAction.NextEpisode -> {
+                heldWhileAway = false
+                switchTo(if (action == PlayerAction.NextEpisode) current.value.next else current.value.previous)
+            }
+            PlayerAction.ToggleSoundOnly -> setSoundOnly(!current.value.soundOnly)
+            PlayerAction.EnterPip -> enterPip()
             PlayerAction.Close -> close()
         }
     }
@@ -1054,6 +1119,53 @@ class PlayerModel(
         if (!locked) onUserActivity()
     }
 
+    /** Plays on as sound alone, or with the picture again; the sound goes on meanwhile. A file without sound keeps its picture. */
+    fun setSoundOnly(enabled: Boolean) {
+        val ui = current.value
+        if (ui.soundOnly == enabled || enabled && ui.silent) return
+        current.update { it.copy(soundOnly = enabled) }
+        created.value?.setSoundOnly(enabled)
+        onUserActivity()
+    }
+
+    private fun enterPip() {
+        val ui = current.value
+        if (!ui.pipSupported || ui.soundOnly || ui.error != null || ui.asksForNext != null) return
+        playbackHost.enterPictureInPicture()
+    }
+
+    /**
+     * The app can't be seen any more: it was left and no picture in picture window opened, or the screen is off (the window goes
+     * with it). Only with sound only on does playback go on; else it pauses, and the server is told at once where.
+     */
+    private fun onAppLeft() {
+        if (controlsClosed || current.value.soundOnly) return
+        heldWhileAway = true
+        val state = latestPlayerState()
+        if (state.status != PlayerStatus.Playing && state.status != PlayerStatus.Buffering && state.status != PlayerStatus.Loading) return
+        created.value?.setPaused(true)
+        if (!reporting) return
+        reportProgress(state, paused = true)
+        playbackHost.setReportPending(true)
+        cleanup.launch(mainDispatcher) {
+            try {
+                afterStop()
+            } finally {
+                playbackHost.setReportPending(false)
+            }
+        }
+    }
+
+    private fun pipState(ui: PlayerUi, auto: Boolean): PipPlayerState {
+        val playing = ui.error == null && ui.asksForNext == null && (ui.player.status == PlayerStatus.Playing || ui.player.status == PlayerStatus.Buffering)
+        return PipPlayerState(
+            isPlaying = playing,
+            videoWidth = ui.player.videoWidth,
+            videoHeight = ui.player.videoHeight,
+            autoEnterEnabled = auto && playing && ui.pipSupported && !ui.soundOnly,
+        )
+    }
+
     private fun setFullscreen(fullscreen: Boolean) {
         madeFullscreen = fullscreen
         window.setFullscreen(fullscreen)
@@ -1068,7 +1180,10 @@ class PlayerModel(
 
     fun togglePause() {
         val player = created.value ?: return
-        if (standsStill()) sleepTimer.cancelOverdue()
+        if (standsStill()) {
+            sleepTimer.cancelOverdue()
+            heldWhileAway = false
+        }
         when (current.value.player.status) {
             PlayerStatus.Playing, PlayerStatus.Buffering -> player.setPaused(true)
             PlayerStatus.Paused -> player.setPaused(false)
@@ -1146,12 +1261,14 @@ class PlayerModel(
         endReport(latestPlayerState(), ended = false)
         created.value?.stop()
         closeControls()
+        detachFromHost()
         leaveFullscreenIfMine()
     }
 
     override fun dispose() {
         endReport(latestPlayerState(), ended = false)
         closeControls()
+        detachFromHost()
         leaveFullscreenIfMine()
         super.dispose()
         // While a stop report is waited for (the end came in the background, say) the player is only stopped, and released
@@ -1173,7 +1290,9 @@ class PlayerModel(
         hideJob?.cancel()
         hideJob = scope.launch {
             delay(CONTROLS_TIMEOUT_MS)
-            if (!menuOpen && !seekBarActive && !levelSwiping && current.value.player.status == PlayerStatus.Playing) current.update { it.copy(controlsVisible = false) }
+            if (!menuOpen && !seekBarActive && !levelSwiping && !current.value.soundOnly && !current.value.inPip && current.value.player.status == PlayerStatus.Playing) {
+                current.update { it.copy(controlsVisible = false) }
+            }
         }
     }
 
