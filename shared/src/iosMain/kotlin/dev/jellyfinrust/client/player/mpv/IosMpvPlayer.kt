@@ -100,6 +100,10 @@ class IosMpvPlayer(
     /** The app is not on screen; the video track is off then. Before [session], whose notifications set it. */
     @Volatile
     private var inBackground = !IosAppState.inForeground
+
+    /** Only the sound is wanted; the video track is off then too. */
+    @Volatile
+    private var soundOnly = false
     private val backgroundLock = NSLock()
 
     /** [session] has told where the app is ([setInBackground]): that is newer than anything known from before. Under [backgroundLock]. */
@@ -211,8 +215,14 @@ class IosMpvPlayer(
         }
     }
 
-    /** The `vid` for where the app is now; read when the command runs, so a quick leave-and-return ends on the right one. */
-    private fun videoTrack(): String = if (inBackground) "no" else "auto"
+    override fun setSoundOnly(enabled: Boolean) {
+        soundOnly = enabled
+        submit { setProperty("vid", videoTrack()) }
+        if (enabled) renderer.blank() // the last picture isn't shown again when the picture comes back
+    }
+
+    /** The `vid` for where the app is now and what is wanted; read when the command runs, so a quick leave-and-return ends on the right one. */
+    private fun videoTrack(): String = if (inBackground || soundOnly) "no" else "auto"
 
     /** Whether mpv has a video track selected; for tests. */
     internal val videoTrackOn: Boolean get() = handle.property("vid").let { it != null && it != "no" }

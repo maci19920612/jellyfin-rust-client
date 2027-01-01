@@ -210,7 +210,12 @@ fun App(graph: AppGraph) {
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )
-                            Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll, onOpen = { if (navigator.current === entry) navigator.push(it) })
+                            Route.Settings -> SettingsScreen(
+                                graph.settings,
+                                platformHasOverscroll,
+                                platformHasPictureInPicture = graph.platform.playbackHost.supportsPictureInPicture,
+                                onOpen = { if (navigator.current === entry) navigator.push(it) },
+                            )
                             is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings)
                             is Route.Library -> LibraryScreen(
                                 route.name,

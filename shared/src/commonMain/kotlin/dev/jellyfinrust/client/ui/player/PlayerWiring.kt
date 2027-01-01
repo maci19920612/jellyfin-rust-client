@@ -13,6 +13,7 @@ import dev.jellyfinrust.client.playback.PlaybackNegotiation
 import dev.jellyfinrust.client.playback.PlaybackReporter
 import dev.jellyfinrust.client.playback.buildDeviceProfile
 import dev.jellyfinrust.client.playback.PlaybackSourceResolver
+import dev.jellyfinrust.client.ui.components.posterModel
 import dev.jellyfinrust.client.ui.navigation.Route
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareGet
@@ -96,8 +97,13 @@ fun playerModel(graph: AppGraph, itemId: String, restart: Boolean = false, bitra
             if (!reporter.awaitStart()) return@fromSocket
             graph.api.listen(onOpen) { message -> playstateCommand(message)?.let { onCommand(it) } }
         },
+        playbackHost = graph.platform.playbackHost,
+        autoPictureInPicture = graph.settings.autoPictureInPicture.value,
+        posterUrl = { item -> session()?.let { posterModel(it, item, SOUND_ONLY_POSTER_WIDTH_PX) } },
     )
 }
+
+private const val SOUND_ONLY_POSTER_WIDTH_PX = 480
 
 /** The picture at [url] for the media controls; null when it can't be had in [timeoutMs] or is larger than [ARTWORK_MAX_BYTES]. */
 internal suspend fun loadArtwork(http: HttpClient, url: String, timeoutMs: Long = ARTWORK_TIMEOUT_MS): Artwork? = try {

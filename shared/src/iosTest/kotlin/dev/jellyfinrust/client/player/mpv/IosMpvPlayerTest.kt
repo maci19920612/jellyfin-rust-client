@@ -161,6 +161,35 @@ class IosMpvPlayerTest {
     }
 
     @Test
+    fun withSoundOnlyNoVideoIsDecodedOnScreenEitherAndNothingIsInterrupted() = runBlocking<Unit> {
+        val p = newPlayer()
+        p.open(PlaybackSource.Local(clip), emptyList(), 0)
+        val before = p.awaitState { it.status == PlayerStatus.Playing && it.positionMs > 0 }
+        p.setSoundOnly(true)
+        withTimeout(2_000) { while (p.videoTrackOn) delay(10) }
+        val during = p.awaitState(timeoutMs = 2_000) { it.status == PlayerStatus.Playing && it.positionMs > before.positionMs + 200 }
+
+        // Leaving the app and coming back doesn't bring the picture back; switching sound only off does.
+        post(UIApplicationDidEnterBackgroundNotification)
+        post(UIApplicationWillEnterForegroundNotification)
+        delay(200)
+        assertTrue(!p.videoTrackOn)
+        p.setSoundOnly(false)
+        withTimeout(2_000) { while (!p.videoTrackOn) delay(10) }
+        assertTrue(p.state.value.positionMs >= during.positionMs, "it goes on from where the sound is")
+        p.awaitState { it.status == PlayerStatus.Ended }
+    }
+
+    @Test
+    fun aFileOpenedWithSoundOnlyOnStartsWithoutItsPicture() = runBlocking<Unit> {
+        val p = newPlayer()
+        p.setSoundOnly(true)
+        p.open(PlaybackSource.Local(clip), emptyList(), 0)
+        p.awaitState { it.status == PlayerStatus.Playing && it.positionMs > 0 }
+        assertTrue(!p.videoTrackOn)
+    }
+
+    @Test
     fun aPausedPlayerStaysPausedThroughTheBackgroundAndKeepsItsPlace() = runBlocking<Unit> {
         val p = newPlayer()
         p.setPaused(true)

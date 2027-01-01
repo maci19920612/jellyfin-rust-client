@@ -89,6 +89,15 @@ object AppIcons {
     val Science by lazy {
         icon("Science", "M19.8 18.4L14 10.67V6.5l1.35-1.69c.26-.33.03-.81-.39-.81H9.04c-.42 0-.65.48-.39.81L10 6.5v4.17L4.2 18.4c-.49.66-.02 1.6.8 1.6h14c.82 0 1.29-.94.8-1.6z")
     }
+    val Headphones by lazy {
+        icon("Headphones", "M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z")
+    }
+    val PictureInPictureAlt by lazy {
+        icon(
+            "PictureInPictureAlt",
+            "M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z",
+        )
+    }
 
     // From the web client's icon set (rust-impl/crates/jf-web/src/icons.rs), Material Icons filled.
     val SkipPrevious by lazy { icon("SkipPrevious", "M6 6h2v12H6zm3.5 6l8.5 6V6z") }

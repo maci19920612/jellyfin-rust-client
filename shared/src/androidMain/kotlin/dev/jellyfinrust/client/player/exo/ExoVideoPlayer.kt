@@ -20,6 +20,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -55,7 +56,7 @@ import kotlin.math.roundToInt
  * hardware codecs. ExoPlayer lives on the main thread, so every call is posted there and
  * returns at once, as [VideoPlayer] asks.
  *
- * It plays on when the app is left or the screen goes off (kept alive by the playback service, and
+ * It can play on when the app is left or the screen goes off (kept alive by the playback service, and
  * awake by ExoPlayer's own wake lock), without the picture meanwhile: see [setInBackground].
  */
 class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : VideoPlayer {
@@ -77,8 +78,12 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
     private var volume = 100
     private var muted = false
 
-    /** The app is not on screen and the video track is off; only on the main thread. */
+    /** The app can't be seen, or only the sound is wanted: the video track is off; only on the main thread. */
     private var inBackground = false
+    private var soundOnly = false
+    private var videoOff = false
+    @OptIn(UnstableApi::class)
+    private var loadControl: HeapCappedLoadControl? = null
 
     /** Ends the watch on [visibility]; only on the main thread. */
     private var stopWatching: (() -> Unit)? = null
@@ -133,7 +138,7 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
             val app = context.applicationContext
             val memoryClass = (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
             // Every Media3 default stays (streams and local files differ); only the buffer's size is capped to the heap.
-            val loadControl = HeapCappedLoadControl(memoryClass)
+            val loadControl = HeapCappedLoadControl(memoryClass).also { this.loadControl = it }
             exo = ExoPlayer.Builder(app).setLoadControl(loadControl).build().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
@@ -191,6 +196,7 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
             .build()
         opened = true
         streamed = source is PlaybackSource.Remote
+        sizeBuffer()
         // The screen may be off while this plays: the processor stays awake, and for a stream the Wi-Fi too.
         setWakeMode(if (streamed) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
         loaded = false
@@ -254,10 +260,31 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
      * playing position.
      */
     private fun setInBackground(background: Boolean) {
-        val player = exo ?: return
-        if (inBackground == background) return
         inBackground = background
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, background).build()
+        switchVideo()
+    }
+
+    override fun setSoundOnly(enabled: Boolean) = onMain {
+        soundOnly = enabled
+        switchVideo()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun sizeBuffer() {
+        loadControl?.switchedOffVideoBytes = when {
+            !videoOff -> 0
+            streamed -> DefaultLoadControl.DEFAULT_VIDEO_BUFFER_SIZE
+            else -> DefaultLoadControl.DEFAULT_VIDEO_BUFFER_SIZE_FOR_LOCAL_PLAYBACK
+        }
+    }
+
+    private fun switchVideo() {
+        val player = exo ?: return
+        val off = inBackground || soundOnly
+        if (videoOff == off) return
+        videoOff = off
+        sizeBuffer() // before the switch, which makes Media3 ask for the size
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off).build()
     }
 
     override fun setSubtitleLift(lift: Float) = onMain {
@@ -383,9 +410,19 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
     }
 }
 
-/** Media3's own load control, with the target buffer size capped by [videoBufferBytes]. */
+/**
+ * Media3's own load control, with the target buffer size capped by [videoBufferBytes]. What was played is kept back to the last
+ * key frame, so that the picture can be switched on again inside the buffer: without it Media3 drops everything, the sound too,
+ * and asks the server for the stream again. That part counts towards the size, and Media3 drops it when it leaves no room to load.
+ */
 @OptIn(UnstableApi::class)
 private class HeapCappedLoadControl(private val memoryClassMb: Int) : DefaultLoadControl() {
+    /** Media3's own size for the video while its track is off, else 0: it is loaded all the same, and the size for sound alone has no room for it. */
+    @Volatile
+    var switchedOffVideoBytes = 0
+
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean = true
+
     override fun calculateTargetBufferBytes(parameters: LoadControl.Parameters, trackSelectionArray: Array<out ExoTrackSelection?>): Int =
-        videoBufferBytes(super.calculateTargetBufferBytes(parameters, trackSelectionArray), memoryClassMb)
+        videoBufferBytes(super.calculateTargetBufferBytes(parameters, trackSelectionArray) + switchedOffVideoBytes, memoryClassMb)
 }

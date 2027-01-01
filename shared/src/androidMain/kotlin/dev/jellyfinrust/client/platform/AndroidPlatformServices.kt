@@ -3,8 +3,11 @@ package dev.jellyfinrust.client.platform
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import java.io.File
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,6 +75,12 @@ class AndroidPlatformServices(
             if (!debuggable) return 60_000L
             return runCatching { File(context.filesDir, "debug-sleep-minute-ms").readText().trim().toLong() }.getOrNull()?.takeIf { it > 0 }?.coerceAtMost(3_600_000L) ?: 60_000L
         }
+
+    /** Tells the player when the app is left; MainActivity opens and closes the picture in picture window. */
+    override val playbackHost = MutablePlaybackHost(
+        supportsSoundOnly = true,
+        supportsPictureInPicture = context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
+    ).also { host -> Handler(Looper.getMainLooper()).post { visibility.observe(host::onAppVisible) } }
 
     override fun createVideoPlayer(): VideoPlayer = ExoVideoPlayer(context, visibility)
 

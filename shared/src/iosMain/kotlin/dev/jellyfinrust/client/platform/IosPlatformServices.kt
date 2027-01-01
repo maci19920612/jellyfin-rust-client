@@ -42,9 +42,19 @@ class IosPlatformServices : PlatformServices {
         ),
     )
 
+    private val pauseReportTime = UiBackgroundTime("Reporting a pause")
+
+    /** No picture in picture: iOS takes its picture from its own player or a sample buffer layer, not from the OpenGL ES view that mpv draws in. */
+    override val playbackHost = MutablePlaybackHost(
+        supportsSoundOnly = true,
+        supportsPictureInPicture = false,
+        // Paused, nothing sounds that would keep the app running until the server has the report.
+        onReportPending = { pending -> if (pending) pauseReportTime.begin() else pauseReportTime.end() },
+    )
+
     init {
         excludeFromBackup(dirs.root)
-        IosAppState // starts listening
+        IosAppState.observe(playbackHost::onAppVisible) // for as long as the app lives
     }
 
     override val deviceName: String = UIDevice.currentDevice.name

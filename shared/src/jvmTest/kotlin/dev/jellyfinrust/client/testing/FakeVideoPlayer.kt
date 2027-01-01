@@ -34,6 +34,7 @@ class FakeVideoPlayer(private val releaseDelayMs: Long = 0, override val losesSi
     var raisedBy = 0f
 
     override fun setSubtitleLift(lift: Float) { raisedBy = lift }
+    override fun setSoundOnly(enabled: Boolean) { calls += "soundOnly=$enabled" }
     override fun stop() { calls += "stop"; stopState?.let { state.value = it } }
     override fun release() {
         if (releaseDelayMs > 0) Thread.sleep(releaseDelayMs)

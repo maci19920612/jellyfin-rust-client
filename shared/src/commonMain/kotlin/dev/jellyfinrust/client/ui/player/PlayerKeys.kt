@@ -12,6 +12,8 @@ sealed interface PlayerAction {
     data object ExitFullscreen : PlayerAction
     data object PreviousEpisode : PlayerAction
     data object NextEpisode : PlayerAction
+    data object ToggleSoundOnly : PlayerAction
+    data object EnterPip : PlayerAction
     data object Close : PlayerAction
 }
 

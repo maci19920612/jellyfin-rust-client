@@ -14,16 +14,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.ui.theme.AppIcons
+import dev.jellyfinrust.client.ui.theme.JfColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +62,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -86,6 +97,7 @@ fun PlayerScreen(
         return NextEpisodeQuestion(
             asked, onPlay = model::playAskedFor, onExit = { model.close(); onClose() },
             fullscreen = ui.fullscreen, onToggleFullscreen = { model.onAction(PlayerAction.ToggleFullscreen) },
+            inPip = ui.inPip,
         )
     }
     var lift by remember { mutableStateOf(0f) }
@@ -155,11 +167,12 @@ fun PlayerContent(
     /** The lock button (true) and the unlock button (false). */
     onLock: (Boolean) -> Unit = {},
 ) {
-    // An error screen isn't locked: it holds the way out. If the player plays on by itself, so does the lock.
-    val locked = ui.locked && ui.error == null
-    // Whatever shows the controls (a touch, a pause, the next episode) doesn't while locked.
+    val inPip = ui.inPip
+    // An error screen isn't locked: it holds the way out. In PiP the lock overlay stays hidden while keeping [ui.locked] for return.
+    val locked = ui.locked && ui.error == null && !inPip
+    // Whatever shows the controls (a touch, a pause, the next episode) doesn't while locked or in PiP.
     @Suppress("NAME_SHADOWING")
-    val ui = if (locked) ui.copy(controlsVisible = false) else ui
+    val ui = if (locked || inPip) ui.copy(controlsVisible = false) else ui
     val lock = remember(locked) { PlayerLock() }
     val currentLocked by rememberUpdatedState(locked)
     val focus = remember { FocusRequester() }
@@ -169,9 +182,9 @@ fun PlayerContent(
     var levelSwiping by remember { mutableStateOf(false) }
     var seeking by remember { mutableStateOf(false) }
     // Another finger may be on the seek bar, whose drag would end with the controls.
-    val showControls = ui.controlsVisible && (!levelSwiping || seeking)
+    val showControls = !inPip && ui.controlsVisible && (!levelSwiping || seeking)
     val controlsVisible by rememberUpdatedState(showControls)
-    val swipes by rememberUpdatedState(swipeLevels != null && ui.error == null && !locked)
+    val swipes by rememberUpdatedState(swipeLevels != null && ui.error == null && !locked && !inPip && !ui.soundOnly)
     LaunchedEffect(Unit) { focus.requestFocus() }
     // A control that held focus (Tab, then Space) leaves with the controls, and focus would go
     // with it, taking the keys along: give it back to the player. The controls are the only other
@@ -184,7 +197,7 @@ fun PlayerContent(
     LaunchedEffect(ui.previous == null, ui.next == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableStateOf(0) }
-    val lift = if (!showControls || ui.error != null) 0f
+    val lift = if (!showControls || ui.error != null || inPip) 0f
     else subtitleLift(controlsHeight, size.width, size.height, ui.player.videoWidth, ui.player.videoHeight)
     val currentOnSubtitleLift by rememberUpdatedState(onSubtitleLift)
     LaunchedEffect(lift) { currentOnSubtitleLift(lift) }
@@ -219,43 +232,58 @@ fun PlayerContent(
         // The picture must add no semantics node (see PlatformServices.VideoSurface): accessibility
         // hit tests take the first child whose bounds contain the point, whatever is drawn on top,
         // so a full-size node here would take every press meant for the controls.
-        surface(Modifier.fillMaxSize())
+        // With sound only it goes, and with it what keeps the screen on.
+        if (ui.soundOnly && ui.error == null) {
+            // Between the bars, as they are always shown with it: a node under a button would take its presses (see above).
+            val controls = with(LocalDensity.current) { controlsHeight.toDp() }
+            InPlaceOfPicture(ui.title, ui.episodeTitle, ui.posterUrl, Modifier.fillMaxSize().padding(top = TITLE_BAR_HEIGHT, bottom = controls))
+        } else {
+            surface(Modifier.fillMaxSize())
+        }
         // As on the web: a tap on the picture shows hidden controls, and toggles play/pause when
         // they were already shown. The touch shows the controls itself (see above), so whether they
         // were shown is read when the press starts. The controls sit above this layer and take
         // their own taps.
-        Box(
-            Modifier.fillMaxSize().pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val shownAtPress = controlsVisible
-                    var moved = false
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed) break
-                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                        if (!change.pressed) {
-                            // A swipe or drag is not a tap.
-                            if (!moved && shownAtPress && !currentLocked) currentOnAction(PlayerAction.TogglePause)
-                            break
+        if (!inPip) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val shownAtPress = controlsVisible
+                        var moved = false
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (!change.pressed) {
+                                // A swipe or drag is not a tap.
+                                if (!moved && shownAtPress && !currentLocked) currentOnAction(PlayerAction.TogglePause)
+                                break
+                            }
                         }
                     }
+                },
+            ) {
+                if (swipeLevels != null) {
+                    LevelSwipes(
+                        swipeLevels, ui.player.volume, ui.player.muted, onVolume,
+                        onUnmute = { onAction(PlayerAction.ToggleMute) },
+                        onSwiping = {
+                            levelSwiping = it
+                            onLevelSwipe(it)
+                        },
+                        enabled = ui.error == null && !locked && !ui.soundOnly,
+                    )
                 }
-            },
-        ) {
-            if (swipeLevels != null) {
-                LevelSwipes(
-                    swipeLevels, ui.player.volume, ui.player.muted, onVolume,
-                    onUnmute = { onAction(PlayerAction.ToggleMute) },
-                    onSwiping = {
-                        levelSwiping = it
-                        onLevelSwipe(it)
-                    },
-                    enabled = ui.error == null && !locked,
-                )
             }
         }
         val status = ui.player.status
+        if (ui.error != null && inPip) {
+            Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                Text(ui.error, color = Color.White, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.testTag("player.pipError"))
+            }
+            return@Box
+        }
         if (ui.error != null) {
             // Under the title: on a low screen with large fonts, centred on the whole screen it would run into the lines.
             Column(Modifier.fillMaxSize()) {
@@ -272,6 +300,12 @@ fun PlayerContent(
         if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
         if (showControls) {
             TitleBar(ui.title, ui.episodeTitle, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) {
+                if (ui.soundOnlySupported && !ui.silent) {
+                    SoundOnlyButton(ui.soundOnly) { onAction(PlayerAction.ToggleSoundOnly) }
+                }
+                if (ui.pipSupported && !ui.soundOnly) {
+                    PipButton { onAction(PlayerAction.EnterPip) }
+                }
                 LockButton { onLock(true) }
             }
             PlayerControls(
@@ -331,6 +365,60 @@ private fun TitleBar(
         Box(Modifier.fillMaxWidth().height(24.dp).background(TOP_SCRIM_FADE))
     }
 }
+
+@Composable
+private fun SoundOnlyButton(enabled: Boolean, onToggle: () -> Unit) {
+    IconToggleButton(
+        checked = enabled,
+        onCheckedChange = { onToggle() },
+        modifier = Modifier
+            .testTag("player.soundOnly")
+            .semantics { stateDescription = if (enabled) "On" else "Off" },
+    ) {
+        Box(
+            Modifier
+                .then(if (enabled) Modifier.background(JfColors.Accent, CircleShape) else Modifier)
+                .padding(6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(AppIcons.Headphones, contentDescription = "Sound only", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun PipButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.testTag("player.pip")) {
+        Icon(AppIcons.PictureInPictureAlt, contentDescription = "Picture in picture", tint = Color.White)
+    }
+}
+
+/** What is shown while only the sound plays: the poster, or the title where there is none or it can't be loaded. */
+@Composable
+private fun InPlaceOfPicture(title: String, episodeTitle: String?, posterUrl: String?, modifier: Modifier = Modifier) {
+    var failed by remember(posterUrl) { mutableStateOf(false) }
+    Box(modifier.padding(horizontal = 32.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        if (posterUrl != null && !failed) {
+            AsyncImage(
+                model = posterUrl,
+                contentDescription = null, // the title bar says what plays
+                contentScale = ContentScale.Fit,
+                onError = { failed = true },
+                modifier = Modifier.heightIn(max = 360.dp).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true).testTag("player.soundOnlyPoster"),
+            )
+        } else {
+            Column(Modifier.testTag("player.soundOnlyTitle"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (episodeTitle != null) {
+                    Text(episodeTitle, color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** The title bar without its fade: the buttons and the padding around them. */
+private val TITLE_BAR_HEIGHT = 64.dp
 
 @Composable
 private fun PlayerError(message: String, modifier: Modifier = Modifier, onClose: () -> Unit) {

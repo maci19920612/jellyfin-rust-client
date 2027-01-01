@@ -60,6 +60,9 @@ interface PlatformServices {
     /** Releases platform resources when the app closes (for example a display wake lock). */
     fun close() = Unit
 
+    /** Connects app-leave, screen-off, sound-only, and Picture in Picture support to the player; inactive on desktop. */
+    val playbackHost: PlaybackHost get() = NoPlaybackHost
+
     /** A player for this platform, or null where playback isn't supported yet. */
     fun createVideoPlayer(): VideoPlayer?
 
