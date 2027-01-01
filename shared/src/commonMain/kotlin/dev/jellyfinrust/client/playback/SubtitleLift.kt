@@ -29,6 +29,10 @@ data class CuePlace(
     /** An image's height; null for text. */
     val imageHeight: Float? = null,
     val textLines: Int = 1,
+    /** The height of a line of it, if it has a text size of its own, as ASS text has. */
+    val ownLineHeight: Float? = null,
+    /** An ASS line's layer: only lines on the same one keep clear of each other. */
+    val layer: Int = 0,
 )
 
 /**
@@ -44,6 +48,24 @@ fun liftCues(cues: List<CuePlace>, lift: Float, lineHeight: Float): List<Float?>
     val shift = (bottoms.filterNotNull().maxOrNull() ?: 0f) - (1f - lift)
     if (shift <= 0f) return cues.map { null }
     return cues.mapIndexed { i, cue -> bottoms[i]?.let { (it - shift).coerceAtLeast(cue.imageHeight ?: -1f) } }
+}
+
+/**
+ * For the Android player, as Media3 draws ASS lines without a position of their own all at the same spot, one over the
+ * other: how far down each of the [cues] shown together moves (up if negative) to stand clear of those before it. As in mpv,
+ * the first is nearest to the edge. [lineHeight] is that of the default text size.
+ */
+fun stackCues(cues: List<CuePlace>, lineHeight: Float): List<Float> {
+    val taken = HashMap<Triple<Float?, Float?, Int>, Float>()
+    return cues.map { cue ->
+        val upwards = cue.lineAnchor == CueAnchor.End && cue.isBottomSpot(ASS_MARGIN)
+        val downwards = cue.lineAnchor == CueAnchor.Start && near(cue.line, ASS_MARGIN) && cue.isInColumn(ASS_MARGIN)
+        if (cue.sized || cue.vertical || cue.lineIsNumber || cue.imageHeight != null || !(upwards || downwards)) return@map 0f
+        val spot = Triple(cue.line, cue.position, cue.layer)
+        val before = taken[spot] ?: 0f
+        taken[spot] = before + cue.textLines * (cue.ownLineHeight ?: lineHeight)
+        if (upwards) -before else before
+    }
 }
 
 /** How many lines [text] takes where [charsPerLine] of its characters fit in one; a line that is too long goes on in the next. */
@@ -81,7 +103,9 @@ private fun CuePlace.restingBottom(lineHeight: Float): Float? = when {
 
 /** Media3 puts ASS and tagged SRT text without a position of its own at fixed spots, [margin] from the edges or in the middle. */
 private fun CuePlace.isBottomSpot(margin: Float): Boolean =
-    near(line, 1 - margin) && (position == null || near(position, margin) || near(position, 0.5f) || near(position, 1 - margin))
+    near(line, 1 - margin) && (position == null || isInColumn(margin))
+
+private fun CuePlace.isInColumn(margin: Float): Boolean = near(position, margin) || near(position, 0.5f) || near(position, 1 - margin)
 
 private fun near(a: Float?, b: Float) = a != null && a > b - 0.0001f && a < b + 0.0001f
 

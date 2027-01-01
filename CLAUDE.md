@@ -39,6 +39,7 @@ Android and iOS are tested on a connected device or a simulator (see below).
 ```bash
 ./gradlew :shared:jvmTest                     # unit and Compose UI tests (desktop JVM)
 ./gradlew :shared:jvmTest --tests '*Login*'   # tests filtered by class name
+./gradlew :shared:testAndroidHostTest         # Android code on the JVM with Robolectric: the player with a real file
 ./gradlew :desktopApp:run                     # run the desktop app
 ./gradlew :androidApp:assembleDebug           # Android debug APK
 xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator -arch arm64 \
@@ -52,6 +53,8 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
 - iOS builds only for Apple Silicon simulators and devices (`iosSimulatorArm64`, `iosArm64`).
   `xcodebuild -scheme … -destination 'generic/platform=iOS Simulator'` doesn't work here, so
   build the target directly as above.
+- Embedded ASS on Android: Media3 drops lines that are still due when a track is switched on or sought in the middle of them, so `player/exo/SubtitleLines.kt`
+  keeps them beside Media3's queue, and `stackCues` moves those without a position of their own off each other. `AssLinesTest` plays a file through the whole player and looks at what is drawn.
 - Android on a device: `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`, then
   `adb reverse tcp:8150 tcp:8150` so the device reaches the dev server at `http://127.0.0.1:8150`.
   Check screens with `adb exec-out screencap -p` and drive them with `adb shell input`.
