@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -146,7 +147,7 @@ fun PlayerContent(
     onSleepTimer: (Int?) -> Unit = {},
     /** A swipe that changes one of [swipeLevels] begins (true) or is over; the controls are hidden meanwhile. */
     onLevelSwipe: (Boolean) -> Unit = {},
-    /** How far the subtitles must rise to clear the controls, 0 while those are hidden (see [subtitleLift]). */
+    /** How far the subtitles must rise to clear the controls and the skip button, 0 while those are hidden (see [subtitleLift]). */
     onSubtitleLift: (Float) -> Unit = {},
     /** The playing position, read lazily; [ui]'s own is used when none is given. */
     positionMs: () -> Long = { ui.player.positionMs },
@@ -159,7 +160,7 @@ fun PlayerContent(
     val locked = ui.locked && ui.error == null
     // Whatever shows the controls (a touch, a pause, the next episode) doesn't while locked.
     @Suppress("NAME_SHADOWING")
-    val ui = if (locked) ui.copy(controlsVisible = false) else ui
+    val ui = if (locked) ui.copy(controlsVisible = false, skip = null) else ui
     val lock = remember(locked) { PlayerLock() }
     val currentLocked by rememberUpdatedState(locked)
     val focus = remember { FocusRequester() }
@@ -173,19 +174,24 @@ fun PlayerContent(
     val controlsVisible by rememberUpdatedState(showControls)
     val swipes by rememberUpdatedState(swipeLevels != null && ui.error == null && !locked)
     LaunchedEffect(Unit) { focus.requestFocus() }
+    var skipFocused by remember { mutableStateOf(false) }
     // A control that held focus (Tab, then Space) leaves with the controls, and focus would go
-    // with it, taking the keys along: give it back to the player. The controls are the only other
-    // focusable things here, so nothing else loses focus.
-    LaunchedEffect(showControls) { if (!showControls) focus.requestFocus() }
-    // Likewise a previous or next button that was focused and is disabled by a switch. A control
+    // with it, taking the keys along: give it back to the player. Besides the controls only the skip
+    // button can have it, which stays.
+    LaunchedEffect(showControls) { if (!showControls && !skipFocused) focus.requestFocus() }
+    // Likewise a previous or next button that was focused and is disabled by a switch, and the skip button, which goes when it was pressed. A control
     // the user focused stays focused, and an open audio or subtitle menu holds the focus itself.
     var focusInside by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.previous == null, ui.next == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
+    LaunchedEffect(ui.previous == null, ui.next == null, ui.skip == null) { if (!focusInside && !menuOpen) focus.requestFocus() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableStateOf(0) }
-    val lift = if (!showControls || ui.error != null) 0f
-    else subtitleLift(controlsHeight, size.width, size.height, ui.player.videoWidth, ui.player.videoHeight)
+    var skipHeight by remember { mutableStateOf(0) }
+    val skipTouches = remember { SkipTouches() }
+    // The skip button is above the controls, or where they would be.
+    val covered = (if (showControls) controlsHeight else 0) + (if (ui.skip != null) skipHeight else 0)
+    val lift = if (ui.error != null) 0f
+    else subtitleLift(covered, size.width, size.height, ui.player.videoWidth, ui.player.videoHeight)
     val currentOnSubtitleLift by rememberUpdatedState(onSubtitleLift)
     LaunchedEffect(lift) { currentOnSubtitleLift(lift) }
     Box(
@@ -209,7 +215,7 @@ fun PlayerContent(
                         val event = awaitPointerEvent()
                         val position = event.changes.firstOrNull()?.position
                         val moved = position != null && pointer.isActivity(event.type, position)
-                        if (touch.isActivity(event, levelSwiping, mayBeSwipe = swipes && !controlsVisible) ?: moved) currentOnActivity()
+                        if (!skipTouches.take() && touch.isActivity(event, levelSwiping, mayBeSwipe = swipes && !controlsVisible) ?: moved) currentOnActivity()
                         // Clicking anywhere keeps the keys working after a menu took focus.
                         if (event.type == PointerEventType.Press) focus.requestFocus()
                     }
@@ -270,6 +276,12 @@ fun PlayerContent(
         // While playing, also with the controls hidden, as the web does: a drag then finds its sheets cached.
         ui.trickplay?.let { PreloadSheets(it, positionMs) }
         if (locked) PlayerLockLayer(lock, ended = status == PlayerStatus.Ended, onUnlock = { onLock(false) })
+        // Before the controls: the seek bar's preview is drawn over it.
+        SkipButton(
+            ui.skip, skipTouches, onSkip = { onAction(PlayerAction.SkipSegment) },
+            Modifier.align(Alignment.BottomEnd).padding(bottom = if (showControls) with(LocalDensity.current) { controlsHeight.toDp() } else 0.dp)
+                .onSizeChanged { skipHeight = it.height }.onFocusChanged { skipFocused = it.hasFocus },
+        )
         if (showControls) {
             TitleBar(ui.title, ui.episodeTitle, { onAction(PlayerAction.Close) }, Modifier.align(Alignment.TopStart)) {
                 LockButton { onLock(true) }
