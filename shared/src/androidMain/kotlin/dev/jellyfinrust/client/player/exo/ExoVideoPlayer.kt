@@ -135,7 +135,7 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
             val memoryClass = (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).memoryClass
             // Every Media3 default stays (streams and local files differ); only the buffer's size is capped to the heap.
             val loadControl = HeapCappedLoadControl(memoryClass)
-            exo = ExoPlayer.Builder(app).setLoadControl(loadControl).build().apply {
+            exo = ExoPlayer.Builder(app, completeLinesSourceFactory(app)).setLoadControl(loadControl).build().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                     true, // pause for calls and other apps, as a video player should
