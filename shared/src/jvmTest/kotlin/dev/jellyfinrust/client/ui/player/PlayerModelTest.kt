@@ -603,13 +603,14 @@ class PlayerModelTest {
         runCurrent()
         at(6_500) // not there yet
         assertEquals(before, reporter.events.size)
-        at(39_000) // a keyframe nearby
+        at(39_000)
         at(41_000)
         assertEquals(listOf("progress 39000/60000 paused=false"), reporter.events.drop(before))
 
-        // Two skips in a row: one report, of where the second led.
+        // Two skips in a row: one report, of where the second led, also when the player passes the first one's place.
         m.seekBy(-10_000)
         m.seekBy(-10_000)
+        at(31_000)
         at(21_000)
         at(22_000)
         assertEquals(listOf("progress 39000/60000 paused=false", "progress 21000/60000 paused=false"), reporter.events.drop(before))
@@ -619,6 +620,25 @@ class PlayerModelTest {
         m.seekBy(-10_000)
         at(100)
         assertEquals("progress 100/60000 paused=false", reporter.events.last())
+        m.dispose()
+    }
+
+    @Test
+    fun aSeekThatLandsElsewhereIsReportedWhereItLandedAndForgotten() = runTest {
+        val m = model(batterySaver = MutableStateFlow(true))
+        runCurrent()
+        play(PlayerStatus.Playing, positionMs = 5_000)
+        runCurrent()
+        val before = reporter.events.size
+        m.seekTo(40_000)
+        play(PlayerStatus.Playing, positionMs = 34_000) // a key frame before it
+        runCurrent()
+        assertEquals(before, reporter.events.size)
+        advanceTimeBy(5_001)
+        assertEquals(listOf("progress 34000/60000 paused=false"), reporter.events.drop(before))
+        play(PlayerStatus.Playing, positionMs = 40_000) // just played there
+        runCurrent()
+        assertEquals(before + 1, reporter.events.size)
         m.dispose()
     }
 

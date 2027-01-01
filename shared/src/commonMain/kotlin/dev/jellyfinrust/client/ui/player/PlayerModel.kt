@@ -341,7 +341,7 @@ class PlayerModel(
         val wanted = DefaultTracks(if (transcoding) null else audio, subtitle, audioCarried = audioCarried, subtitleCarried = subtitleCarried)
         defaults = wanted
         forgetSeek()
-        seekToReport = null
+        forgetSeekReport()
         lastLoadedPositionMs = null // a late state of the file that was playing before isn't this one's position
         beginReport(resolved.startPositionMs)
         lookupRetried = false
@@ -586,7 +586,7 @@ class PlayerModel(
         pendingChoice = null
         reopenTargetMs = null
         forgetSeek()
-        seekToReport = null
+        forgetSeekReport()
         carryingSubtitle = false // the other episode's subtitle comes from the preferences, not from this one's choice
         carriedSubtitle = null
         endReport(latestPlayerState(), ended = false)
@@ -623,7 +623,7 @@ class PlayerModel(
         if (!reporting) return
         reporting = false
         tellTracks(state)
-        seekToReport = null
+        forgetSeekReport()
         reporter.end(reportablePosition(state), state.durationMs, ended)
     }
 
@@ -668,22 +668,43 @@ class PlayerModel(
     /** A seek the player was asked for and hasn't made yet: from where (null: a stream just opened there) to where in the file. */
     private class PendingSeek(val fromMs: Long?, val targetMs: Long) {
         /** [positionMs] is past the seek: near the target, and nearer to it than to where the seek began. */
-        fun reachedBy(positionMs: Long): Boolean {
+        fun reachedBy(positionMs: Long, withinMs: Long = SEEK_ARRIVED_MS): Boolean {
             val off = abs(positionMs - targetMs)
-            return off <= SEEK_ARRIVED_MS && (fromMs == null || off <= abs(positionMs - fromMs))
+            return off <= withinMs && (fromMs == null || off <= abs(positionMs - fromMs))
         }
     }
 
     private var pendingSeek: PendingSeek? = null
     private var pendingSeekTimeout: Job? = null
 
-    /** A seek inside the file that the server hasn't been told of yet: it is as soon as the player is there. */
+    /**
+     * A seek inside the file that the server hasn't been told of yet: it is as soon as the player is there, which is nearer than
+     * another skip's length, or else after [SEEK_TIMEOUT_MS], wherever the player is then.
+     */
     private var seekToReport: PendingSeek? = null
+    private var seekReportTimeout: Job? = null
 
     private fun reportOnceSeeked(targetMs: Long) {
         if (!reporting) return
         val now = latestPlayerState()
         seekToReport = PendingSeek(seekToReport?.fromMs ?: now.positionMs, targetMs.coerceIn(0, now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+        seekReportTimeout?.cancel()
+        seekReportTimeout = scope.launch {
+            delay(SEEK_TIMEOUT_MS)
+            reportSeek(latestPlayerState())
+        }
+    }
+
+    private fun reportSeek(state: PlayerState) {
+        forgetSeekReport()
+        // At the end that is what is reported.
+        if (!reporting || !state.status.isLoaded() || state.status == PlayerStatus.Ended) return
+        reportProgress(state, paused = state.status == PlayerStatus.Paused || state.waitsForSound)
+    }
+
+    private fun forgetSeekReport() {
+        seekToReport = null
+        seekReportTimeout?.cancel()
     }
 
     /** Shows [targetMs] from now on, until the player reports a position there: until then it still reports the old one, and the seek bar would jump back. */
@@ -922,11 +943,7 @@ class PlayerModel(
         val previous = current.value.player.status
         val waited = current.value.player.let { it.status == PlayerStatus.Playing && it.waitsForSound }
         if (pendingSeek?.reachedBy(state.positionMs) == true || state.status == PlayerStatus.Error) forgetSeek()
-        if (reporting && state.status.isLoaded() && seekToReport?.reachedBy(state.positionMs) == true) {
-            seekToReport = null
-            // At the end that is what is reported, below.
-            if (state.status != PlayerStatus.Ended) reportProgress(state, paused = state.status == PlayerStatus.Paused || state.waitsForSound)
-        }
+        if (reporting && state.status.isLoaded() && seekToReport?.reachedBy(state.positionMs, SEEK_REPORTED_MS) == true) reportSeek(state)
         val shown = withSeekTarget(state)
         current.update {
             it.copy(player = shown, waitsForNext = it.waitsForNext && state.status == PlayerStatus.Ended, error = if (state.status == PlayerStatus.Error) state.error ?: PLAYBACK_FAILED else it.error)
@@ -1234,6 +1251,9 @@ class PlayerModel(
 
         /** A position this close to a seek's target is the seek's: it may land on a keyframe nearby, and playback goes on from it. */
         private const val SEEK_ARRIVED_MS = 10_000L
+
+        /** So near is a seek where it was going, for its report: less than half the shortest skip. */
+        private const val SEEK_REPORTED_MS = 2_000L
 
         /** The bar doesn't wait for a seek shorter than this: positions come every 250 to 500 ms. */
         private const val SHORT_SEEK_MS = 1_000L
