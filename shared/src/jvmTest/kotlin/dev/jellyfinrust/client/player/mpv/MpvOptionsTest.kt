@@ -19,7 +19,7 @@ class MpvOptionsTest {
                 "terminal" to "no",
                 "keep-open" to "yes",
                 "idle" to "yes",
-                "demuxer-max-bytes" to "64MiB",
+                "demuxer-max-bytes" to "150MiB",
                 "demuxer-max-back-bytes" to "16MiB",
             ),
             mpvOptions(),
@@ -27,10 +27,11 @@ class MpvOptionsTest {
     }
 
     @Test
-    fun aPlatformChoosesItsHardwareDecodingAndNothingElseChanges() {
-        val ios = mpvOptions(hwdec = "videotoolbox")
-        assertEquals("videotoolbox", ios.toMap()["hwdec"])
-        assertEquals(mpvOptions().filter { it.first != "hwdec" }, ios.filter { it.first != "hwdec" })
+    fun aPlatformChoosesItsHardwareDecodingAndCacheAndNothingElseChanges() {
+        val chosen = setOf("hwdec", "demuxer-max-bytes")
+        val ios = mpvOptions(hwdec = "videotoolbox", aheadMiB = 64)
+        assertEquals(mapOf("hwdec" to "videotoolbox", "demuxer-max-bytes" to "64MiB"), ios.toMap().filterKeys { it in chosen })
+        assertEquals(mpvOptions().filter { it.first !in chosen }, ios.filter { it.first !in chosen })
     }
 
     @Test
