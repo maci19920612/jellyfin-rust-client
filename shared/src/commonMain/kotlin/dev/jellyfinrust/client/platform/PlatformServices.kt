@@ -54,7 +54,7 @@ interface PlatformServices {
     /** What fetches the files of downloads: the app itself, through [http], where it can go on in the background. */
     fun fileTransfer(http: HttpClient): FileTransfer = DownloadTransfer(http)
 
-    /** Keeps the display awake while a video plays or loads; a no-op where the video surface handles it. */
+    /** Keeps the display awake while a video plays or loads; a no-op where the video surface sees to it by itself (iOS). */
     fun setKeepScreenOn(keepOn: Boolean) = Unit
 
     /** Releases platform resources when the app closes (for example a display wake lock). */
