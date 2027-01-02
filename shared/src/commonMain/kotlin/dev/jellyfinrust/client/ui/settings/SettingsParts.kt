@@ -35,9 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.jellyfinrust.client.ui.components.contentPadding
+import dev.jellyfinrust.client.ui.theme.AppIcons
 import dev.jellyfinrust.client.ui.theme.JfColors
 
 /**
@@ -66,6 +70,35 @@ fun SettingRow(icon: ImageVector, title: String, value: String, tag: String, onC
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         RowText(title, value, Modifier.weight(1f))
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A row showing the app's version and commit (plus optional server info); clicking it copies them for a bug report. */
+@Composable
+fun VersionRow(versionText: String, serverText: String?, copied: Boolean, onCopy: () -> Unit) {
+    SettingsRow(
+        Modifier.clickable(role = Role.Button, onClickLabel = "Copy version info", onClick = onCopy).testTag("settings.version"),
+    ) {
+        Icon(AppIcons.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text("Version")
+            Text(versionText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (serverText != null) {
+                Text(serverText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (copied) {
+            Row(
+                Modifier.testTag("settings.version.copied").semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("Copied", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+        } else {
+            Icon(AppIcons.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

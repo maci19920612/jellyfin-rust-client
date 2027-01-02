@@ -16,6 +16,13 @@ class ClientInfoTest {
     }
 
     @Test
+    fun headerVersionHasNoCommitHash() {
+        val header = authorizationHeader(info, token = null)
+        assertTrue("Version=\"1.0.0\"" in header, header)
+        assertTrue("(" !in header && "-dirty" !in header, header)
+    }
+
+    @Test
     fun headerWithToken() {
         assertTrue(authorizationHeader(info, token = "t1").endsWith(", Token=\"t1\""))
     }

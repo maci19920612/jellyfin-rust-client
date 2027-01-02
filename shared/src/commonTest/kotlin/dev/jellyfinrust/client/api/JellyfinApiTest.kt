@@ -397,6 +397,17 @@ class JellyfinApiTest {
         val sent = body(request)
         assertTrue("\"ItemId\":\"i1\"" in sent && "\"PositionTicks\":300" in sent, sent)
     }
+
+    @Test
+    fun systemInfoSendsAuthAndParsesOptionalBuildFields() = runTest {
+        val api = api { respond("""{"Id":"srv1","Version":"12.4.0","BuildCommit":"abc1234","BuildDirty":true}""", HttpStatusCode.OK, json) }
+        val info = api.systemInfo()
+
+        val request = requests.single()
+        assertEquals("/System/Info", request.url.encodedPath)
+        assertTrue(request.headers["Authorization"]?.contains("Token=") == true)
+        assertEquals("12.4.0 (abc1234-dirty)", info.formattedBuild())
+    }
 }
 
 /** Runs work on the default pool and counts how often it was asked to. */

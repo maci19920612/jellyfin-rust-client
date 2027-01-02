@@ -14,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import dev.jellyfinrust.client.BuildInfo
 import dev.jellyfinrust.client.api.platformEngine
 import dev.jellyfinrust.client.data.db.AppDatabase
 import dev.jellyfinrust.client.download.AndroidDownloadBackground
@@ -38,6 +39,8 @@ class AndroidPlatformServices(
     override val dirs = AppDirs(Path(context.filesDir.absolutePath))
     override val deviceName: String = Build.MODEL
     override val httpEngine: HttpClientEngineFactory<*> = platformEngine
+
+    override val buildInfo: BuildInfo by lazy { loadAndroidBuildInfo() }
 
     override fun databaseBuilder(): RoomDatabase.Builder<AppDatabase> {
         dirs.database.parent?.let { SystemFileSystem.createDirectories(it) }

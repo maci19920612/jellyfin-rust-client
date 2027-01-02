@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -25,8 +26,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import coil3.compose.setSingletonImageLoaderFactory
 import dev.jellyfinrust.client.AppGraph
+import dev.jellyfinrust.client.api.ApiException
 import dev.jellyfinrust.client.api.ApiUrls
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.SystemInfo
 import dev.jellyfinrust.client.data.db.DownloadState
 import dev.jellyfinrust.client.ui.downloads.DownloadActions
 import dev.jellyfinrust.client.ui.downloads.DownloadErrors
@@ -239,7 +242,28 @@ fun App(graph: AppGraph) {
                                 onDelete = downloadActions::delete,
                                 onDeleteAll = downloadActions::deleteAll,
                             )
-                            Route.Settings -> SettingsScreen(graph.settings, platformHasOverscroll, onOpen = { if (navigator.current === entry) navigator.push(it) })
+                            Route.Settings -> {
+                                val serverInfo = remember(session?.serverUrl, session?.token, connection.value) {
+                                    mutableStateOf<SystemInfo?>(null)
+                                }
+                                LaunchedEffect(session?.serverUrl, session?.token, connection.value) {
+                                    serverInfo.value = null
+                                    if (session != null && connection.value != ConnectionState.Offline) {
+                                        serverInfo.value = try {
+                                            graph.api.systemInfo()
+                                        } catch (_: ApiException) {
+                                            null
+                                        }
+                                    }
+                                }
+                                SettingsScreen(
+                                    graph.settings,
+                                    platformHasOverscroll,
+                                    buildInfo = graph.platform.buildInfo,
+                                    serverInfo = serverInfo.value,
+                                    onOpen = { if (navigator.current === entry) navigator.push(it) },
+                                )
+                            }
                             is Route.SettingDetails -> SettingDetailsScreen(route, graph.settings)
                             is Route.Library -> LibraryScreen(
                                 route.name,
