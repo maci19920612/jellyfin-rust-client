@@ -18,10 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
-import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.ui.images.ServerImage
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.components.Poster
 
@@ -36,8 +35,8 @@ fun DetailsHeader(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < StackedPosterBelow
         if (backdropModel != null) {
-            AsyncImage(
-                backdropModel, contentDescription = null, contentScale = ContentScale.Crop,
+            ServerImage(
+                backdropModel, contentDescription = null,
                 modifier = Modifier.matchParentSize().alpha(0.35f),
             )
             Box(

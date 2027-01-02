@@ -13,10 +13,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.ui.images.ServerImage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -243,8 +242,8 @@ private fun LibraryTile(library: BaseItemDto, imageModel: Any?, onClick: () -> U
         contentAlignment = Alignment.Center,
     ) {
         if (imageModel != null) {
-            AsyncImage(
-                imageModel, contentDescription = null, contentScale = ContentScale.Crop,
+            ServerImage(
+                imageModel, contentDescription = null,
                 colorFilter = ColorFilter.tint(Color.Black.copy(alpha = 0.45f), BlendMode.Darken),
                 modifier = Modifier.fillMaxSize(),
             )

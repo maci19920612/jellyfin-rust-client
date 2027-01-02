@@ -72,6 +72,18 @@ class DownloadSlotsUiTest {
     }
 
     @Test
+    fun downloadPosterIdsIncludesFinishedItemsSeriesAndSeasonsOnly() {
+        val rows = listOf(
+            downloadRow("m1", DownloadState.Done),
+            downloadRow("m2", DownloadState.Downloading),
+            ep("e1", "season-1", DownloadState.Done),
+            ep("e2", "season-2", DownloadState.Paused),
+        )
+        assertEquals(setOf("m1", "e1", "s1", "season-1"), downloadPosterIds(rows))
+        assertEquals(setOf("m1", "e1", "s1"), downloadedIds(rows))
+    }
+
+    @Test
     fun seasonSlotCountsTheSelectedSeason() = runComposeUiTest {
         val rows = listOf(ep("e1", "season-1"), ep("e3", "season-2"))
         setContent { JellyfinTheme { SeasonDownloadSlot(data, rows, actions) { _, _ -> setOf("e1", "e2") } } }
