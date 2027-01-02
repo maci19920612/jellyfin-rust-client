@@ -202,24 +202,14 @@ fun LoginContent(
                 Spacer(Modifier.height(10.dp))
                 Text("Please Sign In", fontSize = 13.sp, color = JfColors.TextMuted)
                 Spacer(Modifier.height(20.dp))
-                // Always present, so a message appearing or being replaced inside it changes the live
-                // region itself, which is what screen readers announce.
-                Column(Modifier.testTag("login.errorRegion").semantics { liveRegion = LiveRegionMode.Polite }) {
-                    if (state.error != null) {
-                        // A new message for every attempt that ends, even with the same words.
-                        key(state.attempt) {
-                            ErrorBanner(
-                                state.error,
-                                Modifier.focusRequester(bannerRequester)
-                                    .focusProperties { canFocus = stepping }
-                                    .onFocusChanged { bannerFocused = it.isFocused }
-                                    .then(keyOnBanner)
-                                    .focusable(),
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                    }
-                }
+                LoginErrorRegion(
+                    state,
+                    Modifier.focusRequester(bannerRequester)
+                        .focusProperties { canFocus = stepping }
+                        .onFocusChanged { bannerFocused = it.isFocused }
+                        .then(keyOnBanner)
+                        .focusable(),
+                )
                 val server = remember { MutableInteractionSource() }
                 BasicTextField(
                     state = form.server,
@@ -274,6 +264,29 @@ fun LoginContent(
  * semantics change, so a few frames let it see focus leave before it comes back.
  */
 private const val REFOCUS_FRAMES = 3
+
+/**
+ * The message of the last failed attempt, in a live region that is always present: a message appearing or being replaced
+ * inside it changes the region itself, which is what screen readers announce. Empty, it takes no room and is no stop for them.
+ *
+ * With [speaksItsLabel] the region merges the message, as only its own label is announced. [focus], which lets the message
+ * take focus for a moment, is left out then: it is for [announceByRefocus], and would make the message a stop of its own.
+ */
+@Composable
+internal fun LoginErrorRegion(state: LoginState, focus: Modifier, speaksItsLabel: Boolean = liveRegionSpeaksItsLabel) {
+    key(if (speaksItsLabel) state.attempt else 0) {
+        Column(
+            Modifier.testTag("login.errorRegion")
+                .semantics(mergeDescendants = speaksItsLabel && state.error != null) { liveRegion = LiveRegionMode.Polite },
+        ) {
+            if (state.error != null) {
+                // A new message for every attempt that ends, even with the same words.
+                key(state.attempt) { ErrorBanner(state.error, if (speaksItsLabel) Modifier else focus) }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+}
 
 internal val ServerKeyboard = KeyboardOptions(
     capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next,
