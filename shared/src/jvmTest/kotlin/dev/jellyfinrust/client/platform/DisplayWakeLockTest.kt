@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
 
 class DisplayWakeLockTest {
     @Test
@@ -324,7 +325,7 @@ class DisplayWakeLockTest {
 
     @Test
     fun liveMacOsWakeLockAcquiresAndReleases() {
-        if (detectDesktopOs(System.getProperty("os.name")) != DesktopOs.MacOs) return
+        assumeTrue("only on macOS", detectDesktopOs(System.getProperty("os.name")) == DesktopOs.MacOs)
         val wakeLock = MacOsDisplayWakeLock()
         assertTrue(wakeLock.acquire())
         wakeLock.release()

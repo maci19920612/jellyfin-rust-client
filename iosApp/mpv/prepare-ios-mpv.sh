@@ -11,6 +11,13 @@ NAME=libmpv-xcframeworks_v0.7.3_ios-universal-video-default
 URL="https://github.com/media-kit/libmpv-darwin-build/releases/download/v0.7.3/$NAME.tar.gz"
 SHA=28b528c872ca0886f1a29e8c82eb25a89c0ba86c094f2bd013b4416ad3fceba8
 
+# CI restores <dist> from its cache, keyed by this script, and says so: nothing to do then.
+# (Gradle runs this script on a fresh checkout all the same, as it has no record of what it staged.)
+if [[ "${JFR_MPV_CACHED:-}" == true && -f "$DIST/iphoneos/Mpv.framework/Mpv" && -f "$DIST/iphonesimulator/Mpv.framework/Mpv" ]]; then
+  echo "libmpv for iOS restored from the cache in $DIST"
+  exit 0
+fi
+
 sha256() { shasum -a 256 "$1" | awk '{ print $1 }'; }
 
 archive="$DOWNLOADS/$NAME.tar.gz"
