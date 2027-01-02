@@ -2,6 +2,7 @@ package dev.jellyfinrust.client.player.exo
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.CaptioningManager
@@ -39,6 +40,7 @@ import dev.jellyfinrust.client.playback.isDecodeFailureCode
 import dev.jellyfinrust.client.playback.externalTrackIndex
 import dev.jellyfinrust.client.playback.isExternalTrack
 import dev.jellyfinrust.client.playback.liftCues
+import dev.jellyfinrust.client.playback.streamKeepsWifiAwake
 import dev.jellyfinrust.client.playback.subtitleMimeType
 import dev.jellyfinrust.client.playback.videoBufferBytes
 import dev.jellyfinrust.client.playback.videoWithoutDecoder
@@ -191,8 +193,8 @@ class ExoVideoPlayer(context: Context, private val visibility: AppVisibility) : 
             .build()
         opened = true
         streamed = source is PlaybackSource.Remote
-        // The screen may be off while this plays: the processor stays awake, and for a stream the Wi-Fi too.
-        setWakeMode(if (streamed) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        // The screen may be off while this plays: the processor stays awake, and for a stream the Wi-Fi too where that does anything.
+        setWakeMode(if (streamed && streamKeepsWifiAwake(Build.VERSION.SDK_INT)) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
         loaded = false
         // The last file's tracks are gone: the new file's are not known until it loads.
         audio = emptyList()

@@ -129,7 +129,7 @@ class AppGraph private constructor(
                 false
             }
         }
-        connectivity = Connectivity(scope, probe)
+        connectivity = Connectivity(scope, probe, appVisible = platform.appVisible)
         val libraryCache = LibraryCache(database.cachedResponseDao(), owner = { sessions.session.value?.let { it.serverId to it.userId } })
         libraryRepository = LibraryRepository(api, connectivity, libraryCache, sessionKey = { sessions.session.value?.token })
         sidebarLibraries = SidebarLibraries(

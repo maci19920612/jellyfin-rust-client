@@ -3,6 +3,9 @@ package dev.jellyfinrust.client.platform
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Whether the app is on screen: one of its activities is started. An activity is stopped when the
@@ -18,6 +21,11 @@ class AppVisibility(app: Application) {
     private val listeners = mutableListOf<(Boolean) -> Unit>()
 
     val visible: Boolean get() = started.any
+
+    private val current = MutableStateFlow(false)
+
+    /** [visible], to be observed from any thread. */
+    val state: StateFlow<Boolean> = current.asStateFlow()
 
     init {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -37,7 +45,10 @@ class AppVisibility(app: Application) {
         })
     }
 
-    private fun tell() = listeners.toList().forEach { it(visible) }
+    private fun tell() {
+        current.value = visible
+        listeners.toList().forEach { it(visible) }
+    }
 
     /** Calls [listener] now and at every change, on the main thread (where this is called), until the answer is called. */
     fun observe(listener: (Boolean) -> Unit): () -> Unit {

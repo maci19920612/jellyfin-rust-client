@@ -65,3 +65,10 @@ fun isDecodeFailureCode(errorCode: Int): Boolean = errorCode in 4001..4005 || er
  * and the track lists of that time may still arrive after it.
  */
 fun videoWithoutDecoder(remote: Boolean, videoTracks: Int, videoDecodable: Boolean): Boolean = remote && videoTracks > 0 && !videoDecodable
+
+/**
+ * Whether a stream keeps the Wi-Fi out of its power saving on a device of this Android version (its API level). Up to Android 13
+ * that lock also holds with the screen off, and an older device may need it to play on then. From Android 14 on it holds only
+ * with the screen on, where it only costs power.
+ */
+fun streamKeepsWifiAwake(androidApi: Int): Boolean = androidApi < 34

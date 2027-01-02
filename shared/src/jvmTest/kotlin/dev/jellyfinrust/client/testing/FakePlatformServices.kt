@@ -10,6 +10,8 @@ import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.platform.PlatformServices
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 
@@ -21,6 +23,7 @@ class FakePlatformServices(
     override val sleepMinuteMs: Long = 60_000L,
     private val onExit: () -> Boolean = { true },
     override val onScreen: Boolean = true,
+    override val appVisible: StateFlow<Boolean> = MutableStateFlow(true),
     private val capabilities: dev.jellyfinrust.client.playback.DeviceCapabilities = dev.jellyfinrust.client.playback.DeviceCapabilities.Baseline,
     override val mediaControls: dev.jellyfinrust.client.playback.MediaControls = dev.jellyfinrust.client.playback.NoMediaControls,
     override val swipeLevels: dev.jellyfinrust.client.platform.SwipeLevels? = null,

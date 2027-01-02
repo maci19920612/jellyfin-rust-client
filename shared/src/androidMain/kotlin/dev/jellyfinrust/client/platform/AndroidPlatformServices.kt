@@ -6,6 +6,8 @@ import android.content.pm.ApplicationInfo
 import java.io.File
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -24,6 +26,8 @@ import dev.jellyfinrust.client.player.exo.ExoVideoPlayer
 import dev.jellyfinrust.client.player.exo.followCaptionStyle
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.engine.HttpClientEngineFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
@@ -61,6 +65,7 @@ class AndroidPlatformServices(
     }
 
     override val onScreen: Boolean get() = visibility.visible
+    override val appVisible: StateFlow<Boolean> = visibility.state
 
     /**
      * In a debuggable build, a file `debug-sleep-minute-ms` in the app's private files sets the length of a
@@ -87,22 +92,32 @@ class AndroidPlatformServices(
     private val capabilities by lazy { androidDeviceCapabilities() }
     override fun deviceCapabilities(): DeviceCapabilities = capabilities
 
+    /** Whether the player's picture keeps the screen on: the player screen says so while a video plays or loads. */
+    private val pictureKeepsScreenOn = MutableStateFlow(false)
+
+    override fun setKeepScreenOn(keepOn: Boolean) {
+        pictureKeepsScreenOn.value = keepOn
+    }
+
     /** The picture and subtitles; the app draws its own controls on top. */
     @OptIn(UnstableApi::class)
     @Composable
     override fun VideoSurface(player: VideoPlayer, modifier: Modifier) {
         val exo = player as? ExoVideoPlayer ?: return
+        val screenOn by pictureKeepsScreenOn.collectAsState()
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
-                    keepScreenOn = true
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     subtitleView?.let(::followCaptionStyle)
                 }
             },
             // The ExoPlayer is built on the main thread just after the player object: attach it once it exists.
-            update = { view -> if (view.player == null) view.post { exo.attach(view) } },
+            update = { view ->
+                view.keepScreenOn = screenOn
+                if (view.player == null) view.post { exo.attach(view) }
+            },
             onRelease = { view -> exo.detach(view) },
             modifier = modifier,
         )

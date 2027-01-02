@@ -25,6 +25,9 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSNumber
 import platform.Foundation.NSProcessInfo
@@ -42,9 +45,12 @@ class IosPlatformServices : PlatformServices {
         ),
     )
 
+    private val visible = MutableStateFlow(true)
+    override val appVisible: StateFlow<Boolean> = visible.asStateFlow()
+
     init {
         excludeFromBackup(dirs.root)
-        IosAppState // starts listening
+        visible.value = IosAppState.observe { visible.value = it }.inForeground // from the start and for as long as the app lives
     }
 
     override val deviceName: String = UIDevice.currentDevice.name

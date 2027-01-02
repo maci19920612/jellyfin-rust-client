@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -251,5 +252,129 @@ class ConnectivityTest {
         advanceTimeBy(1_501) // the first probe is out of date; the next one has no success to doubt it
         runCurrent()
         assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun offlineProbesLessOftenInTheBackground() = runTest {
+        var calls = 0
+        val visible = MutableStateFlow(false)
+        val c = Connectivity(backgroundScope, probe = { calls++; false }, appVisible = visible)
+        c.start()
+        runCurrent()
+        assertEquals(1, calls)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, calls, "should not probe at the foreground 30 s interval while in background")
+        advanceTimeBy(Connectivity.BACKGROUND_RETRY_INTERVAL_MS - 60_000 + 1)
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun returningToForegroundWhileOfflineProbesImmediately() = runTest {
+        var calls = 0
+        var up = false
+        val visible = MutableStateFlow(false)
+        val c = Connectivity(backgroundScope, probe = { calls++; up }, appVisible = visible)
+        c.start()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
+        assertEquals(1, calls)
+
+        up = true
+        visible.value = true
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(ConnectionState.Online, c.state.value)
+    }
+
+    @Test
+    fun goingToBackgroundWhileOfflineSwitchesToBackgroundInterval() = runTest {
+        var calls = 0
+        val visible = MutableStateFlow(true)
+        val c = Connectivity(backgroundScope, probe = { calls++; false }, appVisible = visible)
+        c.start()
+        runCurrent()
+        assertEquals(1, calls)
+
+        advanceTimeBy(5_000)
+        visible.value = false
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, calls, "background switch should cancel the pending 30 s foreground wait")
+        advanceTimeBy(Connectivity.BACKGROUND_RETRY_INTERVAL_MS - 60_000 + 1)
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun returningToForegroundWhileOnlineDoesNotProbe() = runTest {
+        var calls = 0
+        val visible = MutableStateFlow(true)
+        val c = Connectivity(backgroundScope, probe = { calls++; true }, appVisible = visible)
+        c.start()
+        runCurrent()
+        assertEquals(1, calls)
+        visible.value = false
+        runCurrent()
+        visible.value = true
+        runCurrent()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun failedRequestsInTheBackgroundDontBringTheProbeForwardWhileOffline() = runTest {
+        var calls = 0
+        val visible = MutableStateFlow(false)
+        val c = Connectivity(backgroundScope, probe = { calls++; false }, appVisible = visible)
+        c.start()
+        runCurrent()
+        assertEquals(1, calls)
+        repeat(29) { // what fails doesn't put the probe off either
+            advanceTimeBy(10_000)
+            c.reportFailure()
+        }
+        runCurrent()
+        assertEquals(1, calls)
+        advanceTimeBy(10_001)
+        assertEquals(2, calls)
+
+        visible.value = true
+        runCurrent()
+        assertEquals(3, calls)
+        c.reportFailure()
+        runCurrent()
+        assertEquals(4, calls, "on screen a failed request is a reason to look")
+    }
+
+    @Test
+    fun aFailureAfterTheServerAnsweredInTheBackgroundIsLookedInto() = runTest {
+        val c = Connectivity(backgroundScope, probe = { false }, appVisible = MutableStateFlow(false))
+        c.start()
+        runCurrent()
+        c.guard { }
+        assertEquals(ConnectionState.Online, c.state.value)
+        c.reportFailure()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, c.state.value)
+    }
+
+    @Test
+    fun comingBackDuringAProbeThatFailsProbesAgainAtOnce() = runTest {
+        var calls = 0
+        var up = false
+        val visible = MutableStateFlow(false)
+        val c = Connectivity(backgroundScope, probe = { calls++; val answer = up; delay(1_000); answer }, appVisible = visible)
+        c.start()
+        advanceTimeBy(1_001)
+        advanceTimeBy(Connectivity.BACKGROUND_RETRY_INTERVAL_MS) // the second probe is on its way
+        assertEquals(2, calls)
+        up = true
+        visible.value = true
+        advanceTimeBy(1_001)
+        assertEquals(3, calls)
+        advanceTimeBy(1_001)
+        assertEquals(ConnectionState.Online, c.state.value)
     }
 }

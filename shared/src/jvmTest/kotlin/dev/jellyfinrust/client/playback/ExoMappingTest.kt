@@ -68,4 +68,11 @@ class ExoMappingTest {
         assertTrue(!exoWaitsForSound(playbackState = 4, playWhenReady = true, suppressed = true))
         assertEquals(PlayerStatus.Playing, exoStatus(3, playWhenReady = true, opened = true, loaded = true)) // the screen shows it as before
     }
+
+    @Test
+    fun aStreamKeepsTheWifiAwakeOnlyWhereThatHoldsWithTheScreenOff() {
+        assertEquals(true, streamKeepsWifiAwake(androidApi = 26))
+        assertEquals(true, streamKeepsWifiAwake(androidApi = 33))
+        assertEquals(false, streamKeepsWifiAwake(androidApi = 34))
+    }
 }

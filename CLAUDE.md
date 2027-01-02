@@ -76,10 +76,14 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
   Android's Back, and keeps the player's keys from it. A tap or key shows the unlock button for 3 s, a tap on it (or Enter)
   unlocks. The button is always there for screen readers: check with `adb shell uiautomator dump`. An error screen is not
   locked, nor is the question at the end of an episode (the lock goes on with the next one). The system's media controls and the volume buttons still work.
+- To save power, nothing polls while the server can be reached. Offline, `Connectivity` looks for it every 30 s, or every 5 minutes while the app
+  can't be seen (`PlatformServices.appVisible`), and at once when it is seen again. Meanwhile a download that plays in the background keeps its position
+  only locally (`Connectivity.sparing`); its start and stop are still tried. On Android a stream holds a Wi-Fi lock only up to Android 13
+  (`streamKeepsWifiAwake`): later versions ignore it with the screen off. It isn't known which older devices need it.
 - The app's own settings are in `settings/SettingsStore.kt` (`AppGraph.settings`): one property each, observed as a `StateFlow` and saved
   in the key-value table. `ui/settings` lists them, a row each (`SettingRow`) that opens the setting's own screen (`Route.SettingDetails`); their names are in the bar above (`settingsTitle`). The experimental ones share a row and a screen of switches. The setting for the end of an episode goes into `afterEnd`. With "Ask" the
   player stops, and `NextEpisodeQuestion` takes the place of the whole player screen: the picture's view is what keeps the device's
-  screen on (Android for as long as it is shown, iOS while it plays), so the screen can turn off until the next episode plays. In the
+  screen on, and only while something plays or loads (`shouldKeepScreenOn` on Android and desktop, `IosVideoSurface` on iOS), so the screen can turn off until the next episode plays, as it can during a pause and on an error. In the
   background nothing starts: the media controls go once the stop report is sent, and the question is there when the app is opened again (unless the system ended the app meanwhile). A sleep timer that runs out during the question ends the app as it does during playback. Noticed more than `SleepTimer.CHECK_MS` late (the device slept or the app was suspended), during the question or a pause, it only leaves the player if the app is on screen (`PlatformServices.onScreen`) or comes there within 3 s, so the app doesn't quit in front of the user who opens it again; not on screen it ends the app as usual. One that is overdue and not noticed yet is dropped when the user plays on (after a pause or the question).
 - A playback moves between devices with Jellyfin's own calls (`playback/PlaybackTransfer.kt`): the home screen offers what the
   user's other sessions play. While the screen can be seen, and not offline, it holds a WebSocket of its own (`PlaybackTransfer.changes`): its first message is `SessionsStart`, which

@@ -15,6 +15,9 @@ import dev.jellyfinrust.client.playback.VideoPlayer
 import dev.jellyfinrust.client.storage.AppDirs
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** What each platform's entry point provides to the shared app. */
 interface PlatformServices {
@@ -36,6 +39,9 @@ interface PlatformServices {
      */
     val onScreen: Boolean get() = true
 
+    /** Whether the app can be seen: false while it is in the background or the screen is off. Always true on desktop. */
+    val appVisible: StateFlow<Boolean> get() = AlwaysVisible
+
     /** The length of a minute for the sleep timer's menu; only debug builds change it, to test the timer in seconds. */
     val sleepMinuteMs: Long get() = 60_000L
 
@@ -54,7 +60,7 @@ interface PlatformServices {
     /** What fetches the files of downloads: the app itself, through [http], where it can go on in the background. */
     fun fileTransfer(http: HttpClient): FileTransfer = DownloadTransfer(http)
 
-    /** Keeps the display awake while a video plays or loads; a no-op where the video surface handles it. */
+    /** Keeps the display awake while a video plays or loads; a no-op where the video surface sees to it by itself (iOS). */
     fun setKeepScreenOn(keepOn: Boolean) = Unit
 
     /** Releases platform resources when the app closes (for example a display wake lock). */
@@ -70,3 +76,5 @@ interface PlatformServices {
     @Composable
     fun VideoSurface(player: VideoPlayer, modifier: Modifier)
 }
+
+private val AlwaysVisible: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()

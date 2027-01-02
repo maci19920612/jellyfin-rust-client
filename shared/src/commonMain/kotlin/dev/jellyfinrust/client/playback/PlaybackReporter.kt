@@ -114,8 +114,11 @@ class PlaybackReporter(
         val report = playback.report(positionMs, paused, stopping = false)
         // A newer progress report replaces one still waiting for a stalled server.
         queue.enqueue(playback, replaceable = true) {
-            sendStart(playback)
-            val synced = send { api.reportProgress(report, playback.credentials) }
+            // A download playing offline in the background: the local copy is enough until the server is found again. A stream is
+            // always reported, as it may play while Connectivity still says Offline.
+            val waits = playback.storeLocally && connectivity.sparing
+            if (!waits) sendStart(playback)
+            val synced = !waits && send { api.reportProgress(report, playback.credentials) }
             store(playback, positionMs, durationMs, ended = false, synced = synced, at = at)
         }
     }
@@ -169,7 +172,7 @@ class PlaybackReporter(
     }
 
     /**
-     * True when the server took the report. Every report is tried, whatever [connectivity] says:
+     * True when the server took the report. Every report that gets here is tried, whatever [connectivity] says:
      * the stream doesn't go through it, so it can still read Offline after the server is back. A
      * success marks the server Online, a network failure re-probes. When it fails, a downloaded
      * item's local copy stays unsynced; the progress sync (Task 14) sends it later. Any failure is
