@@ -210,6 +210,17 @@ data class PlaybackMediaSource(
     @SerialName("MediaStreams") val mediaStreams: List<MediaStream> = emptyList(),
 )
 
+/** A part of a file, such as its intro: `Intro`, `Outro` (credits), `Recap`, `Preview`, `Commercial` or `Unknown`. */
+@Serializable
+data class MediaSegmentDto(
+    @SerialName("Type") val type: String = "",
+    @SerialName("StartTicks") val startTicks: Long = 0,
+    @SerialName("EndTicks") val endTicks: Long = 0,
+)
+
+@Serializable
+internal data class MediaSegmentsResult(@SerialName("Items") val items: List<MediaSegmentDto> = emptyList())
+
 @Serializable
 internal data class AuthenticateRequest(
     @SerialName("Username") val username: String,

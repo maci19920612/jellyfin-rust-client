@@ -12,13 +12,15 @@ sealed interface PlayerAction {
     data object ExitFullscreen : PlayerAction
     data object PreviousEpisode : PlayerAction
     data object NextEpisode : PlayerAction
+    /** Skips the segment that the button offers to skip; nothing without one. */
+    data object SkipSegment : PlayerAction
     data object Close : PlayerAction
 }
 
 const val SEEK_STEP_MS = 10_000L
 const val VOLUME_STEP = 5
 
-/** Space plays or pauses, ←/→ seek 10 s, ↑/↓ change the volume, F toggles fullscreen, Shift+N and Shift+P go to the next and previous episode, Esc leaves fullscreen or the player. */
+/** Space plays or pauses, ←/→ seek 10 s, ↑/↓ change the volume, F toggles fullscreen, Shift+N and Shift+P go to the next and previous episode, S skips the intro or credits, Esc leaves fullscreen or the player. */
 fun playerKeyAction(key: Key, isFullscreen: Boolean, shift: Boolean = false): PlayerAction? = when (key) {
     Key.N -> if (shift) PlayerAction.NextEpisode else null
     Key.P -> if (shift) PlayerAction.PreviousEpisode else null
@@ -28,6 +30,7 @@ fun playerKeyAction(key: Key, isFullscreen: Boolean, shift: Boolean = false): Pl
     Key.DirectionUp -> PlayerAction.VolumeBy(VOLUME_STEP)
     Key.DirectionDown -> PlayerAction.VolumeBy(-VOLUME_STEP)
     Key.F -> PlayerAction.ToggleFullscreen
+    Key.S -> PlayerAction.SkipSegment
     Key.Escape -> if (isFullscreen) PlayerAction.ExitFullscreen else PlayerAction.Close
     else -> null
 }

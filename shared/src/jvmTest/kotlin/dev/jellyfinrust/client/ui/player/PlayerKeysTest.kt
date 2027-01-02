@@ -15,6 +15,7 @@ class PlayerKeysTest {
             assertEquals(PlayerAction.VolumeBy(5), playerKeyAction(Key.DirectionUp, fullscreen))
             assertEquals(PlayerAction.VolumeBy(-5), playerKeyAction(Key.DirectionDown, fullscreen))
             assertEquals(PlayerAction.ToggleFullscreen, playerKeyAction(Key.F, fullscreen))
+            assertEquals(PlayerAction.SkipSegment, playerKeyAction(Key.S, fullscreen))
         }
     }
 

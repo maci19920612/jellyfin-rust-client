@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.playback.MediaSegment
+import dev.jellyfinrust.client.playback.SegmentKind
 import dev.jellyfinrust.client.playback.PlaybackReporting
 import dev.jellyfinrust.client.playback.PlayMethod
 import dev.jellyfinrust.client.playback.PlaybackResolver
@@ -67,6 +69,33 @@ class PlayerScreenPositionUiTest {
         fake.state.value = playing(positionMs = 5_000, volume = 30)
         waitForIdle()
         assertTrue(composed > before, "a change that is not the position does recompose them")
+        model.dispose()
+    }
+
+    @Test
+    fun inASegmentOnlyItsStartAndEndReachTheScreen() = runComposeUiTest {
+        val fake = FakeVideoPlayer()
+        val resolved = ResolvedPlayback(movie("m1", "Test Movie"), PlaybackSource.Remote("http://h/v"), emptyList(), 0, "ms1")
+        val model = PlayerModel(
+            "m1", PlaybackResolver { resolved }, { fake }, quiet, context = Dispatchers.Unconfined, io = Dispatchers.Unconfined,
+            segments = { listOf(MediaSegment(SegmentKind.Intro, 10_000, 40_000)) },
+        )
+        var composed = 0
+        composedProbe = { composed++ }
+        setContent { JellyfinTheme { PlayerScreen(model, surface = { _, _ -> }, onClose = {}) } }
+        fun at(positionMs: Long) {
+            fake.state.value = PlayerState(status = PlayerStatus.Playing, positionMs = positionMs, durationMs = 600_000)
+            waitForIdle()
+        }
+        at(9_000)
+        onNodeWithTag("player.skip.label", useUnmergedTree = true).assertDoesNotExist()
+        at(10_000)
+        onNodeWithTag("player.skip").assertTextEquals("Skip intro")
+        val before = composed
+        repeat(5) { at(11_000L + it * 250) }
+        assertEquals(before, composed, "ticks inside the segment change nothing but the times")
+        at(40_000)
+        onNodeWithTag("player.skip.label", useUnmergedTree = true).assertDoesNotExist()
         model.dispose()
     }
 

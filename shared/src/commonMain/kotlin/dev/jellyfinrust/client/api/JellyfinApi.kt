@@ -354,6 +354,17 @@ class JellyfinApi(
     }
 
     /**
+     * The segments (intro, credits...) of a media source: another version of the item has other times. Fails with
+     * [ApiException.NotFound] on a server that has no such call.
+     */
+    suspend fun mediaSegments(mediaSourceId: String): List<MediaSegmentDto> {
+        val c = creds()
+        return call(MediaSegmentsResult.serializer(), c) {
+            http.get("${c.baseUrl}/MediaSegments/${mediaSourceId.path()}") { auth(c.token) }
+        }.items
+    }
+
+    /**
      * Downloads [size] bytes from the server's bitrate test and returns how many arrived; they are read and dropped, never held.
      * Past [timeoutMs] it stops and returns what it has (not an error: that is how slow the link is), and the caller, which times it,
      * takes bytes over time.

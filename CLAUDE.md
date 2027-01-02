@@ -126,6 +126,12 @@ xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -sdk iphonesimulator 
     released in the background stops its sound at once and frees its GPU objects and the mpv handle only when the app is
     back on screen (`IosMpvPlayer.release`). `IosAppState` is the one listener to iOS's background notifications and tells
     the players (`observe`); don't add a second observer that reads its state. The simulator has no sound and no lock screen: check this on a device.
+- Skipping the intro, the credits and so on: once an item is opened, `PlayerModel` asks `GET /MediaSegments/{id}` with the id of the media source that plays (`mediaSegments`, `playback/MediaSegments.kt`). Playback
+  never waits for the answer, and any failure means there are none. At every position `skippableAt` (`ui/player/SkipSegments.kt`, a pure function beside `afterEnd`) says what can be skipped, and only a change of
+  the button (`PlayerUi.skip`, `SkipButton`) reaches the screen. A skip goes through `seekInFile`, whose target counts as the position until the player is there. Skipping what reaches the end of the file (up to 5 s before it) doesn't
+  seek: the whole length is reported and `goOnAfterEnd` decides, as at the real end; the player is paused and what it says is ignored meanwhile (`skippedToEnd`). On iOS
+  `VideoPlayer.pauseAtEnd` also asks for background time, as a real end does, for the next episode may still be looked up. The controls stay as they were while the player buffers or a transcode restarts for a skip (`skipping`), for 10 s at most. The button's place is always there as a live region,
+  its touches don't show the controls (`SkipTouches`), and the subtitles rise above it. A locked player shows none. To test it, make a file with chapters named "Intro" and "Credits" (`ffmpeg` with an FFMETADATA file): the dev server finds them in its scan.
 - Downloads go on in the background on Android and iOS. `DownloadManager` is the queue on every platform; `FileTransfer` fetches one
   file, and `DownloadBackground` is what the platform does around it (`PlatformServices.fileTransfer`, `downloadBackground`; neither
   does anything special on desktop). `DownloadManager.status` is what a notification shows, from the press of a download button on.
