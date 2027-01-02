@@ -3,6 +3,8 @@ package dev.jellyfinrust.client.ui.images
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import dev.jellyfinrust.client.api.createHttpClient
@@ -17,6 +19,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -329,6 +332,246 @@ class ImageLoadingTest {
         now += 31_000
         assertIs<coil3.request.ErrorResult>(loader.execute(request()))
         assertEquals(3, answers.get()) // after the minute, asked again
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    private fun solidJpeg(rgb: Int, width: Int = 30, height: Int = 45): ByteArray {
+        val img = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        for (y in 0 until height) for (x in 0 until width) img.setRGB(x, y, rgb)
+        return java.io.ByteArrayOutputStream().use { out ->
+            ImageIO.write(img, "jpg", out)
+            out.toByteArray()
+        }
+    }
+
+    private fun writeSavedPoster(dirs: AppDirs, itemId: String, rgb: Int = 0xDC143C, width: Int = 30, height: Int = 45): File {
+        val file = File(dirs.imageFile(Owner("srv1", "u1"), itemId).toString())
+        file.parentFile.mkdirs()
+        file.writeBytes(solidJpeg(rgb, width, height))
+        return file
+    }
+
+    @Test
+    fun fallbackImageLoadsSavedPosterOfflineWithoutHittingNetwork() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val saved = writeSavedPoster(dirs, "m1", width = 30, height = 45)
+        val networkCalls = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(MockEngine { networkCalls.incrementAndGet(); respond("", HttpStatusCode.InternalServerError) })
+        val loader = buildImageLoader(
+            PlatformContext.INSTANCE, http, dirs,
+            localImage = { id -> if (id == "m1") saved.path else null },
+            isOffline = { true },
+        )
+
+        val result = loader.execute(
+            ImageRequest.Builder(PlatformContext.INSTANCE)
+                .data(FallbackImage("http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=600", "m1"))
+                .build(),
+        )
+
+        assertIs<SuccessResult>(result)
+        assertEquals(30, result.image.width)
+        assertEquals(0, networkCalls.get(), "offline cache miss must not hit the network")
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun fallbackImageLooksUpSavedPosterOnIoDispatcher() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val saved = writeSavedPoster(dirs, "m1")
+        val http = createHttpClient(MockEngine { error("offline") })
+        val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "test-io-thread") }
+        val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+        val lookupThread = java.util.concurrent.atomic.AtomicReference<String>()
+        try {
+            val loader = buildImageLoader(
+                PlatformContext.INSTANCE, http, dirs,
+                localImage = { id ->
+                    lookupThread.set(Thread.currentThread().name)
+                    if (id == "m1") saved.path else null
+                },
+                isOffline = { true },
+                ioContext = ioDispatcher,
+            )
+
+            val result = loader.execute(
+                ImageRequest.Builder(PlatformContext.INSTANCE)
+                    .data(FallbackImage("http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=600", "m1"))
+                    .build(),
+            )
+
+            assertIs<SuccessResult>(result)
+            assertEquals("test-io-thread", lookupThread.get())
+        } finally {
+            ioDispatcher.close()
+            File(dirs.root.toString()).deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fallbackImageLoadsSizedNetworkImageWhenOnlineWithoutCheckingDisk() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val saved = writeSavedPoster(dirs, "m1", width = 30, height = 45)
+        val requested = mutableListOf<String>()
+        val http = createHttpClient(
+            MockEngine {
+                requested += it.url.toString()
+                respond(solidJpeg(0x1450DC, width = 60, height = 90), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            },
+        )
+        val localCalls = java.util.concurrent.atomic.AtomicInteger()
+        val loader = buildImageLoader(
+            PlatformContext.INSTANCE, http, dirs,
+            localImage = { localCalls.incrementAndGet(); saved.path },
+            isOffline = { false },
+        )
+        val url = "http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=600"
+
+        val result = loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage(url, "m1")).build())
+
+        assertIs<SuccessResult>(result)
+        assertEquals(60, result.image.width)
+        assertEquals(listOf(url), requested)
+        assertEquals(0, localCalls.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun fallbackImageFallsBackOnNetworkFailureAndDoesNotPoisonUrlCache() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val saved = writeSavedPoster(dirs, "m1", width = 30, height = 45)
+        var online = false
+        val http = createHttpClient(
+            MockEngine {
+                if (online) {
+                    respond(solidJpeg(0x1450DC, width = 60, height = 90), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+                } else {
+                    throw java.io.IOException("unreachable")
+                }
+            },
+        )
+        val loader = buildImageLoader(
+            PlatformContext.INSTANCE, http, dirs,
+            localImage = { id -> if (id == "m1") saved.path else null },
+            isOffline = { false }, // simulates server going down before Connectivity flips to Offline
+        )
+        val url = "http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=600"
+
+        val offlineResult = loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage(url, "m1")).build())
+        assertIs<SuccessResult>(offlineResult)
+        assertEquals(30, offlineResult.image.width)
+
+        // Once back online, the URL itself must still load the sized network image (not the saved fallback).
+        online = true
+        val onlineResult = loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage(url, "m1")).build())
+        assertIs<SuccessResult>(onlineResult)
+        assertEquals(60, onlineResult.image.width)
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun fallbackImageReturnsCachedSizedImageWhenOfflineWithoutTouchingLocalPoster() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val saved = writeSavedPoster(dirs, "m1", width = 30, height = 45)
+        var offline = false
+        val networkCalls = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                networkCalls.incrementAndGet()
+                if (offline) throw java.io.IOException("offline")
+                respond(
+                    solidJpeg(0x1450DC, width = 60, height = 90),
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType to listOf("image/jpeg"), HttpHeaders.CacheControl to listOf("max-age=0")),
+                )
+            },
+        )
+        val localCalls = java.util.concurrent.atomic.AtomicInteger()
+        val loader = buildImageLoader(
+            PlatformContext.INSTANCE, http, dirs,
+            localImage = { localCalls.incrementAndGet(); saved.path },
+            isOffline = { offline },
+        )
+        val url = "http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=600"
+
+        // Load once online to populate disk cache.
+        val first = loader.execute(
+            ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage(url, "m1")).memoryCachePolicy(CachePolicy.DISABLED).build(),
+        )
+        assertIs<SuccessResult>(first)
+        assertEquals(60, first.image.width)
+        assertEquals(1, networkCalls.get())
+
+        // Offline, the disk-cached sized image serves directly without network or local fallback.
+        offline = true
+        val cached = loader.execute(
+            ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage(url, "m1")).memoryCachePolicy(CachePolicy.DISABLED).build(),
+        )
+        assertIs<SuccessResult>(cached)
+        assertEquals(60, cached.image.width)
+        assertEquals(1, networkCalls.get())
+        assertEquals(0, localCalls.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun offlineAnImageWithoutASavedPosterIsStillAskedFor() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val marked = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                if (it.headers["X-Cache-Only"] != null) marked.incrementAndGet()
+                respond(solidJpeg(0x1450DC, width = 60, height = 90), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            },
+        )
+        // Offline may be out of date: the server answers here.
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs, localImage = { null }, isOffline = { true })
+        for (model in listOf("http://h/1", FallbackImage("http://h/2", fallbackItemId = null), FallbackImage("http://h/3", "m1"))) {
+            val result = loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(model).build())
+            assertIs<SuccessResult>(result, "$model")
+            assertEquals(60, result.image.width)
+        }
+        assertEquals(0, marked.get(), "the mark for a cache-only request must not leave the app")
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun anotherAttemptAtALoadedImageComesFromTheMemoryCache() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val http = createHttpClient(
+            MockEngine {
+                asked.incrementAndGet()
+                respond(solidJpeg(0x1450DC), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            },
+        )
+        val loader = buildImageLoader(PlatformContext.INSTANCE, http, dirs)
+        suspend fun load(attempt: Int) = assertIs<SuccessResult>(
+            loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(FallbackImage("http://h/1", null, attempt)).build()),
+        )
+        load(0)
+        assertEquals(coil3.decode.DataSource.MEMORY_CACHE, load(1).dataSource)
+        assertEquals(1, asked.get())
+        File(dirs.root.toString()).deleteRecursively()
+    }
+
+    @Test
+    fun fallbackImageReturnsErrorWhenNoSavedPosterExists() = runTest {
+        val dirs = AppDirs(Path(SystemTemporaryDirectory, "jfr-img-${System.nanoTime()}"))
+        val http = createHttpClient(MockEngine { error("offline") })
+        val loader = buildImageLoader(
+            PlatformContext.INSTANCE, http, dirs,
+            localImage = { null },
+            isOffline = { true },
+        )
+
+        val result = loader.execute(
+            ImageRequest.Builder(PlatformContext.INSTANCE)
+                .data(FallbackImage("http://h/Items/m1/Images/Primary?fillWidth=400&fillHeight=600", "m1"))
+                .build(),
+        )
+
+        assertIs<ErrorResult>(result)
         File(dirs.root.toString()).deleteRecursively()
     }
 }

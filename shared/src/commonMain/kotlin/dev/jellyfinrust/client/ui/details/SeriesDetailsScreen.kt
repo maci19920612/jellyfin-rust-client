@@ -49,12 +49,11 @@ import androidx.compose.ui.Modifier
 import dev.jellyfinrust.client.ui.components.UnavailableAlpha
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import dev.jellyfinrust.client.ui.images.ServerImage
 import dev.jellyfinrust.client.api.BaseItemDto
 import dev.jellyfinrust.client.ui.components.ErrorView
 import dev.jellyfinrust.client.ui.components.Loadable
@@ -238,7 +237,7 @@ private fun EpisodeTitleAndRuntime(episode: BaseItemDto) {
 @Composable
 private fun EpisodeStill(episode: BaseItemDto, thumb: Any?, enabled: Boolean, size: DpSize, onRestart: () -> Unit) {
     Box(Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        if (thumb != null) AsyncImage(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        if (thumb != null) ServerImage(thumb, contentDescription = null, modifier = Modifier.matchParentSize())
         // The web's still: a check once watched, a bar along the bottom while partly watched.
         if (isPlayed(episode)) CornerBadge(Icons.Filled.Check, "episode.played.${episode.id}", Modifier.align(Alignment.TopEnd).padding(6.dp))
         // On the still, not beside the title: the title keeps its width on a narrow screen.

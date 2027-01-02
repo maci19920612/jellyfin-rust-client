@@ -10,6 +10,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCES="$HERE/mpv-sources.properties"
 OUT="$DIST/$PLATFORM"
 
+# CI restores the macOS folder from its cache, keyed by this script and the pins, and says so: nothing to do then.
+# (Gradle runs this script on a fresh checkout all the same, as it has no record of what it staged.)
+if [[ "${JFR_MPV_CACHED:-}" == true && "$PLATFORM" == macos-* && -f "$OUT/libmpv.dylib" ]]; then
+  echo "libmpv for $PLATFORM restored from the cache in $OUT"
+  exit 0
+fi
+
 prop() { awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$SOURCES"; }
 
 sha256() {
