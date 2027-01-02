@@ -12,12 +12,13 @@ data class Paged(val items: List<BaseItemDto>, val nextStart: Int, val endReache
  * The end is an empty page, the known total reached, or (with no total) a short page.
  */
 fun appendPage(items: List<BaseItemDto>, page: ItemsResult, start: Int, limit: Int): Paged {
-    val nextStart = start + page.items.size
-    val total = page.totalRecordCount
-    val end = page.items.isEmpty() || (total != null && nextStart >= total) || (total == null && page.items.size < limit)
     val seen = items.mapTo(HashSet()) { it.id }
-    return Paged(items + page.items.filter { seen.add(it.id) }, nextStart, end)
+    return Paged(items + page.items.filter { seen.add(it.id) }, start + page.items.size, page.isLast(start, limit))
 }
+
+/** Whether nothing follows this page, fetched at server offset [start] with [limit]: see [appendPage]. */
+internal fun ItemsResult.isLast(start: Int, limit: Int): Boolean =
+    items.isEmpty() || (totalRecordCount?.let { start + items.size >= it } ?: (items.size < limit))
 
 /** Pages in a row that may add nothing before the list counts as complete (a server ignoring StartIndex). */
 private const val MAX_PAGES_OF_REPEATS = 2

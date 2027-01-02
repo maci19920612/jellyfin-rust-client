@@ -2,11 +2,13 @@ package dev.jellyfinrust.client.ui.library
 
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import dev.jellyfinrust.client.api.BaseItemDto
+import dev.jellyfinrust.client.api.ItemsResult
+import dev.jellyfinrust.client.api.isServersWord
 import dev.jellyfinrust.client.data.ItemsByIdSource
 import dev.jellyfinrust.client.data.LibraryRepository
+import dev.jellyfinrust.client.data.LoadedPages
 import dev.jellyfinrust.client.data.PageSource
-import dev.jellyfinrust.client.data.Paged
-import dev.jellyfinrust.client.data.appendPage
+import dev.jellyfinrust.client.data.SavedPageSource
 import dev.jellyfinrust.client.data.fetchUntilNew
 import dev.jellyfinrust.client.playback.WatchStateChanges
 import dev.jellyfinrust.client.ui.components.unreachable
@@ -51,6 +53,8 @@ class LibraryModel(
     private val fromServer: PageSource = source,
     /** Asks the server whether it is there, whatever is known about it. Must not hang. */
     private val checkServer: suspend () -> Boolean = { true },
+    /** Pages as last seen from the server, shown at once before [source] answers. Never asks the server. */
+    private val saved: SavedPageSource = SavedPageSource { _, _, _, _ -> null },
     /** What can be played now, while offline (see [availableOffline]). */
     available: Flow<List<BaseItemDto>> = emptyFlow(),
 ) : ScreenModel(context) {
@@ -64,15 +68,17 @@ class LibraryModel(
     /** Kept here so going back to the library restores the scroll position. */
     val gridState = LazyGridState()
 
-    /** The server offset of the next page; it differs from items.size once repeats are dropped. */
-    private var nextStart = 0
+    /** How the background load/refresh of [pages] stands: Failed also while saved pages are shown. */
+    private val pagesLoad = MutableStateFlow(LoadStatus.Loading)
+    private var pages = LoadedPages(LibraryRepository.PAGE_SIZE)
     private var pageJob: Job? = null
+    private var fetchJob: Job? = null
     /** The last item in view, as the grid reported it. */
     private var lastVisible = 0
 
     // After what a load sets, or the initial values would replace it.
     init {
-        loadNext()
+        fetchPages()
         scope.launch { available.collect { list -> current.update { it.copy(available = list) } } }
     }
 
@@ -105,8 +111,10 @@ class LibraryModel(
         watched = scope.launch {
             try {
                 beforeRefresh()
+                if (pages.firstToFetch() != null) fetchJob?.join()
                 val fresh = ids.chunked(LibraryRepository.PAGE_SIZE).flatMap { byIds.itemsByIds(it) }.associateBy { it.id }
-                current.update { s -> s.copy(items = s.items.map { fresh[it.id] ?: it }) }
+                pages.update { fresh[it.id] ?: it }
+                if (!pages.isEmpty) showPages()
                 seen = upTo
             } catch (e: CancellationException) {
                 throw e
@@ -119,79 +127,167 @@ class LibraryModel(
     /**
      * Swiped down: checks the server first, also when it is known to be offline, then puts its first
      * page in place of the grid's items; the rest is paged in again from there. What is shown stays
-     * until then, and if the refresh fails. Paging goes on meanwhile: a page still on its way is
-     * dropped when the list is replaced, and arrives as ever when the refresh fails.
+     * until then, and if the refresh fails (but see [hidesServersWord]). What is on its way meanwhile is
+     * dropped when the list is replaced, and arrives as ever when the refresh fails, with one exception:
+     * when the server doesn't answer the check, the first page and the pages shown from the saved copy
+     * are not waited for any longer, and are asked for again once the server is back.
      */
     fun refresh() {
         if (pulled.value) return
         pulled.value = true
         scope.launch {
+            var reachable = false
             try {
-                if (!checkServer()) throw unreachable()
+                reachable = checkServer()
+                if (!reachable) throw unreachable()
                 val upTo = changes.mark()
                 beforeRefresh()
                 val page = fromServer.page(libraryId, collectionType, 0, LibraryRepository.PAGE_SIZE)
-                replaceWith(appendPage(emptyList(), page, 0, LibraryRepository.PAGE_SIZE), upTo)
+                replaceWith(page, upTo)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // An error only where nothing is on screen, and no first page on its way to it.
-                current.update { if (it.items.isEmpty() && !it.endReached && !it.loadingMore) it.copy(error = e.message ?: COULD_NOT_LOAD) else it }
+                if (hidesServersWord(e)) {
+                    fetchJob?.cancel()
+                    showError(e)
+                    return@launch
+                }
+                if (!reachable && fetchJob?.isActive == true) { // it may hang on a dead connection
+                    fetchJob?.cancel()
+                    pagesLoad.value = LoadStatus.Failed
+                }
+                // An error only where nothing is on screen, and the first page is not on its way.
+                if (pages.isEmpty && fetchJob?.isActive != true) showError(e)
             }
         }.invokeOnCompletion { pulled.value = false }
     }
 
-    /** Starts the grid over with [first], which has every watch state changed [upTo] there. */
-    private fun replaceWith(first: Paged, upTo: Long) {
+    /** Whether only saved pages are shown although the server says the library is gone or moved ([isServersWord]). */
+    private suspend fun hidesServersWord(e: Exception) =
+        pages.onlySaved && e.isServersWord() && checkServer() && pages.onlySaved // a page may have arrived during the check
+
+    /** Shows [e] in place of the pages. */
+    private fun showError(e: Exception) {
         pageJob?.cancel()
         watched?.cancel()
-        nextStart = first.nextStart
+        pages = LoadedPages(LibraryRepository.PAGE_SIZE)
+        current.update { LibraryState(error = e.message ?: COULD_NOT_LOAD, available = it.available) }
+        pagesLoad.value = LoadStatus.Failed
+    }
+
+    /** Starts the grid over with [first], which has every watch state changed [upTo] there. */
+    private fun replaceWith(first: ItemsResult, upTo: Long) {
+        fetchJob?.cancel()
+        pageJob?.cancel()
+        watched?.cancel()
+        pages = pages.startOver(first)
+        val list = pages.list()
+        pagesLoad.value = LoadStatus.Loaded
         // What is available offline is not from the pages: it goes on its own when the app is online.
-        current.update { LibraryState(first.items, endReached = first.endReached, available = it.available) }
+        current.update { LibraryState(list.items, endReached = list.endReached, available = it.available) }
         seen = upTo
         onShown() // what was played while the page was on its way
-        loadMoreIfNeeded(lastVisible.coerceAtMost(first.items.lastIndex)) // the grid doesn't report an end already in view again
+        loadMoreIfNeeded(lastVisible.coerceAtMost(list.items.lastIndex)) // the grid doesn't report an end already in view again
     }
 
     fun retry() {
         current.update { it.copy(error = null) }
-        loadNext()
+        if (pages.isEmpty) fetchPages() else loadNext()
     }
 
-    override fun retryFailed() = retry()
-    override val loadStatus get() = combine(current, pulled) { it, refreshing ->
+    override fun retryFailed() {
+        if (pages.isEmpty || current.value.error != null) retry()
+        else if (pages.firstToFetch() != null && fetchJob?.isActive != true) fetchPages()
+    }
+
+    override val loadStatus get() = combine(current, pulled, pagesLoad) { it, refreshing, pages ->
         when {
-            it.loadingMore || refreshing -> LoadStatus.Loading
-            it.error != null -> LoadStatus.Failed
+            it.loadingMore || refreshing || pages == LoadStatus.Loading -> LoadStatus.Loading
+            it.error != null || pages == LoadStatus.Failed -> LoadStatus.Failed
             else -> LoadStatus.Loaded
+        }
+    }
+
+    /** Shows page 0 from the saved copy when empty, then asks the server for each page still shown from the saved copy. */
+    private fun fetchPages() {
+        fetchJob?.cancel()
+        pagesLoad.value = LoadStatus.Loading
+        val target = pages
+        fetchJob = scope.launch {
+            try {
+                if (target.isEmpty) {
+                    val savedFirst = saved.savedPage(libraryId, collectionType, 0, LibraryRepository.PAGE_SIZE)
+                    ensureActive()
+                    if (savedFirst == null) {
+                        current.update { it.copy(loadingMore = true, error = null) }
+                    } else {
+                        target.put(0, savedFirst, fresh = false)
+                        showPages(loadingMore = false)
+                    }
+                }
+                while (true) {
+                    val start = target.firstToFetch() ?: break
+                    val fresh = source.page(libraryId, collectionType, start, LibraryRepository.PAGE_SIZE)
+                    ensureActive()
+                    target.put(start, fresh, fresh = true)
+                    showPages(loadingMore = pageJob?.isActive == true)
+                }
+                pagesLoad.value = LoadStatus.Loaded
+                val list = target.list()
+                if (!list.endReached && lastVisible > 0) loadMoreIfNeeded(lastVisible.coerceAtMost(list.items.lastIndex))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                val hidden = hidesServersWord(e)
+                ensureActive() // the list may have been replaced during the check
+                if (target.isEmpty || hidden) showError(e) else pagesLoad.value = LoadStatus.Failed
+            }
+        }
+    }
+
+    private fun showPages(loadingMore: Boolean? = null) {
+        val list = pages.list()
+        current.update { s ->
+            val next = s.copy(items = list.items, endReached = list.endReached)
+            when {
+                list.endReached -> next.copy(loadingMore = false, error = null)
+                loadingMore != null -> next.copy(loadingMore = loadingMore)
+                else -> next
+            }
         }
     }
 
     private fun loadNext() {
         val s = current.value
         if (s.loadingMore || s.endReached) return
-        current.update { it.copy(loadingMore = true) }
-        val start = nextStart
+        if (pages.isEmpty) {
+            fetchPages()
+            return
+        }
+        current.update { it.copy(loadingMore = true, error = null) }
+        val target = pages
+        val start = target.list().nextStart
         pageJob = scope.launch {
             try {
-                val before = current.value.items
+                val before = target.list().items
                 val paged = fetchUntilNew(before, start, LibraryRepository.PAGE_SIZE) { from ->
-                    source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE)
+                    val savedPage = saved.savedPage(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE)
+                    val page = savedPage ?: source.page(libraryId, collectionType, from, LibraryRepository.PAGE_SIZE)
+                    ensureActive() // dropped meanwhile: it belongs to the list that was replaced
+                    target.put(from, page, fresh = savedPage == null)
+                    page
                 }
-                ensureActive() // dropped meanwhile: it belongs to the list that was replaced
-                nextStart = paged.nextStart
-                // Append only the new items to the list as it is now: a refresh may have swapped in
-                // newer copies of the loaded ones meanwhile.
-                val added = paged.items.drop(before.size)
-                current.update { s ->
-                    val shown = s.items.mapTo(HashSet()) { it.id }
-                    s.copy(items = s.items + added.filter { it.id !in shown }, endReached = paged.endReached, loadingMore = false)
-                }
+                ensureActive()
+                if (paged.endReached && !target.list().endReached) target.complete()
+                showPages(loadingMore = false)
+                if (target.firstToFetch() != null && fetchJob?.isActive != true) fetchPages()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ensureActive() // a dropped page has nothing to say about the list that replaced it
-                current.update { it.copy(loadingMore = false, error = e.message ?: COULD_NOT_LOAD) }
+                // Nothing to retry when a refresh has found meanwhile that the library ends here.
+                current.update { it.copy(loadingMore = false, error = (e.message ?: COULD_NOT_LOAD).takeIf { _ -> !target.list().endReached }) }
             }
         }
     }

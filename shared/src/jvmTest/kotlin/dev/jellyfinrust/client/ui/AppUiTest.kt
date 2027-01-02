@@ -1158,4 +1158,38 @@ class AppUiTest {
         waitUntil { graph.takenOver.current.value == null }
         onNodeWithTag("takenOver").assertDoesNotExist()
     }
+
+    @Test
+    fun savedLibraryShowsAtOnceWhileServerHangsAndRefreshesWhenItIsBack() = runComposeUiTest {
+        fun serve(vararg items: BaseItemDto) {
+            server.on("/Users/u1/Items") {
+                val start = it.url.parameters["StartIndex"]?.toInt() ?: 0
+                val list = items.toList()
+                respond(
+                    ApiJson.encodeToString(ItemsResult.serializer(), ItemsResult(list.drop(start).take(50), list.size, start)),
+                    HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val m1 = BaseItemDto(id = "m1", name = "Saved Movie", type = "Movie")
+        val m2 = BaseItemDto(id = "m2", name = "Fresh Movie", type = "Movie")
+        serve(m1)
+        runBlocking {
+            graph.sessionRepository.signIn("http://h", "admin", "admin")
+            graph.libraryRepository.page("l1", "movies", 0, 50)
+        }
+        // The server accepts the connection and never answers.
+        server.on("/Users/u1/Items") { awaitCancellation() }
+        setContent { Box(Modifier.size(400.dp, 800.dp)) { App(graph) } }
+        waitForTag("screen.home")
+        runOnIdle { graph.navigator.resetTo(Route.Library("l1", "Movies", "movies")) }
+        waitForTag("poster.Saved Movie")
+
+        // Server answers again; pulling down replaces the saved copy with the fresh one.
+        serve(m2, m1)
+        onNodeWithTag("library.grid").performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        waitForTag("poster.Fresh Movie")
+        waitForTag("refresh.idle")
+        onNodeWithTag("poster.Saved Movie").assertIsDisplayed()
+    }
 }

@@ -246,11 +246,12 @@ fun App(graph: AppGraph) {
                                 // Coming back after playback, the played items are refreshed once its stop report is in.
                                 navigator.model(entry) {
                                     LibraryModel(
-                                        graph.libraryRepository, route.id, route.collectionType,
+                                        graph.libraryRepository.freshPage, route.id, route.collectionType,
                                         beforeRefresh = graph::awaitPlaybackReports,
                                         changes = graph.watchStateChanges,
                                         byIds = graph.libraryRepository,
                                         fromServer = graph.libraryRepository.pageFromServer,
+                                        saved = graph.libraryRepository,
                                         checkServer = graph.libraryRepository::checkServer,
                                         available = availableOffline(
                                             route.id, route.collectionType, graph.connectivity.state, graph.downloadManager,

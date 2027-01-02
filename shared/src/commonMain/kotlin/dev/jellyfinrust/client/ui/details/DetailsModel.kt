@@ -7,6 +7,7 @@ import dev.jellyfinrust.client.data.LibraryRepository
 import dev.jellyfinrust.client.data.ItemSource
 import dev.jellyfinrust.client.data.ItemsByIdSource
 import dev.jellyfinrust.client.playback.WatchStateChanges
+import dev.jellyfinrust.client.data.LoadedPages
 import dev.jellyfinrust.client.data.SavedLibrary
 import dev.jellyfinrust.client.data.SeriesSource
 import dev.jellyfinrust.client.data.fetchUntilNew
@@ -128,7 +129,7 @@ class SeriesDetailsModel(
     private var seasonsKnown = false
 
     private var episodesSeasonId: String? = null
-    private var pages = EpisodePages(LibraryRepository.EPISODE_PAGE_SIZE)
+    private var pages = LoadedPages(LibraryRepository.EPISODE_PAGE_SIZE)
 
     // After what a load sets: it may be done, on another thread, before the rest of the constructor.
     init {
@@ -283,7 +284,7 @@ class SeriesDetailsModel(
         episodesJob?.cancel()
         moreJob?.cancel()
         episodesSeasonId = seasonId
-        pages = EpisodePages(LibraryRepository.EPISODE_PAGE_SIZE)
+        pages = LoadedPages(LibraryRepository.EPISODE_PAGE_SIZE)
         updateData { it.copy(moreEpisodes = false, moreEpisodesError = null, loadingMoreEpisodes = false) }
         if (savedPage != null) {
             pages.put(0, savedPage, fresh = false)
